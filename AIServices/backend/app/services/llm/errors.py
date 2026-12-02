@@ -44,6 +44,18 @@ class LLMInvalidOutput(LLMError):
     message = "AI assistance returned an unusable answer. Please try again."
 
 
+class LLMKeyMissing(LLMError):
+    """A feature's key profile (key_profiles.py) has no key; there is no fallback to another profile's key.
+    The code names the profile, e.g. ASSESSMENT_KEY_MISSING. Only the variable name is ever reported."""
+    status = 503
+    message = "This AI feature is not configured yet. Please try again later."
+
+    def __init__(self, profile: str):
+        super().__init__()
+        self.profile = profile
+        self.code = f"{profile.upper()}_KEY_MISSING"
+
+
 class ProviderError(Exception):
     """Raised by a provider adapter: `retryable` for 429 / 5xx, with the provider's retry delay."""
 

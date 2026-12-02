@@ -2,7 +2,7 @@
 Internal LLM routes (12), called by CoreServices only (X-Internal-Key; never proxied by the gateway).
 
   GET    /internal/llm/status        enabled / provider / model, the limits (provider and effective),
-                                     today's request count, the per-user quota — never the key
+                                     today's request count (also per key profile), the per-user quota — never a key
   GET    /internal/llm/usage?days=7  per-feature calls, cache hits, errors, tokens, mean latency
   DELETE /internal/llm/user-data     X-User-Id: delete that user's cached LLM outputs
                                      (consent withdrawn or account deleted)
@@ -23,7 +23,7 @@ from app.config.database import get_database
 from app.config.settings import settings
 from app.middleware.internal_auth import require_internal_key
 from app.services.llm import client as llm_client
-from app.services.llm import limits, usage
+from app.services.llm import key_profiles, limits, usage
 from app.services.learning import enrich as learning_enrich
 from app.services.llm.errors import LLMError
 from app.services.cv_assist import service as cv_assist
@@ -53,6 +53,7 @@ async def status():
     }
     if db is not None:
         data["today"] = await limits.today(db)
+        data["today_by_profile"] = {p: await limits.today(db, profile=p) for p in key_profiles.profiles()}
     return {"success": True, "data": data}
 
 

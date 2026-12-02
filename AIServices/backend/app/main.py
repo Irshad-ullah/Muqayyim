@@ -30,6 +30,7 @@ from app.routes.taxonomy_routes import router as taxonomy_router
 from app.routes.matching_routes import router as matching_router
 from app.routes.learning_routes import router as learning_router
 from app.routes.llm_routes import router as llm_router
+from app.routes.quiz_routes import router as quiz_router
 from app.services.taxonomy.heartbeat import run_heartbeat
 from app.services.taxonomy.jobs import ensure_job_indexes
 from app.services.taxonomy.publishing import ensure_restore_indexes, recover as recover_taxonomy_jobs, run_recovery
@@ -38,6 +39,7 @@ from app.services.taxonomy.uploads import run_cleanup
 from app.services.taxonomy.pipeline import ensure_diff_indexes
 from app.services.matching.service import ensure_matching_indexes
 from app.services.llm.client import ensure_llm_indexes, get_llm_client
+from app.services.quiz.bank import ensure_quiz_indexes
 from app.config.database import get_database
 from app.services.professions.imports import refresh_esco_descriptions
 from app.services.professions.role_index import get_role_index
@@ -87,6 +89,10 @@ async def lifespan(app: FastAPI):
         logger.warning("LLM_ENABLED is true but no API key is set for provider %s; AI features are off", settings.LLM_PROVIDER)
     else:
         logger.info("LLM disabled (LLM_ENABLED=false); AI features degrade gracefully")
+    for profile, state in llm.get("key_profiles", {}).items():  # Module 7: variable names only, never values
+        if settings.LLM_ENABLED and not state["api_key_set"] and profile != "default":
+            logger.warning("LLM key profile %s has no key (%s is not set); its features return %s_KEY_MISSING",
+                           profile, state["key_variable"], profile.upper())
 
     # Professions (09b): indexes, optional ESCO descriptions, then the role-skill
     # FAISS index — loaded from disk if still valid, else rebuilt in the background.
@@ -107,6 +113,10 @@ async def lifespan(app: FastAPI):
             await ensure_llm_indexes(db)  # 12: llm_limits / llm_cache / llm_usage
         except Exception as exc:  # noqa: BLE001 — the API still starts
             logger.error("LLM setup failed: %s", type(exc).__name__)
+        try:
+            await ensure_quiz_indexes(db)  # Module 7: skill_topics / quiz_questions / quiz_seen
+        except Exception as exc:  # noqa: BLE001 — the API still starts
+            logger.error("Quiz setup failed: %s", type(exc).__name__)
         # Admin taxonomy jobs (09c): no job step can still be running in a new process.
         try:
             await ensure_job_indexes(db)
@@ -227,6 +237,7 @@ app.include_router(taxonomy_router)  # Module 10 FE-4 / FR12.5 admin taxonomy jo
 app.include_router(matching_router)  # Module 5 career matching, via CoreServices
 app.include_router(learning_router)  # Module 6 learning paths, via CoreServices
 app.include_router(llm_router)  # 12: LLM status, usage, user-data deletion, via CoreServices
+app.include_router(quiz_router)  # Module 7 skill quizzes (assemble), via CoreServices
 
 
 # Root endpoint

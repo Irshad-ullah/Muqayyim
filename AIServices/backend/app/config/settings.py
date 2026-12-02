@@ -121,6 +121,9 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "gemini")  # gemini | fake
     LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")  # or gemini-3.8-flash
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")
+    # Module 7: a separate key (own Google project → own provider limits) for the assessment features
+    # (app/services/llm/key_profiles.py). No fallback to LLM_API_KEY when it is missing.
+    GEMINI_API_KEY_ASSESSMENT: str = os.getenv("GEMINI_API_KEY_ASSESSMENT", "")
     LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
     LLM_TIMEOUT_S: float = float(os.getenv("LLM_TIMEOUT_S", "15"))  # PER-3: AI content within 15 s
     LLM_MAX_OUTPUT_TOKENS: int = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1024"))

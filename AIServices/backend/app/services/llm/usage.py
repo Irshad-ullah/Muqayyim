@@ -1,10 +1,10 @@
 """
 Per-call LLM usage records (12): ai_db.llm_usage, for the admin dashboard and cost visibility.
 One document per feature call: feature, user reference (hash), provider, model, prompt version,
-status (ok / partial / cached / disabled / rate_limited / quota_exceeded / timeout / unavailable /
+status (ok / partial / cached / disabled / key_missing / rate_limited / quota_exceeded / timeout / unavailable /
 invalid_output), provider attempts, input / output tokens and latency, and reject_reason: the names
 of the validation checks a JSON answer failed (e.g. ["url_found"]; on an ok call, those of the answer the corrective
-retry replaced). Prompts and responses are NEVER stored here (they can contain personal data). Kept for 365 days.
+retry replaced), and key_profile: the API key profile used (Module 7; the profile name, never the key). Prompts and responses are NEVER stored here (they can contain personal data). Kept for 365 days.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -21,11 +21,11 @@ async def ensure_usage_indexes(db) -> None:
 
 async def record(db, *, feature: str, user: str, provider: str, model: str, prompt_ref: str, status: str,
                  attempts: int = 0, input_tokens: int = 0, output_tokens: int = 0, latency_ms: int = 0,
-                 reject_reason: Optional[List[str]] = None) -> None:
+                 reject_reason: Optional[List[str]] = None, key_profile: str = "default") -> None:
     doc = {
         "feature": feature, "user_ref": user, "provider": provider, "model": model, "prompt": prompt_ref,
         "status": status, "attempts": attempts, "input_tokens": input_tokens, "output_tokens": output_tokens,
-        "latency_ms": latency_ms, "at": datetime.now(timezone.utc),
+        "latency_ms": latency_ms, "key_profile": key_profile, "at": datetime.now(timezone.utc),
     }
     if reject_reason:
         doc["reject_reason"] = reject_reason

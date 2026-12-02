@@ -7,6 +7,10 @@ LLM rate limits and the per-user quota (12), shared by every process through ai_
   rpd:<pacific day>   requests today                 ≤ floor(LLM_RPD × LLM_LIMIT_FRACTION)
   user:<ref>:<day>    one user's calls today         ≤ LLM_USER_DAILY_QUOTA
 
+Module 7: the rpm / tpm / rpd counters are kept per API key profile (key_profiles.py) with the same limit values;
+the default profile keeps the ids above, another profile prefixes them ("assessment:rpd:<day>"). The per-user
+quota is one counter for all profiles.
+
 Each check is ONE conditional upsert (the document is incremented only while under the limit; a
 full counter makes the upsert collide on _id → refused), so concurrent requests cannot overshoot.
 A later refusal rolls back the counters already taken. The day is the US Pacific calendar day,
@@ -22,6 +26,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.config.settings import settings
 from app.services.llm.errors import LLMQuotaExceeded, LLMRateLimited
+from app.services.llm.key_profiles import DEFAULT, limit_prefix
 
 LIMITS = "llm_limits"
 
@@ -84,7 +89,8 @@ async def _take(db, _id: str, field: str, amount: int, limit: int, expires_at: d
         return result.modified_count == 1
 
 
-async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optional[datetime] = None) -> Taken:
+async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optional[datetime] = None,
+                  profile: str = DEFAULT) -> Taken:
     """Take one request (and the estimated tokens) from every limit, or raise LLMQuotaExceeded /
     LLMRateLimited with a retry delay. `user_ref` None = a retry of a call already counted for the user."""
     now = now or datetime.now(timezone.utc)
@@ -92,17 +98,18 @@ async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optio
     minute = now.strftime("%Y%m%dT%H%M")
     to_next_minute = 60 - now.second
     to_midnight = seconds_to_pacific_midnight(now)
+    prefix = limit_prefix(profile)
     day_expiry, minute_expiry = now + timedelta(days=2), now + timedelta(minutes=2)
     checks = []
     if user_ref:
         checks.append((f"user:{user_ref}:{day}", "count", 1, settings.LLM_USER_DAILY_QUOTA, day_expiry,
                        LLMQuotaExceeded(retry_after=to_midnight)))
     checks += [
-        (f"rpd:{day}", "count", 1, effective(settings.LLM_RPD), day_expiry, LLMRateLimited(
+        (f"{prefix}rpd:{day}", "count", 1, effective(settings.LLM_RPD), day_expiry, LLMRateLimited(
             "AI assistance has reached today's limit for the whole service. It resets at midnight (US Pacific time).",
             retry_after=to_midnight)),
-        (f"rpm:{minute}", "count", 1, effective(settings.LLM_RPM), minute_expiry, LLMRateLimited(retry_after=to_next_minute)),
-        (f"tpm:{minute}", "tokens", max(1, estimated_tokens), effective(settings.LLM_TPM), minute_expiry,
+        (f"{prefix}rpm:{minute}", "count", 1, effective(settings.LLM_RPM), minute_expiry, LLMRateLimited(retry_after=to_next_minute)),
+        (f"{prefix}tpm:{minute}", "tokens", max(1, estimated_tokens), effective(settings.LLM_TPM), minute_expiry,
          LLMRateLimited(retry_after=to_next_minute)),
     ]
     taken = Taken([])
@@ -122,8 +129,8 @@ async def adjust_tokens(db, taken: Taken, actual_tokens: int) -> None:
             await db[LIMITS].update_one({"_id": _id}, {"$inc": {"tokens": actual_tokens - amount}})
 
 
-async def today(db, now: Optional[datetime] = None) -> dict:
+async def today(db, now: Optional[datetime] = None, profile: str = DEFAULT) -> dict:
     now = now or datetime.now(timezone.utc)
-    doc = await db[LIMITS].find_one({"_id": f"rpd:{pacific_day(now)}"}) or {}
+    doc = await db[LIMITS].find_one({"_id": f"{limit_prefix(profile)}rpd:{pacific_day(now)}"}) or {}
     return {"pacific_day": pacific_day(now), "requests": int(doc.get("count", 0))}
 
