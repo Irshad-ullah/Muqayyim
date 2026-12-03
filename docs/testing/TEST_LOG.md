@@ -66,6 +66,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 Part 3 (short-answer grading, AI only) | uncommitted on `1bd2628` | 722 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
+| Module 7 bare-list wrap (quiz_generate), prompt v2 | uncommitted on `f2e3670` | 727 + 1 skipped | n/r | n/r | n/r | n/r | n/r | recorded |
 
 ¹ From the "Before" column of the 08 change note. ² The 09a2 note records React ↔ Python and Redux ↔ Redis as
 strict xfails in the slow test but gives no run count for this commit.
@@ -1175,4 +1176,19 @@ New test files and tests:
   not a JSON object (most likely a bare list of questions instead of `{"questions": [...]}`). The corrective retry
   fixed it. Not changed yet; suggested fix: accept a bare list by wrapping it as `{"questions": [...]}` before
   validation (or state the top-level shape more explicitly in the prompt).
+
+## Module 7 — quiz_generate accepts a bare JSON list; quiz_questions prompt v2 (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `f2e3670` · AI unit suite only (as requested; no `run_all_tests` record, no live run).
+
+- **Change:** `QuestionBatch` (the quiz_generate schema only) wraps a top-level JSON list as `{"questions": [...]}`
+  before validation; every other feature's schema still rejects a bare list (`schema:model_type`). `quiz_questions.txt`
+  v2 states that the reply must be exactly one JSON object whose only key is "questions".
+- **Automated tests:** AI 727 passed, 1 skipped, 6 deselected (190.7 s). Other suites not run (not recorded).
+- **New tests:** AI `test_quiz.py::test_a_bare_list_is_accepted_for_quiz_generate` (one call, no corrective retry,
+  prompt ref `quiz_questions@v2`), `::test_a_bare_list_is_still_rejected_for_other_features` (quiz_grade, quiz_topics,
+  learning_path, learning_more schemas). Two existing assertions updated from `quiz_questions@v1` to `@v2`.
+- **Problem during testing:** the first AI-suite run did not finish within 30 minutes; its output was piped through
+  `tail` so the stalled test is not recorded. It was stopped and re-run with verbose output to a file: it finished
+  normally in 3 min 11 s. Cause not recorded.
 

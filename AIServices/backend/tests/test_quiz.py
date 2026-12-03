@@ -285,7 +285,7 @@ async def test_invalid_questions_retry_once_then_quiz_generation_failed(quiz):
     assert doc["status"] == "invalid_output" and doc["reject_reason"] == ["correct_option_invalid"]
     quiz.assessment.push(bad, batch_answer)  # the corrective retry succeeds
     by_slot, ref = await questions.generate_batch("Python", ["Functions"], slots, user_id=USER)
-    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v1"
+    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v2"
 
 
 # ── 4. near-duplicates ────────────────────────────────────────────────────────────────────────────────────────────
@@ -357,7 +357,7 @@ async def test_full_quiz_generates_once_then_reuses_the_bank_without_llm_calls(q
     assert len(quiz.assessment.requests) == 3  # topics + 2 batches
     assert first["generated"] == 20 and first["reused"] == 0 and len(first["questions"]) == 20
     assert first["subtopics"] == TOPICS and first["subtopics_source"] == "llm"
-    assert first["prompt_refs"] == {"topics": "skill_topics@v1", "questions": ["quiz_questions@v1"]}
+    assert first["prompt_refs"] == {"topics": "skill_topics@v1", "questions": ["quiz_questions@v2"]}
     assert first["blueprint"]["total_points"] == 40 and [q["slot"] for q in first["questions"]] == list(range(1, 21))
     mcq = next(q for q in first["questions"] if q["type"] == "mcq")
     short = next(q for q in first["questions"] if q["type"] == "short")
@@ -507,3 +507,24 @@ async def test_schema_errors_log_type_and_path_only_never_content(quiz, caplog):
     assert secret not in caplog.text and "Input should" not in caplog.text and "Question for slot" not in caplog.text
     doc = await quiz.db["llm_usage"].find_one({"feature": "quiz_generate"})
     assert doc["reject_reason"] == ["schema"]  # usage records keep the names only
+
+
+# ── a bare JSON list: accepted for quiz_generate only (seen live: schema:model_type) ─────────────────────────────
+async def test_a_bare_list_is_accepted_for_quiz_generate(quiz):
+    slots = blueprint.practice(["Functions"])
+    quiz.assessment.push(lambda r: json.dumps([question_for(s) for s in data_section(r.prompt, "slots")]))
+    by_slot, ref = await questions.generate_batch("JavaScript", ["Functions"], slots, user_id=USER)
+    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v2"
+    assert len(quiz.assessment.requests) == 1  # no corrective retry needed
+    assert "exactly ONE JSON object whose only key is \"questions\"" in quiz.assessment.requests[0].prompt
+
+
+def test_a_bare_list_is_still_rejected_for_other_features():
+    from app.services.learning.enrich import MoreRecommendations, PathEnrichment
+    from app.services.llm.client import parse_json, reject_locations
+    from app.services.quiz import grading
+    for schema, item in ((grading.GradeBatch, {"question_id": "Q", "covered_key_points": [], "feedback": "ok"}),
+                         (topics.SkillTopics, "Basics"), (PathEnrichment, {}), (MoreRecommendations, {})):
+        with pytest.raises(ValidationError) as err:
+            parse_json(json.dumps([item]), schema)
+        assert reject_locations(err.value) == ["schema:model_type"], schema.__name__

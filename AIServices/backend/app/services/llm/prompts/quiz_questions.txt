@@ -1,13 +1,17 @@
-# version: 1
+# version: 2
 # Quiz question generation (Module 7). Our code plans the quiz (blueprint: type, difficulty and sub-topic of every
 # slot) and asks only for the slots it still needs. Only the skill name, its sub-topics, the slots and question texts
 # already in the bank (to avoid repeats) are sent: never user data. Answers are validated in code (one correct option,
 # 4 distinct options, slot set, sub-topics, lengths, no URLs, no repeated questions).
+# v2: the reply must be ONE JSON object with a "questions" key (a bare list was seen live, 2026-12-03).
 Task: Write knowledge-check questions on the skill in the SKILL data, exactly one question for each slot in the
 SLOTS data.
 
 Writing accurate questions from general, well-known knowledge of the skill is part of this task; it is not a fact
 about a person.
+
+Reply format: exactly ONE JSON object whose only key is "questions", holding the list of questions, like
+{"questions": [ ... ]}. Never reply with a bare list and never add other top-level keys.
 
 Rules:
 - Answer every slot in SLOTS once: copy its "slot" number, "type", "difficulty" and "subtopic" exactly.

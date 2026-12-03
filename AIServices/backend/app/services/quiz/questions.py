@@ -92,6 +92,13 @@ class QuestionBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     questions: List[GeneratedQuestion] = Field(..., min_length=1, max_length=10)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_list(cls, data):
+        """quiz_generate only: a reply that is a bare JSON list of questions (seen live: schema:model_type) is taken as
+        {"questions": [...]}. Other features' schemas are unchanged and still reject a bare list."""
+        return {"questions": data} if isinstance(data, list) else data
+
     @model_validator(mode="after")
     def _against_the_slots(self, info: ValidationInfo):
         seen = {}
