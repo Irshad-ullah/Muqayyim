@@ -65,6 +65,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 Part 2 (quiz generation, AI only) | `1bd2628` | 707 + 1 skipped | n/r | n/r | n/r | n/r | n/r | recorded |
 | Module 7 Part 3 (short-answer grading, AI only) | uncommitted on `1bd2628` | 722 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
+| Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 
 ¹ From the "Before" column of the 08 change note. ² The 09a2 note records React ↔ Python and Redux ↔ Redis as
 strict xfails in the slow test but gives no run count for this commit.
@@ -1147,4 +1148,31 @@ New test files and tests:
   assessment profile, model `gemini-3.5-flash-lite`): HTTP 403, status `PERMISSION_DENIED`, no reason code in the
   error details, message "The Gemini API free tier is not available for this project … set up billing". No LLM answer
   was received, so no named check ran. The 2026-12-02 first-batch rejection remains unexplained (not recorded).
+
+## Module 7 — schema errors logged by type and path; live check with bank reuse (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `2f13741` · test run `2026-12-03T114101-2f13741` (all suites).
+
+- **Change:** a rejected answer's non-named schema errors are logged as `schema:<pydantic error type>@<field path>`
+  (e.g. `schema:missing@questions.3.explanation`); path parts are list positions and identifier-like field names only
+  (anything else is "?"); the error's input and message are never logged. `llm_usage.reject_reason` is unchanged.
+  `test_quiz_live.py` now assembles the same skill for a second user and asserts 0 LLM calls, 20 reused, 0 generated,
+  the same question set and cached sub-topics.
+- **Automated tests (all passed):** AI 725 passed, 1 skipped, 6 deselected; AI slow 2 passed, 2 xfailed; Core 310;
+  Gateway 82; frontend 170 (46 node + 124 Vitest).
+- **New test:** AI `test_quiz.py::test_schema_errors_log_type_and_path_only_never_content` (missing field, wrong type
+  with a secret input, odd extra key, literal error, extra top-level key: type and path logged; no input, message or
+  question text).
+- **Earlier live runs the same day (before this change), assessment key, model `gemini-3.5-flash-lite`:** run 1 passed
+  (4 LLM calls, no rejection; 8 sub-topics; 16 MCQ + 4 short; 6 / 8 / 6; 0 near-duplicates; sample answer 1.0, 3 / 3);
+  run 2 passed with 5 calls — one batch rejected as `checks=schema where=schema` (no detail yet), fixed by the
+  corrective retry; no reuse between runs because the `real_db` fixture drops `ai_db_test` before and after a test.
+- **Live check after this change:** `pytest -m llm_live tests/test_quiz_live.py` — **passed** (26 s). User A: 8
+  sub-topics, 20 questions in 18.4 s, LLM calls quiz_topics 1, quiz_generate 1 + 2 (one batch retried), quiz_grade 1.
+  **User B: 0 LLM calls, 20 reused, 0 generated, same question set, sub-topics from the cache.** Grading the sample
+  answer: score 1.0, 3 / 3 key points.
+- **Problem found by testing:** the retried batch logged `schema:model_type` with no path: the answer's top level was
+  not a JSON object (most likely a bare list of questions instead of `{"questions": [...]}`). The corrective retry
+  fixed it. Not changed yet; suggested fix: accept a bare list by wrapping it as `{"questions": [...]}` before
+  validation (or state the top-level shape more explicitly in the prompt).
 

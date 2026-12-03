@@ -327,3 +327,18 @@ Result: **PASS** · total time 539 s
 | Frontend node --test + Vitest | ✅ 170 passed (46 node + 124 Vitest), 0 failed | 21.9 s | `node --test: pass 46, fail 0 (0.5s) \| Vitest: 124 passed (124) (21.4s)` |
 
 Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 11:41 Pakistan Standard Time · `2f13741` (main, 3 uncommitted change(s))
+
+Commit: Module 7 Part 3: short-answer grading, quiz_seen deletion on account delete, stem-hash unique index, safe check-name logging, live-check test, test records  
+Result: **PASS** · total time 602 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 725 passed, 0 failed, 1 skipped, 6 deselected | 265.2 s | `725 passed, 1 skipped, 6 deselected in 265.24s (0:04:25)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 728 deselected | 41.5 s | `2 passed, 728 deselected, 2 xfailed in 41.48s` |
+| CoreServices Jest | ✅ 310 passed, 0 failed | 192.2 s | `Tests: 310 passed, 310 total \| Test Suites: 23 passed, 23 total` |
+| API Gateway Jest | ✅ 82 passed, 0 failed | 16.0 s | `Tests: 82 passed, 82 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 170 passed (46 node + 124 Vitest), 0 failed | 41.6 s | `node --test: pass 46, fail 0 (0.8s) \| Vitest: 124 passed (124) (40.8s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

@@ -2,7 +2,8 @@
 
     pytest -m llm_live tests/test_quiz_live.py      (needs GEMINI_API_KEY_ASSESSMENT in AIServices/backend/.env)
 
-Assembles one full quiz for "Python" (sub-topics + 2 generation batches) and grades one short answer, using the test
+Assembles one full quiz for "Python" (sub-topics + 2 generation batches), then the same quiz for a second user (must
+come from the topic cache and the bank with no LLM call), and grades one short answer, using the test
 database (ai_db_test) and the project's real limit values. Prints counts, scores and timings only: never a key and
 never the questions. Rate limiting: on LLM_RATE_LIMITED the test waits the advised delay and resumes (questions
 already generated stay in the bank, so only missing slots are asked for again).
@@ -53,6 +54,13 @@ async def test_live_full_python_quiz_and_one_grade(real_db):  # noqa: F811
     assert all(len(q["options"]) == 4 and 0 <= q["correct_index"] < 4 for q in qs if q["type"] == "mcq")
     assert all(2 <= len(q["key_points"]) <= 5 for q in qs if q["type"] == "short")
 
+    # user B, same skill: topics from the cache and all 20 questions from the bank → no LLM call at all
+    calls_before = await real_db["llm_usage"].count_documents({})
+    other = await assemble.assemble(skill="Python", user_id="llm-live-quiz-b", db=real_db)
+    assert await real_db["llm_usage"].count_documents({}) == calls_before
+    assert other["subtopics_source"] == "cache" and other["reused"] == 20 and other["generated"] == 0
+    assert {q["id"] for q in other["questions"]} == {q["id"] for q in qs}
+
     short = next(q for q in qs if q["type"] == "short")
     model_answer = " ".join(short["key_points"])  # an answer made of the key points should cover most of them
     req = grading.GradeRequest.model_validate({"attempt_id": "live-1", "items": [
@@ -66,5 +74,6 @@ async def test_live_full_python_quiz_and_one_grade(real_db):  # noqa: F811
     usage = [d async for d in real_db["llm_usage"].find({}, {"feature": 1, "status": 1, "key_profile": 1, "attempts": 1})]
     assert {d["key_profile"] for d in usage} == {"assessment"}
     print(f"\nlive quiz: {len(quiz['subtopics'])} sub-topics, {len(qs)} questions in {quiz_s:.1f} s; "
+          f"user B: reused={other['reused']} generated={other['generated']} new LLM calls=0; "
           f"grade: score={item['score']} covered={item['covered']}/{item['total']} in {grade_s:.1f} s; "
           f"calls={[(d['feature'], d['status'], d.get('attempts')) for d in usage]}")

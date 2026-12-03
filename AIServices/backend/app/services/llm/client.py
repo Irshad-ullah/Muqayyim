@@ -110,18 +110,34 @@ def reject_reasons(exc: Exception) -> List[str]:
     return sorted({e["type"] if e["type"] in NAMED_CHECKS else "schema" for e in exc.errors()})
 
 
+_PATH_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
+
+
+def _safe_path(loc) -> str:
+    """The error's field path: list positions and identifier-like field names only (an odd key the model invented is
+    shown as "?"), so no answer text can reach the log."""
+    return ".".join(str(p) if isinstance(p, int) or (isinstance(p, str) and _PATH_PART.match(p)) else "?" for p in loc)
+
+
 def reject_locations(exc: Exception) -> List[str]:
-    """Where each failed check was found, for the log: "<check>@slot<n>" when the schema put the slot number in the
-    error context, else "<check>@item<i>" (the position in the answer's list), else the bare name. Never content."""
+    """Where each failed check was found, for the log. Named checks: "<check>@slot<n>" when the schema put the slot
+    number in the error context, else "<check>@item<i>" (the position in the answer's list), else the bare name.
+    Other schema errors: "schema:<pydantic error type>@<field path>" (e.g. schema:missing@questions.3.explanation).
+    Never the error's input or message."""
     if not isinstance(exc, ValidationError):
         return ["not_json"]
     out = []
     for e in exc.errors():
-        name = e["type"] if e["type"] in NAMED_CHECKS else "schema"
+        loc = e.get("loc", ())
+        if e["type"] not in NAMED_CHECKS:
+            path = _safe_path(loc)
+            kind = e["type"] if _PATH_PART.match(str(e["type"])) else "?"
+            out.append(f"schema:{kind}" + (f"@{path}" if path else ""))
+            continue
         slot = (e.get("ctx") or {}).get("slot")
-        index = next((p for p in e.get("loc", ()) if isinstance(p, int)), None)
+        index = next((p for p in loc if isinstance(p, int)), None)
         where = f"@slot{int(slot)}" if isinstance(slot, int) else (f"@item{index}" if index is not None else "")
-        out.append(name + where)
+        out.append(e["type"] + where)
     return sorted(set(out))
 
 

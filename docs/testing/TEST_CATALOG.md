@@ -150,7 +150,8 @@ properties with no single SRS id.
 | Grade cache (no LLM on a repeat); `automatic_retry` not counted against the user quota | AI `test_quiz_grading.py::test_cached_results_need_no_llm_call`, `::test_automatic_retry_is_not_counted_against_the_user_quota` | integration | pass |
 | Internal routes `/internal/quiz/assemble`, `/internal/quiz/grade`: X-Internal-Key (401 / 403), X-User-Id (400), validation (422) | AI `test_quiz.py::test_route_auth_validation_and_shape`; `test_quiz_grading.py::test_grade_route_auth_and_validation` | integration | pass |
 | **privacy** — rejected LLM answers logged by check name and slot / item position only, never prompt or answer text | AI `test_quiz.py::test_rejection_logs_name_the_check_and_slot_only`, `::test_reject_locations_fall_back_to_the_item_position`; `test_learning_enrich.py` (rejection logging) | integration + unit | pass |
-| Live: full "Python" quiz + one graded answer with the real assessment key (opt-in) | AI `test_quiz_live.py` (`-m llm_live`) | integration (real API) | 2026-12-03 (twice): **fail** — 403 `PERMISSION_DENIED` (free tier not available for the key's project; billing needed); see TEST_LOG |
+| **privacy** — other schema errors logged as `schema:<type>@<field path>` only; never the error's input or message | AI `test_quiz.py::test_schema_errors_log_type_and_path_only_never_content` | integration | pass |
+| Live: full "Python" quiz + one graded answer with the real assessment key (opt-in) | AI `test_quiz_live.py` (`-m llm_live`) | integration (real API) | 2026-12-03: first two runs **fail** (403 `PERMISSION_DENIED`, billing); later runs **pass** — latest: 20 questions, user B 0 LLM calls / 20 reused, sample answer 1.0; one batch retried after `schema:model_type`; see TEST_LOG |
 
 ## Module 10 — admin
 

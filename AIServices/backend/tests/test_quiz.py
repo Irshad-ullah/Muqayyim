@@ -481,3 +481,29 @@ def test_reject_locations_fall_back_to_the_item_position():
                                                      {"question_id": "R", "covered_key_points": [], "feedback": "x" * 201}]})
     assert reject_locations(err.value) == ["too_long@item1"]
     assert reject_locations(ValueError("not json")) == ["not_json"]
+
+
+async def test_schema_errors_log_type_and_path_only_never_content(quiz, caplog):
+    slots = blueprint.practice(["Functions"])
+    secret = "SECRET-INPUT-91c2"
+
+    def bad(request):
+        qs = [question_for(s.spec(), f"Question for slot {s.slot} on functions?") for s in slots]
+        del qs[3]["explanation"]                       # schema:missing@questions.3.explanation
+        qs[1]["correct_index"] = secret               # schema:int_parsing@questions.1.correct_index (input = secret)
+        qs[0][secret + " odd key with spaces"] = secret  # extra key: its name is not an identifier → "?"
+        qs[2]["difficulty"] = secret                  # schema:literal_error@questions.2.difficulty
+        return json.dumps({"questions": qs, "note": secret})  # schema:extra_forbidden@note
+    quiz.assessment.push(bad, bad)
+    caplog.set_level(logging.WARNING, logger="app.services.llm.client")
+    with pytest.raises(questions.QuizGenerationFailed):
+        await questions.generate_batch("JavaScript", ["Functions"], slots, user_id=USER)
+    logged = [r.getMessage() for r in caplog.records if "output rejected" in r.getMessage()]
+    assert len(logged) == 2
+    for expected in ("schema:missing@questions.3.explanation", "schema:int_parsing@questions.1.correct_index",
+                     "schema:extra_forbidden@questions.0.?", "schema:literal_error@questions.2.difficulty",
+                     "schema:extra_forbidden@note"):
+        assert expected in logged[0], expected
+    assert secret not in caplog.text and "Input should" not in caplog.text and "Question for slot" not in caplog.text
+    doc = await quiz.db["llm_usage"].find_one({"feature": "quiz_generate"})
+    assert doc["reject_reason"] == ["schema"]  # usage records keep the names only
