@@ -40,6 +40,7 @@ from app.services.taxonomy.pipeline import ensure_diff_indexes
 from app.services.matching.service import ensure_matching_indexes
 from app.services.llm.client import ensure_llm_indexes, get_llm_client
 from app.services.quiz.bank import ensure_quiz_indexes
+from app.services.quiz.grading import ensure_grade_indexes
 from app.config.database import get_database
 from app.services.professions.imports import refresh_esco_descriptions
 from app.services.professions.role_index import get_role_index
@@ -115,6 +116,7 @@ async def lifespan(app: FastAPI):
             logger.error("LLM setup failed: %s", type(exc).__name__)
         try:
             await ensure_quiz_indexes(db)  # Module 7: skill_topics / quiz_questions / quiz_seen
+            await ensure_grade_indexes(db)  # Module 7: quiz_grades (short-answer grading cache, TTL)
         except Exception as exc:  # noqa: BLE001 — the API still starts
             logger.error("Quiz setup failed: %s", type(exc).__name__)
         # Admin taxonomy jobs (09c): no job step can still be running in a new process.

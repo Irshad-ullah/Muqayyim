@@ -15,6 +15,7 @@ from app.middleware.internal_auth import require_internal_key
 from app.services.embeddings.descriptions import text_mode
 from app.services.embeddings.model import get_embedder
 from app.services.embeddings.user_profiles import delete_user_skills, upsert_user_skills
+from app.services.quiz.bank import delete_user_seen
 from app.services.embeddings.vector_store import unknown_skills
 
 logger = logging.getLogger(__name__)
@@ -66,10 +67,14 @@ async def put_user_skills(user_id: str, body: _UserSkillsIn):
 
 @router.delete("/embeddings/users/{user_id}")
 async def delete_user_skill_profile(user_id: str):
-    """Remove the user's skill profile (account deleted). Shared skill vectors stay cached."""
-    if get_database() is None:
+    """Remove the user's skill profile and quiz seen-records (account deleted; Core calls this only then). Shared skill
+    vectors and the shared quiz bank stay."""
+    db = get_database()
+    if db is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database not available")
-    return {"success": True, "deleted": await delete_user_skills(user_id)}
+    deleted = await delete_user_skills(user_id)
+    await delete_user_seen(db, user_id)  # Module 7
+    return {"success": True, "deleted": deleted}
 
 
 @router.get("/embeddings/unknown-skills")

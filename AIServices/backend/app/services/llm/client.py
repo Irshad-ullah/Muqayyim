@@ -58,7 +58,8 @@ MAX_RETRY_WAIT_S = 20.0  # a provider asking to wait longer is reported as rate 
 NAMED_CHECKS = frozenset({"url_found", "hours_out_of_range", "module_set_mismatch",
                           # Module 7 (quizzes)
                           "too_long", "duplicate_subtopic", "correct_option_invalid", "options_not_distinct",
-                          "subtopic_unknown", "slot_mismatch", "duplicate_stem"})
+                          "subtopic_unknown", "slot_mismatch", "duplicate_stem",
+                          "grade_ids_mismatch", "key_point_index_invalid"})
 CHECK_HINTS = {  # what the corrective retry tells the model (no content of its answer)
     "not_json": "it was not valid JSON",
     "url_found": "it contained a web address or domain name (write channel and publisher names without .com, .org etc.)",
@@ -71,6 +72,8 @@ CHECK_HINTS = {  # what the corrective retry tells the model (no content of its 
     "subtopic_unknown": "a question used a sub-topic that is not in SUBTOPICS",
     "slot_mismatch": "it did not answer exactly the slots in SLOTS, once each, with the same type, difficulty and sub-topic",
     "duplicate_stem": "two questions had the same question text",
+    "grade_ids_mismatch": "it did not grade exactly the questions in QUESTIONS, once each, with the same question_id",
+    "key_point_index_invalid": "a covered_key_points entry was not a valid key-point index, or was repeated",
     "schema": "it did not match the JSON Schema",
 }
 
@@ -105,6 +108,21 @@ def reject_reasons(exc: Exception) -> List[str]:
     if not isinstance(exc, ValidationError):
         return ["not_json"]
     return sorted({e["type"] if e["type"] in NAMED_CHECKS else "schema" for e in exc.errors()})
+
+
+def reject_locations(exc: Exception) -> List[str]:
+    """Where each failed check was found, for the log: "<check>@slot<n>" when the schema put the slot number in the
+    error context, else "<check>@item<i>" (the position in the answer's list), else the bare name. Never content."""
+    if not isinstance(exc, ValidationError):
+        return ["not_json"]
+    out = []
+    for e in exc.errors():
+        name = e["type"] if e["type"] in NAMED_CHECKS else "schema"
+        slot = (e.get("ctx") or {}).get("slot")
+        index = next((p for p in e.get("loc", ()) if isinstance(p, int)), None)
+        where = f"@slot{int(slot)}" if isinstance(slot, int) else (f"@item{index}" if index is not None else "")
+        out.append(name + where)
+    return sorted(set(out))
 
 
 def build_provider(profile: str = DEFAULT) -> Optional[Provider]:
@@ -261,8 +279,8 @@ class LLMClient:
         def rejected(exc: Exception) -> None:
             names = reject_reasons(exc)
             state["rejected"] = sorted(set(state["rejected"]) | set(names))
-            logger.warning("llm output rejected feature=%s user=%s attempt=%d checks=%s", feature, user[:12],
-                           state["attempts"], ",".join(names))
+            logger.warning("llm output rejected feature=%s user=%s attempt=%d checks=%s where=%s", feature, user[:12],
+                           state["attempts"], ",".join(names), ",".join(reject_locations(exc)))
         started = time.perf_counter()
         tokens_in = tokens_out = 0
         try:

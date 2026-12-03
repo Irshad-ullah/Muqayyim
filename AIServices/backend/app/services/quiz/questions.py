@@ -45,25 +45,28 @@ class GeneratedQuestion(BaseModel):
     key_points: Optional[List[str]] = None
     explanation: str = Field(..., min_length=5)
 
+    # info.data["slot"]: the slot number (validated first) goes into the error context, so the log can say where.
     @field_validator("stem")
     @classmethod
-    def _stem(cls, value: str) -> str:
-        return qtext.check_text(value, MAX_STEM, "a question")
+    def _stem(cls, value: str, info: ValidationInfo) -> str:
+        return qtext.check_text(value, MAX_STEM, "a question", info.data.get("slot"))
 
     @field_validator("explanation")
     @classmethod
-    def _explanation(cls, value: str) -> str:
-        return qtext.check_text(value, MAX_EXPLANATION, "an explanation")
+    def _explanation(cls, value: str, info: ValidationInfo) -> str:
+        return qtext.check_text(value, MAX_EXPLANATION, "an explanation", info.data.get("slot"))
 
     @field_validator("options")
     @classmethod
-    def _options(cls, value: Optional[List[str]]) -> Optional[List[str]]:
-        return None if value is None else [qtext.check_text(o, MAX_OPTION, "an option") for o in value]
+    def _options(cls, value: Optional[List[str]], info: ValidationInfo) -> Optional[List[str]]:
+        slot = info.data.get("slot")
+        return None if value is None else [qtext.check_text(o, MAX_OPTION, "an option", slot) for o in value]
 
     @field_validator("key_points")
     @classmethod
-    def _key_points(cls, value: Optional[List[str]]) -> Optional[List[str]]:
-        return None if value is None else [qtext.check_text(p, MAX_KEY_POINT, "a key point") for p in value]
+    def _key_points(cls, value: Optional[List[str]], info: ValidationInfo) -> Optional[List[str]]:
+        slot = info.data.get("slot")
+        return None if value is None else [qtext.check_text(p, MAX_KEY_POINT, "a key point", slot) for p in value]
 
     @model_validator(mode="after")
     def _shape(self):
@@ -71,9 +74,11 @@ class GeneratedQuestion(BaseModel):
             options = self.options or []
             if len(options) != MCQ_OPTIONS or any(not o for o in options) \
                     or len({qtext.key(o) for o in options}) != MCQ_OPTIONS:
-                raise PydanticCustomError("options_not_distinct", "a multiple-choice question needs exactly 4 different options")
+                raise PydanticCustomError("options_not_distinct", "a multiple-choice question needs exactly 4 different options",
+                                          {"slot": self.slot})
             if not isinstance(self.correct_index, int) or not 0 <= self.correct_index < MCQ_OPTIONS:
-                raise PydanticCustomError("correct_option_invalid", "correct_index must point to the one correct option (0-3)")
+                raise PydanticCustomError("correct_option_invalid", "correct_index must point to the one correct option (0-3)",
+                                          {"slot": self.slot})
             self.key_points = None
         else:
             points = [p for p in (self.key_points or []) if p]
@@ -89,20 +94,26 @@ class QuestionBatch(BaseModel):
 
     @model_validator(mode="after")
     def _against_the_slots(self, info: ValidationInfo):
-        stems = [qtext.key(q.stem) for q in self.questions]
-        if len(set(stems)) != len(stems):
-            raise PydanticCustomError("duplicate_stem", "every question must be different")
+        seen = {}
+        for q in self.questions:
+            k = qtext.key(q.stem)
+            if k in seen:
+                raise PydanticCustomError("duplicate_stem", "every question must be different", {"slot": q.slot})
+            seen[k] = q.slot
         ctx = info.context or {}
         allowed = {qtext.key(s) for s in ctx.get("subtopics", [])}
-        if allowed and any(qtext.key(q.subtopic) not in allowed for q in self.questions):
-            raise PydanticCustomError("subtopic_unknown", "use only sub-topics from SUBTOPICS")
+        for q in self.questions:
+            if allowed and qtext.key(q.subtopic) not in allowed:
+                raise PydanticCustomError("subtopic_unknown", "use only sub-topics from SUBTOPICS", {"slot": q.slot})
         slots = ctx.get("slots")
         if slots is not None:
+            for q in self.questions:
+                spec = slots.get(q.slot)
+                if spec is None or (q.type, q.difficulty, qtext.key(q.subtopic)) != (
+                        spec["type"], spec["difficulty"], qtext.key(spec["subtopic"])):
+                    raise PydanticCustomError("slot_mismatch", "answer exactly the slots in SLOTS, once each", {"slot": q.slot})
             got = sorted(q.slot for q in self.questions)
-            if got != sorted(slots) or any(
-                    (q.type, q.difficulty, qtext.key(q.subtopic)) != (slots[q.slot]["type"], slots[q.slot]["difficulty"],
-                                                                     qtext.key(slots[q.slot]["subtopic"]))
-                    for q in self.questions):
+            if got != sorted(slots):  # a slot missing or answered twice (no single slot to name)
                 raise PydanticCustomError("slot_mismatch", "answer exactly the slots in SLOTS, once each")
         return self
 

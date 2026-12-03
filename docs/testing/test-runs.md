@@ -297,3 +297,33 @@ Result: **PASS** · total time 44 s
 | AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 666 deselected | 36.8 s | `2 passed, 666 deselected, 2 xfailed in 36.77s` |
 
 Environment: Windows 11 (10.0.26200); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 00:02 Pakistan Standard Time · `1bd2628` (main, 9 uncommitted change(s))
+
+Commit: Module 7 Part 2: quiz topics, generation, question bank, dedup, per-feature API key profiles  
+Result: **PASS** · total time 307 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 722 passed, 0 failed, 1 skipped, 6 deselected | 173.4 s | `722 passed, 1 skipped, 6 deselected in 173.37s (0:02:53)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 725 deselected | 38.2 s | `2 passed, 725 deselected, 2 xfailed in 38.23s` |
+| CoreServices Jest | ✅ 310 passed, 0 failed | 54.5 s | `Tests: 310 passed, 310 total \| Test Suites: 23 passed, 23 total` |
+| API Gateway Jest | ✅ 82 passed, 0 failed | 5.7 s | `Tests: 82 passed, 82 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 170 passed (46 node + 124 Vitest), 0 failed | 17.1 s | `node --test: pass 46, fail 0 (0.2s) \| Vitest: 124 passed (124) (16.9s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 11:07 Pakistan Standard Time · `1bd2628` (main, 16 uncommitted change(s))
+
+Commit: Module 7 Part 2: quiz topics, generation, question bank, dedup, per-feature API key profiles  
+Result: **PASS** · total time 539 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 724 passed, 0 failed, 1 skipped, 6 deselected | 282.2 s | `724 passed, 1 skipped, 6 deselected in 282.16s (0:04:42)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 727 deselected | 76.2 s | `2 passed, 727 deselected, 2 xfailed in 76.15s (0:01:16)` |
+| CoreServices Jest | ✅ 310 passed, 0 failed | 121.6 s | `Tests: 310 passed, 310 total \| Test Suites: 23 passed, 23 total` |
+| API Gateway Jest | ✅ 82 passed, 0 failed | 7.8 s | `Tests: 82 passed, 82 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 170 passed (46 node + 124 Vitest), 0 failed | 21.9 s | `node --test: pass 46, fail 0 (0.5s) \| Vitest: 124 passed (124) (21.4s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

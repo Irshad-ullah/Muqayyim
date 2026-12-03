@@ -62,6 +62,9 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 5 Part 4 (evaluation, doc) | `efd8990` | 541 + 1 skipped | 2 + 2 xfailed | 263 | 67 | 36 | 88 | automatic |
 | 12 Part 1 (shared LLM client) | `84f95f5` | 573 + 1 skipped | 2 + 2 xfailed | 263 | 67 | 36 | 88 | automatic |
 | 12 Part 2 (CV assist) | Part 2 commit | 584 + 1 skipped | 2 + 2 xfailed | 281 | 76 | 39 | 102 | automatic |
+| Module 7 Part 2 (quiz generation, AI only) | `1bd2628` | 707 + 1 skipped | n/r | n/r | n/r | n/r | n/r | recorded |
+| Module 7 Part 3 (short-answer grading, AI only) | uncommitted on `1bd2628` | 722 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
+| Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 
 ¹ From the "Before" column of the 08 change note. ² The 09a2 note records React ↔ Python and Redux ↔ Redis as
 strict xfails in the slow test but gives no run count for this commit.
@@ -1085,3 +1088,63 @@ New test files and tests:
   - **`test_curated_import.py` (2 tests) failed since `330424c`,** which committed `app/data/curated_roles.json`: the
     shared fixture copied it, so rollback / restore rightly restored it. The test was wrong, not the code; the tests
     now start with no curated dataset file (`91512af`).
+
+## Module 7 Parts 2–3 — skill quizzes in AIServices: generation, question bank, grading, key profiles (recorded)
+
+**Dates:** Part 2 2026-12-02 (commit `1bd2628`); Part 3 2026-12-03 (uncommitted on `1bd2628` when recorded) · test run
+`2026-12-03T000209-1bd2628` (all suites). AIServices only; Core, Gateway and frontend unchanged.
+
+- **Automated tests:**
+  - Part 2 (AI suite only, before the commit): AI 707 passed, 1 skipped, 5 deselected (667 before Part 2); the
+    other suites were not run for Part 2 (not recorded);
+  - Part 3 full run (`run_all_tests`, all passed): AI 722 passed, 1 skipped, 6 deselected; AI slow 2 passed,
+    2 xfailed (the strict xfails listed above); Core 310 passed; Gateway 82 passed; frontend 170 passed (46 node +
+    124 Vitest).
+- **New test files:**
+  - AI `test_quiz.py` (Part 2, 40 tests): key profiles (selection, per-profile limit counters, missing assessment key →
+    `ASSESSMENT_KEY_MISSING` with no fallback, existing features on the default key), blueprint maths, sub-topics (hint /
+    LLM / cache), question validation (named checks), retry then `QUIZ_GENERATION_FAILED`, near-duplicates (cosine ≥
+    0.90), unseen selection, bank reuse with zero LLM calls, practice mode, privacy, the assemble route;
+  - AI `test_quiz_grading.py` (Part 3, 15 tests): grading (one call, score by code, empty answer without the LLM,
+    injection text kept as data, invalid indices → retry → `QUIZ_GRADING_FAILED`, unknown id 422, result cache,
+    `automatic_retry` not counted against the user quota, route auth), `quiz_seen` deleted with the account, exact
+    duplicate stem skipped by the unique index, stem-hash backfill, same RPM / TPM / RPD settings with separate counters
+    per key profile;
+  - AI `test_quiz_live.py` (opt-in, `-m llm_live`): one full "Python" quiz and one graded answer with the real
+    assessment key.
+- **Limit values per key profile (from the settings at the time of the check; the same settings are read for every
+  profile, counters are separate):** default and assessment each RPM 12, TPM 200 000, RPD 400 effective (provider
+  values 15 / 250 000 / 500 × `LLM_LIMIT_FRACTION` 0.8); the per-user daily quota is one counter shared by both.
+- **Manual / live check (2026-12-03):** `pytest -m llm_live tests/test_quiz_live.py` with `GEMINI_API_KEY_ASSESSMENT`
+  set — **failed**. The first generation batch was rejected by validation (which check: not recorded, the test database
+  is dropped after the run); the corrective retry got HTTP 403. A direct diagnostic call (only status, error status and
+  check names printed) returned `PERMISSION_DENIED`: "The Gemini API free tier is not available for this project …
+  set up billing". The sub-topic call before it had succeeded. No quiz was assembled and no answer graded live.
+- **Problems found by testing, with their fixes:**
+  - Part 2: two test-design errors, no code bug — the "LLM off" test needed `LLM_ENABLED=false` patched (the local
+    `.env` enables the LLM), and the controlled test vectors shared one plane so "far" was a near-duplicate of "edge";
+    a float tolerance (1e-6) was added so a stored float32 cosine of exactly 0.90 still counts as a duplicate;
+  - Part 2 follow-ups fixed in Part 3: `quiz_seen` was not deleted with the account (now deleted by
+    `DELETE /internal/embeddings/users/{id}`, which Core calls only on account deletion); two concurrent generations
+    could store the same stem (now a unique `(skill_key, stem_hash)` index; a duplicate-key error skips that question);
+  - open: the assessment key's Google project needs billing before the live check can pass; the rejected first batch
+    must be re-checked then.
+
+## Module 7 — rejection logs name the check and the slot; live re-check (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `1bd2628` · test run `2026-12-03T110755-1bd2628` (all suites).
+
+- **Change:** a rejected LLM answer is logged with the check names and where they failed (`where=<check>@slot<n>`, or
+  `@item<i>` = position in the answer list when no slot is known), never prompt or answer text. Quiz schemas put the
+  slot number in the error context. Usage records are unchanged (names only).
+- **Automated tests (all passed):** AI 724 passed, 1 skipped, 6 deselected; AI slow 2 passed, 2 xfailed; Core 310;
+  Gateway 82; frontend 170 (46 node + 124 Vitest).
+- **New tests:** AI `test_quiz.py::test_rejection_logs_name_the_check_and_slot_only` (check + slot logged; stem, option
+  and sub-topic text absent), `::test_reject_locations_fall_back_to_the_item_position`.
+- **Models:** every feature (quiz_topics, quiz_generate, quiz_grade, learning_path, …) uses `settings.LLM_MODEL`
+  (env `LLM_MODEL`; at the check: `gemini-3.5-flash-lite`); only the key differs per profile.
+- **Live re-check:** `pytest -m llm_live tests/test_quiz_live.py` — **failed** on the first call (feature quiz_topics,
+  assessment profile, model `gemini-3.5-flash-lite`): HTTP 403, status `PERMISSION_DENIED`, no reason code in the
+  error details, message "The Gemini API free tier is not available for this project … set up billing". No LLM answer
+  was received, so no named check ran. The 2026-12-02 first-batch rejection remains unexplained (not recorded).
+

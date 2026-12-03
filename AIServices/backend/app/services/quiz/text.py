@@ -21,13 +21,16 @@ def has_url(text: str) -> bool:
     return bool(URL.search(text or ""))
 
 
-def check_text(value: str, limit: int, what: str) -> str:
-    """Raises the named checks url_found / too_long; returns the cleaned text."""
+def check_text(value: str, limit: int, what: str, slot=None) -> str:
+    """Raises the named checks url_found / too_long (with the slot number in the context when known, for the log);
+    returns the cleaned text."""
     value = clean(value)
+    where = {"slot": slot} if isinstance(slot, int) else {}
     if has_url(value):
-        raise PydanticCustomError("url_found", "URLs, web addresses and domain names are not allowed")
+        raise PydanticCustomError("url_found", "URLs, web addresses and domain names are not allowed", where)
     if len(value) > limit:
-        raise PydanticCustomError("too_long", "{what} must be at most {limit} characters", {"what": what, "limit": limit})
+        raise PydanticCustomError("too_long", "{what} must be at most {limit} characters",
+                                  {"what": what, "limit": limit, **where})
     return value
 
 

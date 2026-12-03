@@ -452,3 +452,32 @@ async def test_route_auth_validation_and_shape(quiz, monkeypatch):
         llm_client.use_llm_client(LLMClient(FakeProvider(), db=quiz.db))  # no assessment provider
         missing = await c.post(url, json={"skill": "Elixir"}, headers=headers)
         assert missing.status_code == 503 and missing.json()["code"] == "ASSESSMENT_KEY_MISSING"
+
+
+# ── rejection logs: check names and where (slot / item), never prompt or answer text ──────────────────────────────
+async def test_rejection_logs_name_the_check_and_slot_only(quiz, caplog):
+    slots = blueprint.practice(["Functions"])
+    secret = "SECRET-STEM-TEXT-7f3a"
+
+    def bad(request):
+        qs = [question_for(s.spec(), f"{secret} question for slot {s.slot}?") for s in slots]
+        qs[2]["correct_index"] = 9  # slot 3
+        return json.dumps({"questions": qs})
+    quiz.assessment.push(bad, bad)
+    caplog.set_level(logging.WARNING, logger="app.services.llm.client")
+    with pytest.raises(questions.QuizGenerationFailed):
+        await questions.generate_batch("JavaScript", ["Functions"], slots, user_id=USER)
+    logged = [r.getMessage() for r in caplog.records if "output rejected" in r.getMessage()]
+    assert len(logged) == 2
+    assert all("checks=correct_option_invalid" in m and "where=correct_option_invalid@slot3" in m for m in logged)
+    assert secret not in caplog.text and "Option A" not in caplog.text and "Functions" not in caplog.text
+
+
+def test_reject_locations_fall_back_to_the_item_position():
+    from app.services.llm.client import reject_locations
+    from app.services.quiz import grading
+    with pytest.raises(ValidationError) as err:
+        grading.GradeBatch.model_validate({"items": [{"question_id": "Q", "covered_key_points": [0], "feedback": "ok"},
+                                                     {"question_id": "R", "covered_key_points": [], "feedback": "x" * 201}]})
+    assert reject_locations(err.value) == ["too_long@item1"]
+    assert reject_locations(ValueError("not json")) == ["not_json"]

@@ -9,6 +9,13 @@ is X-User-Id (from Core's verified JWT). Core checks AI consent before calling.
           correct_index?, key_points?, explanation, prompt_ref, source}]}}
        The answers are included (internal only: Core grades and must not forward them before submission).
 
+  POST /internal/quiz/grade
+       {attempt_id, automatic_retry?: bool, items: [{question_id, answer_text (≤ 1000)}] (1-4, short answers)}
+       → {success, data: {attempt_id, prompt_ref, items: [{question_id, score (0-1), covered, total,
+          covered_key_points, feedback}]}}
+       Unknown / non-short-answer question id → 422 UNKNOWN_QUESTION; invalid model answer twice → 502
+       QUIZ_GRADING_FAILED. automatic_retry (Core's background retry) does not count against the user's quota.
+
 Errors: 400 INVALID_USER_ID, 422 VALIDATION_ERROR, 503 DATABASE_UNAVAILABLE / MODEL_LOADING,
 502 QUIZ_GENERATION_FAILED, and the LLM errors (503 ASSESSMENT_KEY_MISSING / LLM_DISABLED / LLM_UNAVAILABLE,
 429 LLM_RATE_LIMITED / LLM_QUOTA_EXCEEDED with Retry-After, 504 LLM_TIMEOUT).
@@ -25,6 +32,7 @@ from app.routes.llm_routes import USER_ID, _error, llm_error
 from app.services.embeddings.model import ModelNotReady
 from app.services.llm.errors import LLMError
 from app.services.quiz import assemble as quiz_assemble
+from app.services.quiz import grading as quiz_grading
 from app.services.quiz.blueprint import BlueprintError, MAX_WEAK_SUBTOPICS
 from app.services.quiz.topics import InvalidSkill
 
@@ -60,6 +68,22 @@ async def assemble_route(body: AssembleRequest, user_id: Optional[str] = Header(
         return _error(422, "VALIDATION_ERROR", str(exc))
     except ModelNotReady:
         return _error(503, "MODEL_LOADING", "The embedding model is still loading. Please try again shortly.")
+    except LLMError as exc:
+        return llm_error(exc)
+    return {"success": True, "data": data}
+
+
+@router.post("/grade")
+async def grade_route(body: quiz_grading.GradeRequest, user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
+    if not user_id or not USER_ID.match(user_id):
+        return _error(400, "INVALID_USER_ID", "X-User-Id (set by CoreServices) is required")
+    db = get_database()
+    if db is None:
+        return _error(503, "DATABASE_UNAVAILABLE", "Database not available")
+    try:
+        data = await quiz_grading.grade(body, user_id, db)
+    except quiz_grading.UnknownQuestion:
+        return _error(422, "UNKNOWN_QUESTION", "A question to grade was not found.")
     except LLMError as exc:
         return llm_error(exc)
     return {"success": True, "data": data}
