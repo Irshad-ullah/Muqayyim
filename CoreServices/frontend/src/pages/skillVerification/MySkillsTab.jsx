@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { skillKeyOf } from '../../components/VerifiedBadge.jsx';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, Search } from 'lucide-react';
 import Badge, { levelVariant } from '../../components/Badge.jsx';
@@ -8,13 +9,16 @@ import { SEARCH_FROM, SOURCE_LABELS, errorMessage, filterSkills, skillAction } f
 // Module 7 Part 5a: every profile skill (all sources) with its verified level, today's attempts left and the action.
 // Starting a quiz can take 10-20 s (AI writes the questions): one start at a time, double clicks are ignored.
 
-export default function MySkillsTab({ onConsentRequired }) {
+// `highlight` (?skill=<name>): that skill is marked, scrolled to and focused (and kept visible while searching).
+export default function MySkillsTab({ onConsentRequired, highlight }) {
   const navigate = useNavigate();
   const [state, setState] = useState({ kind: 'loading' });
   const [query, setQuery] = useState('');
   const [starting, setStarting] = useState(null); // skill being started
   const [error, setError] = useState('');
   const busy = useRef(false);
+  const highlighted = useRef(null);
+  const highlightKey = highlight ? skillKeyOf(highlight) : null;
 
   const load = () => skillVerificationService.listSkills()
     .then((res) => setState({ kind: 'ready', rows: res.data, limits: res.limits }))
@@ -24,6 +28,12 @@ export default function MySkillsTab({ onConsentRequired }) {
     });
 
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (state.kind === 'ready' && highlighted.current) {
+      highlighted.current.scrollIntoView?.({ block: 'center' });
+      highlighted.current.focus?.();
+    }
+  }, [state.kind]);
 
   const act = async (row) => {
     const { action } = skillAction(row);
@@ -58,7 +68,9 @@ export default function MySkillsTab({ onConsentRequired }) {
     );
   }
 
-  const rows = filterSkills(state.rows, query);
+  const pinned = highlightKey && state.rows.find((r) => r.skillKey === highlightKey);
+  let rows = filterSkills(state.rows, query);
+  if (pinned && !rows.includes(pinned)) rows = [pinned, ...rows];
   return (
     <div className="space-y-4 pt-4">
       <p className="text-xs text-slate-500">
@@ -83,8 +95,11 @@ export default function MySkillsTab({ onConsentRequired }) {
       <ul className="space-y-2">
         {rows.map((row) => {
           const action = skillAction(row);
+          const isHighlight = row.skillKey === highlightKey;
           return (
-            <li key={row.skillKey} className="card p-4 flex flex-wrap items-center gap-3" data-testid="skill-row">
+            <li key={row.skillKey} ref={isHighlight ? highlighted : undefined} tabIndex={isHighlight ? -1 : undefined}
+              className={`card p-4 flex flex-wrap items-center gap-3 outline-none ${isHighlight ? 'ring-2 ring-indigo-500' : ''}`}
+              data-testid="skill-row" data-highlighted={isHighlight ? 'true' : undefined}>
               <div className="flex-1 min-w-[12rem] space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium text-slate-900">{row.skill}</span>

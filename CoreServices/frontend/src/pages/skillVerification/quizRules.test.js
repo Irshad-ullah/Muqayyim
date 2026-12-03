@@ -50,3 +50,12 @@ test('error messages and texts', () => {
   assert.match(verifiedText(69.9), /^Not verified yet/);
   assert.deepEqual(filterSkills([{ skill: 'React' }, { skill: 'Python' }], ' rea').map((r) => r.skill), ['React']);
 });
+
+test('"Practice this skill" needs a graded full quiz with weak sub-topics; otherwise "Take skill quiz"', async () => {
+  const { practiceStart } = await import('./quizRules.js');
+  assert.deepEqual(practiceStart('React', { attemptId: 'a1', weakSubtopics: ['Hooks'] }),
+    { label: 'Practice this skill', request: { skill: 'React', mode: 'practice', fromAttemptId: 'a1' } });
+  for (const last of [null, undefined, { attemptId: 'a1', weakSubtopics: [] }, { weakSubtopics: ['Hooks'] }]) {
+    assert.deepEqual(practiceStart('React', last), { label: 'Take skill quiz', request: { skill: 'React', mode: 'full' } });
+  }
+});

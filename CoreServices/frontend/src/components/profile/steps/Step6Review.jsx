@@ -1,4 +1,5 @@
 import React from "react";
+import VerifiedBadge, { verifiedFor, verifiedMap } from "../../VerifiedBadge.jsx";
 import { cvStatusLabel } from "../../../constants/cvStatus.js";
 import {
   User,
@@ -43,6 +44,7 @@ function Empty() {
 
 export default function Step6Review({ profile }) {
   const { personalInfo: pi, skills } = profile;
+  const verified = verifiedMap(profile.verifiedSkills); // Module 7: level badges (display only)
 
   const allSkills = [
     ...(skills?.cv || []),
@@ -237,9 +239,11 @@ export default function Step6Review({ profile }) {
           {allSkills.map((s, i) => (
             <span
               key={i}
-              className="bg-slate-100 text-slate-700 text-xs font-medium px-2.5 py-1 rounded-full"
+              className="bg-slate-100 text-slate-700 text-xs font-medium px-2.5 py-1 rounded-full inline-flex items-center gap-1.5"
+              data-testid="profile-skill"
             >
               {s}
+              <VerifiedBadge verified={verifiedFor(verified, s)} />
             </span>
           ))}
         </div>

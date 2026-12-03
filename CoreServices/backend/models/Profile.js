@@ -55,6 +55,20 @@ const profileSchema = new mongoose.Schema(
       // Module 6: skills of completed learning-path modules (not verified; written only by the learning-path API).
       learning: stringList(),
     },
+    // Module 7: careers the user chose to work towards (role assessment is offered for these only). Written only by
+    // /api/career-matches/targets; learning paths created before this existed are added once (targetRolesBackfilled).
+    targetRoles: {
+      type: [
+        {
+          professionId: { type: String, maxlength: 120 },
+          title: { type: String, maxlength: 200 },
+          selectedAt: Date,
+          _id: false,
+        },
+      ],
+      default: [],
+    },
+    targetRolesBackfilled: { type: Boolean, default: false },
     // Module 7: skills verified by a full quiz (level Advanced or Intermediate). Separate from the skill sources and
     // written only by the skill-verification API (not in the profile save allowlist); the BEST score per skill is kept.
     verifiedSkills: {

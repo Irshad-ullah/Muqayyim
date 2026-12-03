@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Loader2, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock, Loader2 } from 'lucide-react';
 import Navbar from '../../components/Navbar.jsx';
 import Badge, { levelVariant } from '../../components/Badge.jsx';
 import { skillVerificationService } from '../../services/skillVerificationService.js';
+import AnswerReview from './AnswerReview.jsx';
+import RoleResults from './RoleResults.jsx';
 import {
   ANSWER_MAX, AUTOSAVE_MS, POLL_LIMIT, POLL_MS, VERIFIED_PERCENT, answersFromApi, answersToApi, clockSkew, errorMessage,
   formatClock, isAnswered, remainingMs, unansweredNumbers, verifiedText,
@@ -36,7 +38,8 @@ export default function QuizPage() {
         {state.kind === 'error' && <div className="card p-6" role="alert">{state.message}</div>}
         {a && (
           <h1 className="text-2xl font-bold text-slate-900">
-            {a.skill} {a.mode === 'practice' ? 'practice quiz' : 'quiz'}
+            {a.mode === 'role' ? `${a.roleTitle || a.skill} role assessment`
+              : `${a.skill} ${a.mode === 'practice' ? 'practice quiz' : 'quiz'}`}
           </h1>
         )}
         {a?.status === 'in_progress' && (
@@ -50,7 +53,7 @@ export default function QuizPage() {
             <p className="text-sm text-slate-600">It was not submitted in time, so it was not scored. It still counts as one of today's attempts.</p>
           </div>
         )}
-        {a?.status === 'graded' && <QuizResults attempt={a} />}
+        {a?.status === 'graded' && (a.mode === 'role' ? <RoleResults attempt={a} /> : <QuizResults attempt={a} />)}
       </main>
     </div>
   );
@@ -191,8 +194,9 @@ function QuizRunner({ attempt, skew, onDone, onExpired }) {
       <section className="card p-5 space-y-4" aria-labelledby="question-heading">
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <span>Question {index + 1} of {questions.length}</span>
+          {q.skill && <Badge variant="intermediate" data-testid="question-skill">{q.skill}</Badge>}
           <Badge variant="neutral">{q.difficulty}</Badge>
-          {q.subtopic && <span>{q.subtopic}</span>}
+          {q.subtopic && q.subtopic !== 'general' && <span>{q.subtopic}</span>}
         </div>
         <h2 id="question-heading" ref={heading} tabIndex={-1} className="text-lg font-medium text-slate-900 outline-none"
           data-testid="question-stem">
@@ -308,7 +312,6 @@ function QuizResults({ attempt }) {
   const navigate = useNavigate();
   const [practice, setPractice] = useState({ busy: false, error: '' });
   const r = attempt.result;
-  const answers = answersFromApi(attempt.answers);
   const full = attempt.mode === 'full';
 
   const startPractice = async () => {
@@ -369,45 +372,7 @@ function QuizResults({ attempt }) {
         </section>
       )}
 
-      <section className="space-y-3" aria-labelledby="review-title">
-        <h2 id="review-title" className="font-semibold text-slate-900">Review</h2>
-        {attempt.questions.map((q, i) => {
-          const a = answers[q.id] || {};
-          const res = q.result || {};
-          return (
-            <article key={q.id} className="card p-4 space-y-2" data-testid="review-item">
-              <div className="flex items-start gap-2">
-                {(q.type === 'mcq' ? res.correct : res.score >= 0.5)
-                  ? <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" aria-label="Correct" />
-                  : <XCircle className="w-5 h-5 text-rose-600 flex-shrink-0" aria-label="Not correct" />}
-                <p className="font-medium text-slate-900">{i + 1}. {q.stem}</p>
-              </div>
-              {q.type === 'mcq' ? (
-                <div className="text-sm space-y-1 pl-7">
-                  <p><span className="text-slate-500">Your answer: </span>
-                    {Number.isInteger(a.choice) ? q.options[a.choice] : <em>not answered</em>}</p>
-                  <p><span className="text-slate-500">Correct answer: </span>{q.options[q.correctIndex]}</p>
-                </div>
-              ) : (
-                <div className="text-sm space-y-1 pl-7">
-                  <p><span className="text-slate-500">Your answer: </span>{a.text?.trim() ? a.text : <em>not answered</em>}</p>
-                  <p className="text-slate-500">Key points ({res.covered ?? 0} of {res.total ?? q.keyPoints?.length ?? 0} covered):</p>
-                  <ul className="list-disc pl-5" data-testid="key-points">
-                    {(q.keyPoints || []).map((point, k) => (
-                      <li key={k} className={(res.coveredKeyPoints || []).includes(k) ? 'text-emerald-700' : 'text-slate-600'}>
-                        {point}{(res.coveredKeyPoints || []).includes(k) ? ' (covered)' : ''}
-                      </li>
-                    ))}
-                  </ul>
-                  {res.feedback && <p><span className="text-slate-500">Feedback: </span>{res.feedback}</p>}
-                </div>
-              )}
-              {q.explanation && <p className="text-sm text-slate-600 pl-7"><span className="text-slate-500">Why: </span>{q.explanation}</p>}
-              <p className="text-xs text-slate-400 pl-7">{res.earned ?? 0} of {res.max ?? q.weight} points</p>
-            </article>
-          );
-        })}
-      </section>
+      <AnswerReview attempt={attempt} />
     </div>
   );
 }

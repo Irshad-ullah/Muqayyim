@@ -2,6 +2,7 @@ import React, { useId, useState } from 'react';
 import { CheckCircle2, CircleDashed, GraduationCap, Info, Lightbulb, XCircle } from 'lucide-react';
 import { ESCO_NOTE, SOURCE_NAMES, countsText, formatScore, relatedHint, skillNote } from './careerRules.js';
 import GeneratePathDialog from '../learning/GeneratePathDialog.jsx';
+import VerifiedBadge, { verifiedFor } from '../../components/VerifiedBadge.jsx';
 
 // Details of one career (FR7.4–FR7.7): required skills marked held / related / missing (icon +
 // text, never colour alone), optional skills, the explanation, the sources with attribution, and
@@ -51,7 +52,7 @@ export function EscoInfo() {
 // next to an icon; colour only repeats it.
 // A related hint (Module 5.2, related credit off) is a suggestion for a MISSING skill of this career only: it is
 // shown under the status, in a separate style, and never changes the status or the match %.
-function SkillRow({ row }) {
+function SkillRow({ row, verified }) {
   const Icon = ICONS[row.status];
   const hint = relatedHint(row);
   return (
@@ -59,6 +60,8 @@ function SkillRow({ row }) {
       <Icon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${TONES[row.status]}`} aria-hidden="true" />
       <div className="min-w-0">
         <span className="text-sm text-slate-800">{row.name}</span>
+        {/* Module 7: a level badge for a skill the user verified with a quiz (display only, never in the match %) */}
+        <VerifiedBadge verified={verifiedFor(verified, row.via?.name, row.name)} className="ml-2 align-middle" />
         <p className={`text-xs ${TONES[row.status]}`}>{skillNote(row)}</p>
         {hint && (
           <p className="mt-0.5 text-xs italic text-sky-700 flex items-center gap-1" data-testid="related-hint">
@@ -71,7 +74,7 @@ function SkillRow({ row }) {
   );
 }
 
-function MemberSection({ member, merged, scoringMode }) {
+function MemberSection({ member, merged, scoringMode, verified }) {
   const optionalId = useId();
   return (
     <section className="space-y-4" aria-label={`${SOURCE_NAMES[member.source] || member.source} details`} data-testid="member">
@@ -96,7 +99,7 @@ function MemberSection({ member, merged, scoringMode }) {
           Required skills ({countsText(member, scoringMode)})
         </h4>
         <ul className="divide-y divide-slate-100" aria-label="Required skills">
-          {member.required.map((row) => <SkillRow key={row.key} row={row} />)}
+          {member.required.map((row) => <SkillRow key={row.key} row={row} verified={verified} />)}
         </ul>
       </div>
 
@@ -106,7 +109,7 @@ function MemberSection({ member, merged, scoringMode }) {
             Optional skills ({member.optional.length}, not counted in the match %)
           </summary>
           <ul className="divide-y divide-slate-100" aria-labelledby={optionalId}>
-            {member.optional.map((row) => <SkillRow key={row.key} row={row} />)}
+            {member.optional.map((row) => <SkillRow key={row.key} row={row} verified={verified} />)}
           </ul>
         </details>
       )}
@@ -116,7 +119,40 @@ function MemberSection({ member, merged, scoringMode }) {
   );
 }
 
-export default function CareerDetails({ detail }) {
+// Module 7: "Select this career" / "Selected ✓ – remove" (a selected career unlocks its role assessment).
+function SelectCareer({ selected, onToggle }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const toggle = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await onToggle();
+    } catch (err) {
+      setError(err.message || 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex items-center gap-2 flex-wrap" data-testid="select-career">
+      {selected ? (
+        <button type="button" className="btn-secondary text-sm" onClick={toggle} disabled={busy}
+          aria-label="Selected. Remove this career from your selected careers">
+          {busy ? 'Saving…' : 'Selected ✓ – remove'}
+        </button>
+      ) : (
+        <button type="button" className="btn-primary text-sm" onClick={toggle} disabled={busy}>
+          {busy ? 'Saving…' : 'Select this career'}
+        </button>
+      )}
+      {!selected && <span className="text-xs text-slate-500">Selecting a career unlocks its role assessment.</span>}
+      {error && <span className="text-xs text-red-700" role="alert">{error}</span>}
+    </div>
+  );
+}
+
+export default function CareerDetails({ detail, verified, selected, onToggleSelected }) {
   const [generating, setGenerating] = useState(false);
   const merged = detail.members.length > 1;
   const gaps = new Set(detail.members.flatMap((m) => m.gaps));
@@ -130,6 +166,7 @@ export default function CareerDetails({ detail }) {
           <span>{detail.categories?.join(' / ') || detail.category}</span>
           {detail.sources.map((s) => <SourceBadge key={s.profession_id} source={s.source} />)}
         </p>
+        {onToggleSelected && <SelectCareer selected={selected} onToggle={onToggleSelected} />}
         {merged && (
           <p className="text-xs text-slate-500" data-testid="merged-note">
             Listed by both {detail.sources.map((s) => SOURCE_NAMES[s.source]).join(' and ')}; the match shown is the higher one.
@@ -154,7 +191,7 @@ export default function CareerDetails({ detail }) {
       {detail.members.map((member, i) => (
         <React.Fragment key={member.profession_id}>
           {i > 0 && <hr className="border-slate-200" />}
-          <MemberSection member={member} merged={merged} scoringMode={detail.scoring_mode} />
+          <MemberSection member={member} merged={merged} scoringMode={detail.scoring_mode} verified={verified} />
         </React.Fragment>
       ))}
     </article>

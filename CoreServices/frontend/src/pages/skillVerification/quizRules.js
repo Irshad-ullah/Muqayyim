@@ -21,6 +21,15 @@ const MESSAGES = {
   QUIZ_EXPIRED: 'Time is up for this quiz. It was not scored.',
   QUIZ_ALREADY_SUBMITTED: 'This quiz was already submitted.',
   SKILL_NOT_QUIZZABLE: 'A quiz cannot be made for this skill.',
+  // role assessments (Part 5b)
+  ROLE_NOT_MATCHED: 'This career is no longer in your career matches. Refresh the list and choose another one.',
+  ROLE_TOO_FEW_QUESTIONS: 'We could not prepare enough questions for this role right now. Please try again later; this try was not counted.',
+  ROLE_HAS_NO_SKILLS: 'This career has no skills to assess.',
+  ROLE_NOT_SELECTED: 'Select this career on Career Matches first to unlock its assessment.',
+  EMBEDDINGS_PENDING: 'Your skills are still being processed. Please try again in a minute.',
+  MODEL_LOADING: 'The service is starting up. Please try again in a minute.',
+  INDEX_BUILDING: 'Career data is being updated. Please try again in a minute.',
+  MATCHING_UNAVAILABLE: 'Career matching is temporarily unavailable. Please try again shortly.',
   VALIDATION_ERROR: 'Something in the request was not valid. Please try again.',
 };
 
@@ -31,6 +40,10 @@ export const errorMessage = (err) => {
     return `Skill quizzes are busy right now. Please try again in ${err.retryAfterSeconds} seconds.`;
   }
   if (err.code === 'QUIZ_DAILY_LIMIT' && err.message) return err.message;
+  if (err.status === 503 && err.retryAfterSeconds) {
+    const base = (MESSAGES[err.code] || 'This is temporarily unavailable.').replace(/ Please try again.*$/, '');
+    return `${base} Please try again in ${err.retryAfterSeconds} seconds.`;
+  }
   if (MESSAGES[err.code]) return MESSAGES[err.code];
   if (err.status >= 500 || !err.status) return 'Something went wrong on our side. Please try again shortly.';
   return err.message || 'Something went wrong. Please try again.';
@@ -91,3 +104,50 @@ export const filterSkills = (rows, query) => {
   const q = query.trim().toLowerCase();
   return q ? rows.filter((r) => r.skill.toLowerCase().includes(q)) : rows;
 };
+
+// ── role assessment (Part 5b) ───────────────────────────────────────────────
+export const ROLE_NOTE = "Shows how ready you are for this role; it doesn't verify individual skills.";
+export const ROLE_LIST_PAGE = 25; // roles shown before "Show all"
+
+/** The button for a role row: { action: start | resume | retake, label, disabled, reason } */
+export const roleAction = (row, limit = 2) => {
+  if (row.inProgressAttemptId) return { action: 'resume', label: 'Resume', disabled: false };
+  const base = row.latest ? { action: 'retake', label: 'Retake' } : { action: 'start', label: 'Start' };
+  if (row.attemptsLeft <= 0) {
+    return { ...base, disabled: true, reason: `No role assessments left today for this role (${limit} per day). Try again tomorrow.` };
+  }
+  return { ...base, disabled: false };
+};
+
+/** Readiness label → Badge variant and text (display only). */
+export const ROLE_LABELS = {
+  strong: { variant: 'advanced', text: 'Strong' },
+  partial: { variant: 'developing', text: 'Partial' },
+  gap: { variant: 'not_yet', text: 'Gap' },
+  not_assessed: { variant: 'neutral', text: 'Not assessed' },
+};
+
+/** What to offer for a skill row: learn it (missing from the profile), practise it (held but gap / partial — see
+ * practiceStart), or verify it (held and strong, or not assessed). */
+export const skillRowAction = (row) => {
+  if (!row.held) return 'learn';
+  if (row.label === 'gap' || row.label === 'partial') return 'practice';
+  return 'verify';
+};
+
+export const formatDate = (value) => (value
+  ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+export const filterRoles = (rows, query) => {
+  const q = query.trim().toLowerCase();
+  return q ? rows.filter((r) => `${r.title} ${r.category || ''}`.toLowerCase().includes(q)) : rows;
+};
+
+/**
+ * "Practice this skill" or "Take skill quiz" for a held skill that scored gap / partial: practice mode needs a graded
+ * full quiz of that skill with weak sub-topics (lastFull from GET /skills); otherwise a full quiz.
+ * → { label, request } for skillVerificationService.start
+ */
+export const practiceStart = (skill, lastFull) => (lastFull?.attemptId && lastFull.weakSubtopics?.length
+  ? { label: 'Practice this skill', request: { skill, mode: 'practice', fromAttemptId: lastFull.attemptId } }
+  : { label: 'Take skill quiz', request: { skill, mode: 'full' } });

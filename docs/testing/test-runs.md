@@ -477,3 +477,48 @@ Result: **PASS** · total time 274 s
 | Frontend node --test + Vitest | ✅ 202 passed (50 node + 152 Vitest), 0 failed | 15.0 s | `node --test: pass 50, fail 0 (0.2s) \| Vitest: 152 passed (152) (14.7s)` |
 
 Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 16:59 Pakistan Standard Time · `2fe5699` (main, 15 uncommitted change(s))
+
+Commit: Frontend: replace top navbar with grouped collapsible sidebar  
+Result: **PASS** · total time 270 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 743 passed, 0 failed, 1 skipped, 7 deselected | 171.7 s | `743 passed, 1 skipped, 7 deselected in 171.67s (0:02:51)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 747 deselected | 9.7 s | `2 passed, 747 deselected, 2 xfailed in 9.68s` |
+| CoreServices Jest | ✅ 351 passed, 0 failed | 59.1 s | `Tests: 351 passed, 351 total \| Test Suites: 26 passed, 26 total` |
+| API Gateway Jest | ✅ 89 passed, 0 failed | 4.7 s | `Tests: 89 passed, 89 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 216 passed (50 node + 166 Vitest), 0 failed | 15.7 s | `node --test: pass 50, fail 0 (0.2s) \| Vitest: 166 passed (166) (15.4s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 21:21 Pakistan Standard Time · `2fe5699` (main, 31 uncommitted change(s))
+
+Commit: Frontend: replace top navbar with grouped collapsible sidebar  
+Result: **PASS** · total time 411 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 748 passed, 0 failed, 1 skipped, 7 deselected | 272.3 s | `748 passed, 1 skipped, 7 deselected in 272.34s (0:04:32)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 752 deselected | 14.7 s | `2 passed, 752 deselected, 2 xfailed in 14.72s` |
+| CoreServices Jest | ✅ 355 passed, 0 failed | 85.8 s | `Tests: 355 passed, 355 total \| Test Suites: 26 passed, 26 total` |
+| API Gateway Jest | ✅ 89 passed, 0 failed | 5.0 s | `Tests: 89 passed, 89 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 220 passed (50 node + 170 Vitest), 0 failed | 18.3 s | `node --test: pass 50, fail 0 (0.3s) \| Vitest: 170 passed (170) (18.0s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 21:42 Pakistan Standard Time · `2fe5699` (main, 31 uncommitted change(s))
+
+Commit: Frontend: replace top navbar with grouped collapsible sidebar  
+Result: **PASS** · total time 462 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 747 passed, 0 failed, 1 skipped, 7 deselected | 310.0 s | `747 passed, 1 skipped, 7 deselected in 310.04s (0:05:10)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 751 deselected | 22.4 s | `2 passed, 751 deselected, 2 xfailed in 22.45s` |
+| CoreServices Jest | ✅ 356 passed, 0 failed | 88.5 s | `Tests: 356 passed, 356 total \| Test Suites: 26 passed, 26 total` |
+| API Gateway Jest | ✅ 89 passed, 0 failed | 4.9 s | `Tests: 89 passed, 89 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 221 passed (51 node + 170 Vitest), 0 failed | 17.5 s | `node --test: pass 51, fail 0 (0.3s) \| Vitest: 170 passed (170) (17.2s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

@@ -26,5 +26,23 @@ export const getMatches = () => get('', 'Could not load your career matches');
 export const getMatch = (professionId) =>
   get(`/${encodeURIComponent(professionId)}`, 'Could not load this career');
 
-export const careerMatchService = { getMatches, getMatch };
+// Module 7: selected careers ([{ professionId, title, selectedAt }]); a role assessment is offered for these only.
+const send = async (method, path, body, fallback) => {
+  const res = await apiFetch(`${API_BASE_URL}/api/career-matches${path}`, {
+    method, headers: { ...authHeaders(), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = apiError(res, data, fallback);
+    error.retryAfterSeconds = data?.retryAfterSeconds || Number(res.headers.get('Retry-After')) || undefined;
+    throw error;
+  }
+  return data.data;
+};
+export const getTargets = () => send('GET', '/targets', undefined, 'Could not load your selected careers');
+export const selectTarget = (professionId) => send('POST', '/targets', { professionId }, 'Could not select this career');
+export const removeTarget = (professionId) =>
+  send('DELETE', `/targets/${encodeURIComponent(professionId)}`, undefined, 'Could not remove this career');
+
+export const careerMatchService = { getMatches, getMatch, getTargets, selectTarget, removeTarget };
 export default careerMatchService;

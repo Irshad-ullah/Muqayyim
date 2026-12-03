@@ -6,6 +6,7 @@ import QuizAttempt from '../models/QuizAttempt.js';
 import User from '../models/User.js';
 import { consentView, hasConsent } from './aiController.js';
 import { fetchMatch, fetchMatches } from './careerMatchController.js';
+import { ensureTargets } from '../services/targetRoles.js';
 import { requestAssemble, requestAssembleRole, requestGrade } from '../services/aiQuizClient.js';
 import { logError } from '../services/errorLogger.js';
 import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
@@ -361,7 +362,7 @@ const MATCH_NOT_READY = new Set(['EMBEDDINGS_PENDING', 'MODEL_LOADING', 'INDEX_B
 const roleKeyOf = (professionId) => `role:${professionId}`;
 
 /** A career-match answer that is not a success → the user's response (not-ready codes pass through). */
-const matchFailure = (res, ai) => {
+export const matchFailure = (res, ai) => {
   const code = ai?.data?.code;
   if (ai && ai.status === 503 && MATCH_NOT_READY.has(code)) {
     if (ai.retryAfter) res.set('Retry-After', String(ai.retryAfter));
@@ -403,6 +404,12 @@ export const selectRoleSkills = (member) => {
 const createRoleQuiz = async (req, res, body) => {
   const userId = req.user.userId;
   const key = roleKeyOf(body.professionId);
+  // Only careers the user selected (Career Matches → "Select this career"); not counted, nothing sent to AI.
+  const targets = await ensureTargets(userId);
+  if (!targets.some((t) => t.professionId === body.professionId)) {
+    return res.status(403).json({ success: false, code: 'ROLE_NOT_SELECTED',
+      message: 'Select this career on Career Matches first to unlock its assessment.' });
+  }
   let match;
   try {
     match = await fetchMatch(req, body.professionId);
@@ -471,6 +478,8 @@ export const listRoles = guarded('Could not load your career matches', withConse
     return matchFailure(res, null);
   }
   if (matches.status !== 200 || !matches.data?.success) return matchFailure(res, matches);
+  // Only the careers the user selected that are still in their matches.
+  const selected = new Map((await ensureTargets(userId)).map((t) => [t.professionId, t]));
   await expireStale({ userId, mode: 'role' });
   const [count, open, graded] = await Promise.all([
     countsToday(userId),
@@ -480,10 +489,12 @@ export const listRoles = guarded('Could not load your career matches', withConse
   ]);
   const latest = new Map();
   for (const a of graded) if (!latest.has(a.professionId)) latest.set(a.professionId, a);
-  const data = (matches.data.data?.results || []).map((r, i) => {
+  const data = (matches.data.data?.results || []).map((r, i) => ({ r, rank: i + 1 }))
+    .filter(({ r }) => selected.has(r.profession_id)).map(({ r, rank }) => {
     const last = latest.get(r.profession_id);
     return {
-      professionId: r.profession_id, title: r.title, category: r.category, matchScore: r.score, rank: i + 1,
+      professionId: r.profession_id, title: r.title, category: r.category, matchScore: r.score, rank,
+      selectedAt: selected.get(r.profession_id).selectedAt,
       attemptsLeft: Math.max(0, DAILY_LIMITS.role - count(roleKeyOf(r.profession_id), 'role')),
       inProgressAttemptId: open.find((a) => a.professionId === r.profession_id)?._id?.toString() || null,
       latest: last ? { attemptId: String(last._id), readiness: last.result.percent, gradedAt: last.gradedAt,

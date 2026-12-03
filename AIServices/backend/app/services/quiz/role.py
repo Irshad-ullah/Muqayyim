@@ -1,21 +1,24 @@
 """
-Role assessment assembly (Module 7 Part 4b), behind POST /internal/quiz/assemble_role.
+Role assessment assembly (Module 7 Part 4b), behind POST /internal/quiz/assemble_role. Questions are generated only when
+the user starts a role assessment (counted against the user's daily quota).
 
 - Input: up to MAX_SKILLS skill names (Core picks them from the career match). Per skill: 3 MCQ slots, one easy, one
   medium, one hard (weights 1 / 2 / 3).
 - Unseen bank questions first: any sub-topic of the skill, same type and difficulty, oldest first.
 - No sub-topic call: a generated question uses the skill's cached sub-topics (ai_db.skill_topics) when present, in
   turn, else the sub-topic "general".
-- All missing slots of all skills are generated in at most MAX_CALLS batched calls (prompt quiz_role, feature
-  quiz_generate → the assessment key profile; no LLM cache, so a retry gets a fresh answer), each validated like
-  quiz_questions (the client's corrective retry). Near-duplicates (cosine ≥ 0.90) and exact stem repeats are not
-  stored. Fallbacks for slots still empty (difficulty fixed): a. up to EXTRA_ROUNDS more calls; c. a question of the
-  same skill and difficulty this user saw longest ago, at most MAX_REUSED_SEEN per assessment (reused_seen). What is
-  still empty is left out and reported as `unfilled` (Core decides whether enough questions remain).
+- Missing slots are generated in calls of BATCH_SIZE questions (prompt quiz_role, feature quiz_generate → the
+  assessment key profile; no LLM cache), at most PARALLEL calls at a time — every call still takes its slot from the
+  shared RPM / TPM / RPD limiter. Results are de-duplicated one by one after the calls of a round (cosine ≥ 0.90 and
+  exact stem repeats are not stored). A call that is invalid twice, times out or is rate limited leaves its slots
+  empty; then a. up to EXTRA_ROUNDS more rounds for the empty slots, c. questions of the same skill and difficulty this
+  user saw longest ago (at most MAX_REUSED_SEEN, reused_seen). What is still empty is reported as `unfilled` (Core
+  decides whether enough questions remain). If nothing at all was filled, the last LLM error is raised.
 - Generated questions go into the shared bank; the returned ids are marked seen per skill. Answers are returned
   (internal response; Core scores). Each call and the assessment are logged as counts only.
 """
 
+import asyncio
 import logging
 from typing import Dict, List, Optional
 
@@ -24,7 +27,7 @@ from pydantic import Field
 from app.config.database import get_database
 from app.services.embeddings.model import ModelNotReady, get_embedder
 from app.services.llm.client import get_llm_client
-from app.services.llm.errors import LLMInvalidOutput
+from app.services.llm.errors import LLMError, LLMInvalidOutput, LLMRateLimited, LLMTimeout
 from app.services.llm.prompts import data_block
 from app.services.quiz import bank, blueprint, questions
 from app.services.quiz import text as qtext
@@ -33,18 +36,19 @@ from app.services.quiz.questions import GeneratedQuestion, QuestionBatch
 from app.services.quiz.topics import skill_identity
 
 PROMPT = "quiz_role"
-MAX_SKILLS, PER_SKILL, MAX_CALLS = 10, 3, 2
+MAX_SKILLS, PER_SKILL = 10, 3
 DIFFICULTIES = (EASY, MEDIUM, HARD)
 GENERAL = "general"
-BATCH_MAX = (MAX_SKILLS * PER_SKILL + 1) // 2  # 15: two calls cover 10 skills
-EXTRA_ROUNDS = 2  # calls after the first pass, for slots still empty
+BATCH_SIZE = 5  # questions per call: short answers stay well inside the provider timeout
+PARALLEL = 3  # calls in flight at a time (each still passes the shared rate limiter)
+EXTRA_ROUNDS = 2  # rounds after the first, for slots still empty
 MAX_REUSED_SEEN = 4
 logger = logging.getLogger(__name__)
 
 
 class RoleQuestionBatch(QuestionBatch):
     """A role batch: up to 15 questions (half of 10 skills × 3) across skills; the same checks as QuestionBatch."""
-    questions: List[GeneratedQuestion] = Field(..., min_length=1, max_length=BATCH_MAX)
+    questions: List[GeneratedQuestion] = Field(..., min_length=1, max_length=BATCH_SIZE)
 
 
 def _skills(names: List[str]) -> List[dict]:
@@ -119,9 +123,10 @@ async def assemble_role(*, skills: List[str], user_id: str, db=None) -> dict:
             if skill_of[s.slot] is skill and pools.get(s.difficulty):
                 chosen[s.slot] = (pools[s.difficulty].pop(0), "bank")
     reused = len(chosen)
-    stats = {"generated": 0, "near_duplicates": 0, "check_rejections": 0, "reused_seen": 0}
+    stats = {"generated": 0, "near_duplicates": 0, "check_rejections": 0, "timeouts": 0, "rate_limited": 0, "reused_seen": 0}
+    last_error = None
 
-    # Generate the missing slots of all skills in at most MAX_CALLS batched calls.
+    # Generate the missing slots: calls of BATCH_SIZE, PARALLEL at a time, then up to EXTRA_ROUNDS more rounds.
     refs = set()
     missing = [s for s in slots if s.slot not in chosen]
     if missing:
@@ -131,44 +136,9 @@ async def assemble_role(*, skills: List[str], user_id: str, db=None) -> dict:
         avoid = []
         for skill in chosen_skills:
             avoid += await bank.recent_stems(db, skill["skill_key"], 5)
-        # The first pass needs at most MAX_CALLS calls; then up to EXTRA_ROUNDS more for slots still empty.
-        calls_left = min(MAX_CALLS, -(-len(missing) // BATCH_MAX)) + EXTRA_ROUNDS
-        call_no = 0
-        while missing and calls_left:
-            # As few calls as possible (at most BATCH_MAX slots each); the rest of the budget refills empty slots.
-            needed = min(calls_left, -(-len(missing) // BATCH_MAX))
-            take = -(-len(missing) // needed)
-            batch, missing = missing[:take], missing[take:]
-            calls_left -= 1
-            call_no += 1
-            counts = {"slots": len(batch), "generated": 0, "near_duplicates": 0, "check_rejections": 0}
-            try:
-                by_slot, ref, checks = await _generate(skill_of, batch, user_id=user_id, avoid=avoid)
-            except questions.QuizGenerationFailed:  # invalid twice: the whole call counts as rejected
-                counts["check_rejections"] = len(batch)
-                stats["check_rejections"] += len(batch)
-                missing.extend(batch)
-                _log_call(call_no, counts)
-                continue
-            refs.add(ref)
-            counts["check_rejections"] = checks
-            stats["check_rejections"] += checks
-            for s in batch:
-                q = by_slot[s.slot]
-                fields = {"subtopic": s.subtopic, "type": MCQ, "difficulty": s.difficulty, "stem": q.stem,
-                          "options": q.options, "correct_index": q.correct_index, "key_points": None,
-                          "explanation": q.explanation}
-                [doc] = await bank.insert_questions(db, embedder, skill_of[s.slot]["skill_key"], [fields], ref)
-                avoid.insert(0, q.stem)
-                if doc is not None:
-                    chosen[s.slot] = (doc, "generated")
-                    counts["generated"] += 1
-                else:
-                    missing.append(s)  # a near-duplicate: retried by the next call while the budget lasts
-                    counts["near_duplicates"] += 1
-            stats["generated"] += counts["generated"]
-            stats["near_duplicates"] += counts["near_duplicates"]
-            _log_call(call_no, counts)
+        filled, last_error = await _fill(db, embedder, skill_of, missing, user_id=user_id, avoid=avoid, stats=stats, refs=refs)
+        for slot_no, doc in filled.items():
+            chosen[slot_no] = (doc, "generated")
 
     # c. questions this user saw longest ago (same skill and difficulty), at most MAX_REUSED_SEEN
     moved: Dict[str, list] = {}
@@ -193,9 +163,12 @@ async def assemble_role(*, skills: List[str], user_id: str, db=None) -> dict:
 
     unfilled = len([s for s in slots if s.slot not in chosen])
     logger.info("quiz assembled mode=role slots=%d bank=%d generated=%d near_duplicates=%d check_rejections=%d "
-                "fallback_seen=%d unfilled=%d", len(slots), reused, stats["generated"], stats["near_duplicates"],
-                stats["check_rejections"], stats["reused_seen"], unfilled)
+                "timeouts=%d rate_limited=%d fallback_seen=%d unfilled=%d", len(slots), reused, stats["generated"],
+                stats["near_duplicates"], stats["check_rejections"], stats["timeouts"], stats["rate_limited"],
+                stats["reused_seen"], unfilled)
     if not chosen:
+        if missing and last_error is not None:
+            raise last_error  # nothing at all: the LLM's own error (busy, timeout, …) says why
         raise questions.QuizGenerationFailed()
     ordered = [s for s in slots if s.slot in chosen]
     out = [_public(chosen[s.slot][0], s, skill_of[s.slot], chosen[s.slot][1]) for s in ordered]
@@ -212,7 +185,65 @@ async def assemble_role(*, skills: List[str], user_id: str, db=None) -> dict:
     }
 
 
-def _log_call(call_no: int, counts: dict) -> None:
+def _log_call(round_no: int, call_no: int, counts: dict) -> None:
     """One generation call of a role assessment, as counts only (never a question or a skill)."""
-    logger.info("quiz batch mode=role call=%d slots=%d generated=%d near_duplicates=%d check_rejections=%d",
-                call_no, counts["slots"], counts["generated"], counts["near_duplicates"], counts["check_rejections"])
+    logger.info("quiz batch mode=role round=%d call=%d slots=%d generated=%d near_duplicates=%d check_rejections=%d "
+                "timeouts=%d rate_limited=%d", round_no, call_no, counts["slots"], counts["generated"],
+                counts["near_duplicates"], counts["check_rejections"], counts["timeouts"], counts["rate_limited"])
+
+
+async def _fill(db, embedder, skill_of: Dict[int, dict], slots: List[Slot], *, user_id: str, avoid: List[str],
+                stats: dict, refs: set):
+    """Generate questions for `slots`: rounds of calls of BATCH_SIZE (PARALLEL at a time); the results of a round are
+    stored one by one (near-duplicates refused). Returns ({slot number: stored doc}, the last LLM error or None)."""
+    filled: Dict[int, dict] = {}
+    todo = list(slots)
+    last_error: Optional[LLMError] = None
+    gate = asyncio.Semaphore(PARALLEL)
+
+    async def one(batch):
+        async with gate:
+            try:
+                return await _generate(skill_of, batch, user_id=user_id, avoid=list(avoid))
+            except (questions.QuizGenerationFailed, LLMTimeout, LLMRateLimited) as exc:
+                return exc
+
+    for round_no in range(1, 2 + EXTRA_ROUNDS):
+        if not todo:
+            break
+        batches = [todo[i:i + BATCH_SIZE] for i in range(0, len(todo), BATCH_SIZE)]
+        outcomes = await asyncio.gather(*(one(b) for b in batches))
+        todo = []
+        for call_no, (batch, outcome) in enumerate(zip(batches, outcomes), start=1):
+            counts = {"slots": len(batch), "generated": 0, "near_duplicates": 0, "check_rejections": 0, "timeouts": 0,
+                      "rate_limited": 0}
+            if isinstance(outcome, Exception):
+                key = {questions.QuizGenerationFailed: "check_rejections", LLMTimeout: "timeouts",
+                       LLMRateLimited: "rate_limited"}[type(outcome)]
+                counts[key] = len(batch) if key == "check_rejections" else 1
+                stats[key] = stats.get(key, 0) + counts[key]
+                last_error = outcome
+                todo.extend(batch)
+                _log_call(round_no, call_no, counts)
+                continue
+            by_slot, ref, checks = outcome
+            refs.add(ref)
+            counts["check_rejections"] = checks
+            stats["check_rejections"] = stats.get("check_rejections", 0) + checks
+            for s in batch:
+                q = by_slot[s.slot]
+                fields = {"subtopic": s.subtopic, "type": MCQ, "difficulty": s.difficulty, "stem": q.stem,
+                          "options": q.options, "correct_index": q.correct_index, "key_points": None,
+                          "explanation": q.explanation}
+                [doc] = await bank.insert_questions(db, embedder, skill_of[s.slot]["skill_key"], [fields], ref)
+                avoid.insert(0, q.stem)
+                if doc is not None:
+                    filled[s.slot] = doc
+                    counts["generated"] += 1
+                else:
+                    todo.append(s)  # a near-duplicate: tried again in the next round
+                    counts["near_duplicates"] += 1
+            stats["generated"] = stats.get("generated", 0) + counts["generated"]
+            stats["near_duplicates"] = stats.get("near_duplicates", 0) + counts["near_duplicates"]
+            _log_call(round_no, call_no, counts)
+    return filled, last_error

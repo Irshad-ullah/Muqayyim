@@ -5,6 +5,7 @@ import Navbar from '../components/Navbar.jsx';
 import { careerMatchService } from '../services/careerMatchService.js';
 import usePolling from './admin/taxonomy/usePolling.js';
 import CareerDetails, { SourceBadge } from './careers/CareerDetails.jsx';
+import { useVerifiedSkills } from '../components/VerifiedBadge.jsx';
 import {
   ESCO_NOTE,
   SORTS,
@@ -75,6 +76,16 @@ export default function CareerMatchesPage() {
   const [filters, setFilters] = useState({ sort: 'score_desc', category: '', source: '', minScore: 0 });
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState({ kind: 'idle' });
+  const verified = useVerifiedSkills(); // Module 7: level badges on verified skills (loaded once)
+  const [targets, setTargets] = useState(() => new Set()); // Module 7: selected careers
+  useEffect(() => {
+    careerMatchService.getTargets().then((list) => setTargets(new Set(list.map((t) => t.professionId)))).catch(() => {});
+  }, []);
+  const toggleTarget = async (professionId) => {
+    const list = targets.has(professionId)
+      ? await careerMatchService.removeTarget(professionId) : await careerMatchService.selectTarget(professionId);
+    setTargets(new Set(list.map((t) => t.professionId)));
+  };
   const buttons = useRef({});
   const detailsRef = useRef(null);
 
@@ -253,7 +264,10 @@ export default function CareerMatchesPage() {
 
                 <div className="lg:col-span-3" ref={detailsRef}>
                   {detail.kind === 'loading' && <StateBox icon={RefreshCw} title="Loading details…" testId="detail-loading" />}
-                  {detail.kind === 'ready' && <CareerDetails detail={detail.data} />}
+                  {detail.kind === 'ready' && (
+                    <CareerDetails detail={detail.data} verified={verified} selected={targets.has(detail.data.profession_id)}
+                      onToggleSelected={() => toggleTarget(detail.data.profession_id)} />
+                  )}
                   {!['idle', 'loading', 'ready'].includes(detail.kind) && (
                     <StateBox title={detail.title} testId="detail-error"><p>{detail.message}</p></StateBox>
                   )}

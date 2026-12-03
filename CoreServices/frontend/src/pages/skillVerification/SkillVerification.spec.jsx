@@ -7,7 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 // Module 7 Part 5a: Skill Verification pages with mocked services. Timer, autosave and polling tests use fake timers
 // (no real waits).
 vi.mock('../../services/skillVerificationService.js', () => ({
-  skillVerificationService: { listSkills: vi.fn(), start: vi.fn(), get: vi.fn(), saveAnswers: vi.fn(), submit: vi.fn() },
+  skillVerificationService: { listSkills: vi.fn(), listRoles: vi.fn(), start: vi.fn(), get: vi.fn(), saveAnswers: vi.fn(), submit: vi.fn() },
 }));
 vi.mock('../../services/aiService.js', () => ({ aiService: { getConsent: vi.fn(), giveConsent: vi.fn(), withdrawConsent: vi.fn() } }));
 vi.mock('../../components/Navbar.jsx', () => ({ default: () => <nav data-testid="navbar" /> }));
@@ -102,14 +102,15 @@ describe('Skill Verification page', () => {
     expect(await screen.findByTestId('skill-row')).toBeTruthy();
   });
 
-  test('two tabs: My Skills and the Role Assessment placeholder; arrow keys move between them', async () => {
+  test('two tabs: My Skills and Role Assessment; arrow keys move between them', async () => {
     const user = userEvent.setup();
+    svc.listRoles.mockResolvedValue({ data: [], limits: { role: 2, minutes: 40, maxSkills: 10 } });
     renderPage();
     const tabs = await screen.findAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['My Skills', 'Role Assessment']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     await user.click(tabs[1]);
-    expect(screen.getByTestId('roles-placeholder').textContent).toMatch(/coming soon/);
+    expect(await screen.findByTestId('no-roles')).toBeTruthy(); // Part 5b: the real Role Assessment tab
     tabs[1].focus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'My Skills' }).getAttribute('aria-selected')).toBe('true');

@@ -16,6 +16,7 @@ const { default: app } = await import('../app.js');
 const { default: User } = await import('../backend/models/User.js');
 const { default: Profile } = await import('../backend/models/Profile.js');
 const { default: QuizAttempt } = await import('../backend/models/QuizAttempt.js');
+const { default: LearningPath } = await import('../backend/models/LearningPath.js');
 const { AI_CONSENT_VERSION } = await import('../backend/constants/aiConsent.js');
 const { selectRoleSkills, flushQuizGradingRetries } = await import('../backend/controllers/skillVerificationController.js');
 const { roleLabelFor } = await import('../backend/services/quizScoring.js');
@@ -111,9 +112,18 @@ afterAll(async () => {
   await dropTestDb();
 });
 
+const SELECTED = [{ professionId: ROLE, title: 'Frontend Developer', selectedAt: new Date() },
+  { professionId: OTHER, title: 'Backend Developer', selectedAt: new Date() }];
+const targets = (user = alice) => as(request(app).get('/api/career-matches/targets'), user);
+const selectRole = (professionId, user = alice) => as(request(app).post('/api/career-matches/targets'), user).send({ professionId });
+const unselect = (professionId, user = alice) => as(request(app).delete(`/api/career-matches/targets/${encodeURIComponent(professionId)}`), user);
+
 beforeEach(async () => {
   Object.assign(ai, { calls: [], detail: null, list: null, assemble: null });
   await QuizAttempt.deleteMany({});
+  await LearningPath.deleteMany({});
+  // Both test careers are selected (role assessment needs a selected career); the backfill already ran.
+  await Profile.updateOne({ userId: alice._id }, { $set: { targetRoles: SELECTED, targetRolesBackfilled: true } });
   await consent(alice);
   await consent(bob);
 });
@@ -136,7 +146,8 @@ describe('selection', () => {
 
 describe('POST /quizzes (mode role)', () => {
   test('the role must be one of the user\'s career matches; validation', async () => {
-    const res = await startRole('curated:astronaut');
+    await Profile.updateOne({ userId: alice._id }, { $push: { targetRoles: { professionId: 'curated:astronaut', title: 'Astronaut' } } });
+    const res = await startRole('curated:astronaut'); // selected earlier, but no longer a match
     expect([res.status, res.body.code]).toEqual([404, 'ROLE_NOT_MATCHED']);
     expect(callsTo('/internal/quiz/assemble_role')).toHaveLength(0);
     expect((await startRole('not a role')).status).toBe(400);
@@ -304,5 +315,61 @@ describe('answers per request', () => {
     const roleTooMany = await as(request(app).put(`/api/skill-verification/quizzes/${q.id}/answers`))
       .send({ answers: [...answers, answers[0]] });
     expect(roleTooMany.status).toBe(400); // 31 > 30
+  });
+});
+
+// ── selected careers (Module 7: role assessment only for selected careers) ─────
+describe('selected careers', () => {
+  test('select (no AI call), select again, a career not in the matches, remove', async () => {
+    await Profile.updateOne({ userId: alice._id }, { $set: { targetRoles: [] } });
+    const res = await selectRole(ROLE);
+    expect(res.status).toBe(201);
+    expect(res.body.data.map((t) => [t.professionId, t.title])).toEqual([[ROLE, 'Frontend Developer']]);
+    expect(callsTo('/internal/quiz/warm_role')).toHaveLength(0); // no warm-up: questions come when an assessment starts
+    expect(ai.calls.filter((c) => c.path.startsWith('/internal/quiz/'))).toHaveLength(0);
+    expect((await selectRole(ROLE)).body.alreadySelected).toBe(true);
+    const notMatched = await selectRole('curated:astronaut');
+    expect([notMatched.status, notMatched.body.code]).toEqual([404, 'ROLE_NOT_MATCHED']);
+    expect((await selectRole('nonsense')).status).toBe(400);
+    expect((await unselect(ROLE)).body.data).toEqual([]);
+    expect((await targets()).body.data).toEqual([]);
+    expect((await request(app).get('/api/career-matches/targets')).status).toBe(401);
+  });
+
+  test('existing learning paths count as selected, added once', async () => {
+    await Profile.updateOne({ userId: alice._id }, { $set: { targetRoles: [], targetRolesBackfilled: false } });
+    await LearningPath.create({ userId: alice._id, professionId: OTHER, title: 'Backend Developer', modules: [] });
+    const first = await targets();
+    expect(first.body.data.map((t) => t.professionId)).toEqual([OTHER]);
+    await unselect(OTHER);
+    expect((await targets()).body.data).toEqual([]); // a removed path career is not added back
+    expect((await Profile.findOne({ userId: alice._id }).lean()).targetRolesBackfilled).toBe(true);
+  });
+
+  test('a career that is not selected → 403 ROLE_NOT_SELECTED, not counted, nothing sent to AI', async () => {
+    await unselect(OTHER);
+    const res = await startRole(OTHER);
+    expect([res.status, res.body.code]).toEqual([403, 'ROLE_NOT_SELECTED']);
+    expect(res.body.message).toMatch(/Select this career on Career Matches/);
+    expect(callsTo('/internal/quiz/assemble_role')).toHaveLength(0);
+    expect(await QuizAttempt.countDocuments({})).toBe(0);
+  });
+
+  test('GET /roles lists only the selected careers that are still matches', async () => {
+    await unselect(OTHER);
+    await Profile.updateOne({ userId: alice._id }, { $push: { targetRoles: { professionId: 'curated:astronaut', title: 'Astronaut' } } });
+    const list = (await roles()).body.data;
+    expect(list.map((r) => [r.professionId, r.rank])).toEqual([[ROLE, 1]]);
+    expect(list[0].selectedAt).toBeTruthy();
+  });
+});
+
+
+describe('selected careers: no limit', () => {
+  test('more than 10 careers can be selected', async () => {
+    await Profile.updateOne({ userId: alice._id }, { $set: { targetRoles: [] } });
+    ai.detail = [200, { success: true, data: { title: 'Any', members: [{ profession_id: 'x', title: 'Any', required: [], optional: [] }] } }];
+    for (let i = 0; i < 12; i += 1) expect((await selectRole(`curated:role-${i}`)).status).toBe(201);
+    expect((await targets()).body.data).toHaveLength(12);
   });
 });

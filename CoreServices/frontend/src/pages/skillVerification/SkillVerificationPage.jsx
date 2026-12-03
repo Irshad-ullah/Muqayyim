@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import Navbar from '../../components/Navbar.jsx';
 import AiConsentCard from '../../components/ai/AiConsentCard.jsx';
 import { aiService } from '../../services/aiService.js';
 import MySkillsTab from './MySkillsTab.jsx';
+import RolesTab from './RolesTab.jsx';
 
 // Module 7: Skill Verification — "My Skills" (verify profile skills with a timed quiz) and "Role Assessment" (Part 5b).
 // Every quiz uses the one AI consent: without it the page shows the consent card instead of its content.
+// Links: ?skill=<name> opens My Skills with that skill highlighted; ?tab=roles&role=<professionId> opens Role
+// Assessment with that role highlighted.
 
 const TABS = [
   { id: 'skills', label: 'My Skills' },
@@ -14,8 +18,11 @@ const TABS = [
 ];
 
 export default function SkillVerificationPage() {
+  const [params] = useSearchParams();
   const [consent, setConsent] = useState({ kind: 'loading' });
-  const [tab, setTab] = useState('skills');
+  const [tab, setTab] = useState(params.get('tab') === 'roles' ? 'roles' : 'skills');
+  const highlightSkill = params.get('skill') || undefined;
+  const highlightRole = params.get('role') || undefined;
   const tabRefs = useRef({});
 
   useEffect(() => {
@@ -75,15 +82,8 @@ export default function SkillVerificationPage() {
               ))}
             </div>
             <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-              {tab === 'skills' && <MySkillsTab onConsentRequired={needConsent} />}
-              {tab === 'roles' && (
-                <div className="card p-8 text-center space-y-2" data-testid="roles-placeholder">
-                  <p className="text-slate-700 font-medium">Role Assessment is coming soon.</p>
-                  <p className="text-sm text-slate-500">
-                    You will be able to test your readiness for a role from your career matches in one quiz.
-                  </p>
-                </div>
-              )}
+              {tab === 'skills' && <MySkillsTab onConsentRequired={needConsent} highlight={highlightSkill} />}
+              {tab === 'roles' && <RolesTab onConsentRequired={needConsent} highlight={highlightRole} />}
             </section>
           </>
         )}

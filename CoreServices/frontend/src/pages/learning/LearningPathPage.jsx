@@ -94,7 +94,13 @@ function ModuleDetails({ module, votes, busy, onStatus, onVote, onMore, onRetry 
         )}
       </div>
       {module.status === 'completed' && (
-        <p className="text-xs text-emerald-700">{module.skill} is now in your profile as “completed in your learning path (not verified)”.</p>
+        <p className="text-xs text-emerald-700">
+          {module.skill} is now in your profile as “completed in your learning path (not verified)”.{' '}
+          <Link to={`/skill-verification?skill=${encodeURIComponent(module.skill)}`} className="text-indigo-700 underline"
+            data-testid="verify-skill-link">
+            Verify this skill
+          </Link>
+        </p>
       )}
     </section>
   );
@@ -182,6 +188,10 @@ export default function LearningPathPage() {
           <>
             <header className="space-y-2">
               <h1 className="text-2xl font-bold text-slate-900">Learning path: {path.title}</h1>
+              <Link to={`/skill-verification?tab=roles&role=${encodeURIComponent(path.professionId)}`}
+                className="inline-block text-sm text-indigo-700 underline" data-testid="role-assessment-link">
+                Take role assessment
+              </Link>
               <div className="h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100}
                 aria-valuenow={path.progress.percent} aria-label="Path progress">
                 <div className="h-full bg-emerald-500" style={{ width: `${path.progress.percent}%` }} />

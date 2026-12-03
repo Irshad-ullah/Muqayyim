@@ -6,7 +6,8 @@ import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../components/Navbar.jsx', () => ({ default: () => null }));
 vi.mock('../services/careerMatchService.js', () => ({
-  careerMatchService: { getMatches: vi.fn(), getMatch: vi.fn() },
+  careerMatchService: { getMatches: vi.fn(), getMatch: vi.fn(), getTargets: vi.fn(() => Promise.resolve([])),
+    selectTarget: vi.fn(), removeTarget: vi.fn() },
 }));
 
 const { careerMatchService } = await import('../services/careerMatchService.js');
@@ -325,5 +326,22 @@ describe('Career Matching — details', () => {
     careerMatchService.getMatch.mockRejectedValueOnce(httpError('PROFESSION_NOT_FOUND', 404));
     renderPage();
     expect((await screen.findByTestId('detail-error')).textContent).toMatch(/no longer available/);
+  });
+});
+
+// Module 7: selecting a career on its details (unlocks its role assessment)
+describe('selected careers', () => {
+  test('"Select this career" selects it; "Selected ✓ – remove" removes it', async () => {
+    const user = userEvent.setup();
+    careerMatchService.getTargets.mockResolvedValue([]);
+    careerMatchService.selectTarget.mockImplementation(async (id) => [{ professionId: id, title: 'x' }]);
+    careerMatchService.removeTarget.mockResolvedValue([]);
+    render(<MemoryRouter><CareerMatchesPage /></MemoryRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Select this career' }));
+    expect(careerMatchService.selectTarget).toHaveBeenCalledTimes(1);
+    const remove = await screen.findByRole('button', { name: /Selected\. Remove this career/ });
+    await user.click(remove);
+    expect(careerMatchService.removeTarget).toHaveBeenCalledWith(careerMatchService.selectTarget.mock.calls[0][0]);
+    expect(await screen.findByRole('button', { name: 'Select this career' })).toBeTruthy();
   });
 });

@@ -67,6 +67,9 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Module 7: warm-up removed, no career limit, practise / take-quiz rule | uncommitted on `2fe5699` | 747 + 1 skipped | 2 + 2 xfailed | 356 | 89 | 51 | 170 | automatic |
+| Module 7 role speed (calls of 5, warm-up) and selected careers | uncommitted on `2fe5699` | 748 + 1 skipped | 2 + 2 xfailed | 355 | 89 | 50 | 170 | automatic |
+| Module 7 Part 5b (Role Assessment UI, verified badges, links) | uncommitted on `2fe5699` | 743 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 166 | automatic |
 | Navigation: side drawer instead of the top navbar | uncommitted on `127a0d4` | 743 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 152 | automatic |
 | Module 7 fix: quiz generation on narrow skills (no cache, avoid per sub-topic, fallbacks) | uncommitted on `fa96423` | 743 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
 | Module 7 Part 5a (Skill Verification UI: My Skills, quiz, results) | uncommitted on `96092d1` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
@@ -1435,4 +1438,98 @@ suites).
   removed on unmount. There were no Navbar tests before (page specs mock the Navbar).
 - **Page check:** every page that renders the Navbar is covered by its existing spec (with the Navbar mocked) and the
   production build compiles; a manual browser walkthrough of the pages was not done (not recorded).
+
+## Module 7 Part 5b — Role Assessment UI, verified badges, "Verify this skill" links (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `2fe5699` · test run `2026-12-03T165928-2fe5699` (all suites). Frontend only; no
+backend change (every field needed was already returned).
+
+- **Change:**
+  - Role Assessment tab (`RolesTab.jsx`, GET /roles): each career match with match %, latest readiness % and date,
+    attempts left today, Start / Resume / Retake (disabled with the reason at the limit), the note "Shows how ready you
+    are for this role; it doesn't verify individual skills.", search and "Show all" above 25 careers; start shows
+    "Preparing your assessment…", one request, and maps ROLE_NOT_MATCHED, ROLE_TOO_FEW_QUESTIONS, 503 with Retry-After
+    (e.g. EMBEDDINGS_PENDING) and the daily limit to clear messages;
+  - QuizPage in role mode: "<role> role assessment", the skill name on each question, MCQ only, the 40-minute timer
+    from the server; role results (`RoleResults.jsx`): readiness %, per skill held / missing, strong / partial / gap /
+    not assessed, a partial-coverage note, the answer review (now shared: `AnswerReview.jsx`); actions — missing or gap
+    → the role's learning path (opened, or created with the existing `GeneratePathDialog`), held → "Verify this skill";
+  - verified badges (display only; `components/VerifiedBadge.jsx`, keyed like the server): next to verified skills on
+    the career match details (requirement or the user's own spelling; loaded once from the profile) and in the profile
+    skills list (`Step6Review`, from `profile.verifiedSkills`);
+  - learning path: a completed module links to `/skill-verification?skill=<name>`; the page highlights and focuses that
+    skill; `?tab=roles&role=<professionId>` opens the role tab with that role highlighted.
+- **Automated tests (all passed):** AI 743 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 351;
+  Gateway 89; frontend 216 (50 node + 166 Vitest).
+- **New / changed test files:** FE `pages/skillVerification/RoleAssessment.spec.jsx` (14: role rows / states / search,
+  start + double click, 4 start errors, role quiz with fake timers, role results rows, actions incl. creating a path,
+  badges on career details and profile, learning-path link, both query-param highlights);
+  `SkillVerification.spec.jsx` (the tabs test now opens the real Role Assessment tab).
+- **Problems found by testing, with their fixes:** two test fixtures were wrong at first (a search count, a missing
+  `sources` field in a career detail); no code change.
+- **Not done:** no manual browser walkthrough (not recorded).
+
+## Module 7 — role assessment speed (calls of 5, warm-up) and selected careers (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `2fe5699` · test run `2026-12-03T212124-2fe5699` (all suites).
+
+- **Diagnosis (read-only, before the change):** the two role starts at 15:55 and 15:56 ended with `LLM_TIMEOUT` from
+  AIServices, shown by Core as `QUIZ_UNAVAILABLE` ("Skill quizzes are temporarily unavailable"). The Gemini call timeout
+  (15 s) was hit, not the gateway (120 s) or Core (100 s). Each start's first 15-question call succeeded slowly
+  (36.3 s / 3 attempts / 5086 output tokens, one `too_long` rejection; 11.9 s / 2485 tokens), the second timed out
+  (25.0 s, 19.4 s); 15 questions were stored per start; per-call counts were not recorded (console logs only). The
+  role path let `LLMTimeout` escape instead of treating it as an empty round.
+- **Change (AIServices):** role generation in calls of 5 questions, at most 3 in flight (each still takes its slot
+  from the shared RPM / TPM / RPD limiter); results stored one by one after each round (dedup unchanged); a call that is
+  invalid twice, times out or is rate limited leaves its slots empty → up to 2 more rounds → seen reuse (c); if nothing
+  at all is filled, the LLM error itself is returned. New `POST /internal/quiz/warm_role {skills}` → 202 at once; a
+  background job fills the bank to 2 MCQ per skill and difficulty (automatic: no user quota, global limits; nothing
+  marked seen; one job per skill set). Counts-only logs per call, assessment and warm-up.
+- **Change (Core):** `Profile.targetRoles` + `targetRolesBackfilled`; `GET / POST /api/career-matches/targets`,
+  `DELETE /api/career-matches/targets/:professionId` (auth only; selecting needs the career to be a match; fires
+  warm_role with the career's skill names, fire and forget); existing learning paths are added once (backfill); a role
+  assessment for a career that is not selected → 403 `ROLE_NOT_SELECTED` (not counted, nothing sent to AI); `GET /roles`
+  lists only selected careers that are still matches.
+- **Change (frontend):** "Select this career" / "Selected ✓ – remove" on the career details; Roles tab empty state
+  "Select a career on Career Matches to unlock its assessment." with a link; "Take role assessment" on the learning
+  path page; role results: missing → learning path (open / create), held + gap / partial → "Practice this skill"
+  (starts the skill quiz), held + strong → "Verify this skill" unless already verified (then its badge).
+- **Automated tests (all passed):** AI 748 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 355;
+  Gateway 89; frontend 220 (50 node + 170 Vitest).
+- **New / changed tests:** AI `test_quiz_role.py` (calls of 5, at most 3 in flight, limiter decides and its own error
+  when nothing fills, timed-out call as an empty round, warm-up fills the bank with no seen marking and no user quota
+  and the next assessments need 0 calls, duplicate warm-up ignored, warm route 202); Core `roleAssessment.test.js`
+  (selected careers: select + warm call, again, not a match, remove, 401; backfill once; not selected → 403 not
+  counted; /roles filtered; existing tests now select their careers); FE `RoleAssessment.spec.jsx` (actions practise /
+  verify / badge / learn, empty state + link, ROLE_NOT_SELECTED message, select button, learning-path link),
+  `CareerMatchesPage.spec.jsx` (select / remove).
+- **Live check (real Gemini, assessment key, real bge-small), on a throwaway database (dropped):**
+  - cold role build, 10 skills, empty bank: **ok in 34.0 s**, 6 calls of 5 (5.2–26.6 s each, 739–1890 output
+    tokens), 30 generated, 1 check rejection fixed by the corrective retry, 0 near-duplicates, 0 timeouts, unfilled 0;
+  - warm-up for 5 other skills right after: 25.1 s, 25 of 30 slots filled; 4 calls were refused as rate limited (the
+    per-minute limit, already used by the cold build); the following build for another user took 0.3 s with no
+    provider call: 13 bank questions, 2 slots unfilled (still the same minute) — in normal use the warm-up runs when
+    a career is selected, well before an assessment.
+- **Problems found by testing, with their fixes:** parallel calls reach the provider in any order (tests now find
+  calls by slot); a duplicate helper repeated a stem inside one call; a test expected a placeholder route after
+  "Practise" (the same quiz route loads the new quiz); an edit script stopped on an escaped apostrophe (re-run).
+
+## Module 7 — warm-up removed, no career limit, "Practice this skill" / "Take skill quiz" (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `2fe5699` · test run `2026-12-03T214225-2fe5699` (all suites).
+
+- **Change:** the role warm-up is gone (AIServices `warm_role` endpoint, its code and tests; Core no longer calls it
+  when a career is selected; `requestWarmRole` removed). Role questions are generated only when the user starts a role
+  assessment (counted against the user's quota). No limit on selected careers (the 10-career cap and TARGET_LIMIT are
+  removed). Role start screen: "Preparing your assessment… this can take up to a minute." — the gateway allows 120 s
+  for a quiz build, Core waits 100 s for AIServices, the browser request has no timeout. Role results, held skill with
+  gap / partial: "Practice this skill" (practice mode, `fromAttemptId`) when the user has a graded full quiz of that
+  skill with weak sub-topics (from GET /skills `lastFull`), otherwise "Take skill quiz" (a full quiz); this is the
+  only place the button appears.
+- **Automated tests (all passed):** AI 747 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 356;
+  Gateway 89; frontend 221 (51 node + 170 Vitest).
+- **Changed tests:** AI `test_quiz_role.py` (warm-up tests removed; `/internal/quiz/warm_role` now 404); Core
+  `roleAssessment.test.js` (selecting makes no AI call; more than 10 careers can be selected); FE
+  `RoleAssessment.spec.jsx` (the new preparing text; "Take skill quiz" → full quiz, "Practice this skill" → practice
+  with `fromAttemptId`), `quizRules.test.js` (`practiceStart`).
 
