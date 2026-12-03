@@ -88,7 +88,8 @@ const quizAttemptSchema = new Schema({
       default: undefined },
     weakSubtopics: { type: [String], default: undefined },
     // role: readiness per skill (strong ≥ 70, partial 50-69, gap < 50) and held / missing from the career match
-    bySkill: { type: [{ skill: String, held: Boolean, earned: Number, total: Number, percent: Number, label: String, _id: false }],
+    bySkill: { type: [{ skill: String, held: Boolean, earned: Number, total: Number, percent: Number, label: String,
+      questions: Number, partialCoverage: Boolean, _id: false }],
       default: undefined },
     perQuestion: { type: [perQuestionSchema], default: undefined },
   },

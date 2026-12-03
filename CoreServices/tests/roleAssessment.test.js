@@ -73,6 +73,7 @@ const server = http.createServer((req, res) => {
       return json(404, { success: false, code: 'PROFESSION_NOT_FOUND', message: 'not found' });
     }
     if (req.url === '/internal/quiz/assemble_role') {
+      if (typeof ai.assemble === 'function') return json(200, { success: true, data: ai.assemble(call.body.skills) });
       if (ai.assemble) return json(...ai.assemble);
       return json(200, { success: true, data: roleQuiz(call.body.skills) });
     }
@@ -232,5 +233,76 @@ describe('access', () => {
     const res = await roles();
     expect([res.status, res.body.code]).toEqual([503, 'MATCHING_UNAVAILABLE']);
     expect(JSON.stringify(res.body)).not.toMatch(/trace|INTERNAL/);
+  });
+});
+
+// ── unfilled slots and answer limits (Part 4b follow-up) ─────────────────────
+/** A role quiz where skill i got `counts[i]` questions (AIServices left the rest unfilled). */
+const partialQuiz = (counts) => (skills) => {
+  const full = roleQuiz(skills);
+  const kept = full.questions.filter((q) => {
+    const i = skills.indexOf(q.skill);
+    return ['easy', 'medium', 'hard'].indexOf(q.difficulty) < (counts[i] ?? 3);
+  });
+  return { ...full, questions: kept, generated: kept.length, unfilled: full.questions.length - kept.length };
+};
+const allRight = async (id) => {
+  const stored = await QuizAttempt.findById(id).lean();
+  return stored.questions.map((x) => ({ questionId: x.id, choice: x.order.indexOf(x.correctIndex) }));
+};
+
+describe('unfilled slots', () => {
+  test('0 questions → not_assessed (outside readiness); 1-2 → scored with partialCoverage', async () => {
+    ai.assemble = partialQuiz([3, 3, 3, 3, 3, 1, 2, 0, 0, 0]); // 18 questions ≥ 15
+    const q = (await startRole()).body.data;
+    expect(q.questions).toHaveLength(18);
+    const r = (await submit(q.id, { answers: await allRight(q.id) })).body.data.result;
+    // skills in order: Python, Angular, Vue, SQL, Docker (3 each), Git (1), Linux (2), AWS, Kubernetes, Java (0)
+    // readiness over the questions asked only: 5 × 6 + 1 (Git: easy) + 3 (Linux: easy + medium) = 34 of 34
+    expect([r.earned, r.total, r.readiness]).toEqual([34, 34, 100]);
+    const by = Object.fromEntries(r.bySkill.map((s) => [s.skill, s]));
+    expect(by.Python).toMatchObject({ label: 'strong', questions: 3 });
+    expect(by.Python.partialCoverage).toBeUndefined();
+    expect(by.Git).toMatchObject({ label: 'strong', questions: 1, partialCoverage: true });
+    expect(by.Linux).toMatchObject({ label: 'strong', questions: 2, partialCoverage: true });
+    for (const s of ['AWS', 'Kubernetes', 'Java']) {
+      expect(by[s]).toMatchObject({ label: 'not_assessed', questions: 0, total: 0, percent: null });
+    }
+    expect(r.bySkill).toHaveLength(10);
+  });
+
+  test('fewer than 15 questions → a clear error, no attempt, not counted; small roles need 3 per skill', async () => {
+    ai.assemble = partialQuiz([3, 3, 3, 3, 2, 0, 0, 0, 0, 0]); // 14 questions
+    const res = await startRole();
+    expect([res.status, res.body.code]).toEqual([502, 'ROLE_TOO_FEW_QUESTIONS']);
+    expect(res.body.message).toMatch(/not counted/);
+    expect(await QuizAttempt.countDocuments({})).toBe(0);
+    expect((await roles()).body.data.find((r) => r.professionId === ROLE).attemptsLeft).toBe(2);
+    ai.assemble = null;
+    expect((await startRole(OTHER)).status).toBe(201); // 1 skill → 3 questions is enough
+  });
+});
+
+describe('answers per request', () => {
+  test('role quizzes take up to 30 answers; skill quizzes still at most 20', async () => {
+    const q = (await startRole()).body.data;
+    const answers = await allRight(q.id);
+    expect(answers).toHaveLength(30);
+    expect((await as(request(app).put(`/api/skill-verification/quizzes/${q.id}/answers`)).send({ answers })).status).toBe(200);
+    const skillQuiz = await QuizAttempt.create({ userId: alice._id, skill: 'Python', skillKey: 'python', mode: 'full',
+      startedAt: new Date(), expiresAt: new Date(Date.now() + 30 * 60000),
+      questions: [...Array(20).keys()].map((i) => ({ id: `q${i}`, type: 'mcq', difficulty: 'easy', weight: 1, subtopic: 'x',
+        stem: 's', options: ['a', 'b', 'c', 'd'], correctIndex: 0, order: [0, 1, 2, 3] })) });
+    const twenty = [...Array(20).keys()].map((i) => ({ questionId: `q${i}`, choice: 0 }));
+    const put = (body) => as(request(app).put(`/api/skill-verification/quizzes/${skillQuiz._id}/answers`)).send(body);
+    expect((await put({ answers: twenty })).status).toBe(200);
+    const tooMany = await put({ answers: [...twenty, { questionId: 'q0', choice: 1 }] });
+    expect([tooMany.status, tooMany.body.message]).toEqual([400, 'At most 20 answers per request.']);
+    const sub = await as(request(app).post(`/api/skill-verification/quizzes/${skillQuiz._id}/submit`))
+      .send({ answers: [...twenty, { questionId: 'q1', choice: 1 }] });
+    expect(sub.status).toBe(400);
+    const roleTooMany = await as(request(app).put(`/api/skill-verification/quizzes/${q.id}/answers`))
+      .send({ answers: [...answers, answers[0]] });
+    expect(roleTooMany.status).toBe(400); // 31 > 30
   });
 });

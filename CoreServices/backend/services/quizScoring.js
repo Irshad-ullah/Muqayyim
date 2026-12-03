@@ -38,9 +38,13 @@ const mcqRow = (q, a) => {
   return { questionId: q.id, type: q.type, subtopic: q.subtopic, max: q.weight, earned: correct ? q.weight : 0, correct };
 };
 
+export const FULL_ROLE_COVERAGE = 3; // questions per skill when nothing was left unfilled
+
 /**
- * Role assessment: all MCQ, scored instantly. readiness = percent overall; per skill the same with its label;
- * `skills` (from the attempt) gives each skill's held / missing state from the career match.
+ * Role assessment: all MCQ, scored instantly. readiness = percent over the questions asked; per skill the same with
+ * its label; `skills` (from the attempt) gives each skill's held / missing state from the career match.
+ * A chosen skill that got no question (AIServices left its slots unfilled) is "not_assessed" and does not count in
+ * the readiness; a skill with 1-2 questions is scored normally and flagged partialCoverage.
  */
 export const scoreRoleAttempt = (questions, answers, skills = []) => {
   const answerOf = new Map((answers || []).map((a) => [a.questionId, a]));
@@ -51,11 +55,14 @@ export const scoreRoleAttempt = (questions, answers, skills = []) => {
   const order = [...skills.map((s) => s.skill), ...questions.map((q) => q.skill)].filter((s, i, all) => s && all.indexOf(s) === i);
   const bySkill = order.map((skill) => {
     const rows = perQuestion.filter((_, i) => questions[i].skill === skill);
+    const held = heldOf.get(skill) ?? false;
+    if (!rows.length) return { skill, held, earned: 0, total: 0, percent: null, label: 'not_assessed', questions: 0 };
     const e = rows.reduce((n, p) => n + p.earned, 0);
     const t = rows.reduce((n, p) => n + p.max, 0);
     const percent = percentOf(e, t);
-    return { skill, held: heldOf.get(skill) ?? false, earned: e, total: t, percent, label: roleLabelFor(percent) };
-  }).filter((s) => s.total > 0);
+    return { skill, held, earned: e, total: t, percent, label: roleLabelFor(percent), questions: rows.length,
+      ...(rows.length < FULL_ROLE_COVERAGE ? { partialCoverage: true } : {}) };
+  });
   return { earned, total, percent: percentOf(earned, total), bySkill, perQuestion };
 };
 

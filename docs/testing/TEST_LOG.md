@@ -67,6 +67,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Module 7 Part 4b follow-up (unfilled slots, per-mode answer limit, live role check) | uncommitted on `ee4f21b` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 46 | 125 | automatic |
 | Module 7 Part 4b (role assessment, AI + Core) | uncommitted on `c89fa0e` | 734 + 1 skipped | 2 + 2 xfailed | 348 | 89 | 46 | 125 | automatic |
 | Module 7 grading recovery (lease), deletion of learning paths with the account | uncommitted on `bc13de0` | 727 + 1 skipped | 2 + 2 xfailed | 339 | 89 | 46 | 125 | automatic |
 | One AI consent for all features (version 2026-12-03) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 334 | 89 | 46 | 125 | automatic |
@@ -1314,4 +1315,27 @@ suites).
     classes are now imported directly;
   - a role submit with 30 answers was refused (answers schema max 20); raised to 30.
 - **Not done:** no live (real Gemini) check of `assemble_role` yet; no UI (Part 4b is AI + Core only).
+
+## Module 7 Part 4b follow-up — unfilled slots, per-mode answer limit, live role check (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `ee4f21b` · test run `2026-12-03T144034-ee4f21b` (all suites).
+
+- **Change (Core):** in a role result a chosen skill with 0 questions is `not_assessed` (percent null, outside the
+  readiness, which counts asked questions only); a skill with 1–2 questions is scored normally with
+  `partialCoverage: true` and its question count. A build with fewer than 15 questions (or fewer than 3 per chosen
+  skill when fewer than 5 skills were chosen) fails with 502 `ROLE_TOO_FEW_QUESTIONS` ("…this try was not counted"),
+  no attempt is created. Answers per request: 20 for full / practice quizzes, 30 for role assessments (checked per
+  mode; the schema caps at 30).
+- **Automated tests (all passed):** AI 734 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 351;
+  Gateway 89; frontend 171 (46 node + 125 Vitest).
+- **New tests:** Core `roleAssessment.test.js::unfilled slots` (not_assessed / partialCoverage / readiness over asked
+  questions; fewer than 15 → error, not counted; a 1-skill role still allowed), `::answers per request` (role 30 ok,
+  31 refused; skill quiz 20 ok, 21 refused on save and submit); AI `test_quiz_live.py::test_live_role_assembly_four_skills_then_a_second_user`
+  (opt-in, `-m llm_live`).
+- **Live check (real Gemini, assessment key, model `gemini-3.5-flash-lite`), 2026-12-03:** 4 skills (Python, SQL,
+  Docker, Git) on an empty test bank — **passed**: 1 batched call (status ok, 1 attempt), 6.3 s; 12 questions, 1 easy /
+  1 medium / 1 hard per skill; unfilled 0; rejected checks: none; second user on the same skills: 0 new calls,
+  12 reused, 0 generated.
+- **Decision noted:** the 15-question minimum is lowered to 3 per chosen skill for roles with fewer than 5 skills,
+  since such roles can never reach 15 questions.
 

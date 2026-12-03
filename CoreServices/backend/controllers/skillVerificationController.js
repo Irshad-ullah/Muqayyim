@@ -42,6 +42,11 @@ import { handleServerError } from '../utils/serverError.js';
 export const QUIZ_MINUTES = 30;
 export const ROLE_MINUTES = 40;
 export const MAX_ROLE_SKILLS = 10;
+// A role assessment needs at least 15 questions (or 3 per chosen skill when fewer than 5 skills were chosen).
+export const MIN_ROLE_QUESTIONS = 15;
+export const minRoleQuestions = (skillCount) => Math.min(MIN_ROLE_QUESTIONS, 3 * skillCount);
+// Answers per request: a skill quiz has 20 questions, a role assessment up to 30.
+const MAX_ANSWERS = { full: 20, practice: 20, role: 30 };
 export const GRACE_MS = 30 * 1000;
 export const DAILY_LIMITS = { full: 3, practice: 5, role: 2 };
 export const MAX_GRADING_RETRIES = 3;
@@ -203,6 +208,8 @@ const mergeAnswers = (attempt, items = []) => {
   }
   return errors;
 };
+
+const tooMany = (attempt) => ({ field: 'answers', message: `At most ${MAX_ANSWERS[attempt.mode]} answers per request.` });
 
 const inTime = (attempt, now = Date.now()) => now <= attempt.expiresAt.getTime() + GRACE_MS;
 
@@ -427,6 +434,13 @@ const createRoleQuiz = async (req, res, body) => {
   }
   if (ai.status !== 200 || !ai.data?.success) return aiFailure(res, req, ai.data?.code, ai.retryAfter);
   const quiz = ai.data.data;
+  if ((quiz.questions || []).length < minRoleQuestions(skills.length)) {
+    // Too many slots stayed unfilled: no attempt is created, so it is not counted.
+    await logError({ level: 'warning', module: 'skill-verification', errorType: 'ROLE_TOO_FEW_QUESTIONS',
+      message: `Role assessment had ${(quiz.questions || []).length} questions (unfilled ${quiz.unfilled ?? '?'})`, req });
+    return res.status(502).json({ success: false, code: 'ROLE_TOO_FEW_QUESTIONS',
+      message: 'We could not prepare enough questions for this role right now. Please try again later; this try was not counted.' });
+  }
   // AIServices returns each question with its skill name (normalised): map it back to the chosen skill's spelling.
   const byKey = new Map(skills.map((s) => [s.skillKey, s]));
   const aiNames = new Map((quiz.skills || []).map((s, i) => [s.skill_key, skills[i]?.skill]));
@@ -567,6 +581,7 @@ export const saveAnswers = guarded('Could not save your answers', withConsent(as
     await attempt.save();
     return notOpen(res, attempt);
   }
+  if (body.answers.length > MAX_ANSWERS[attempt.mode]) return validationError(res, [tooMany(attempt)]);
   const problems = mergeAnswers(attempt, body.answers);
   if (problems.length) return validationError(res, problems);
   await attempt.save();
@@ -584,6 +599,7 @@ export const submitQuiz = guarded('Could not submit the quiz', withConsent(async
     await attempt.save();
     return notOpen(res, attempt);
   }
+  if ((body.answers || []).length > MAX_ANSWERS[attempt.mode]) return validationError(res, [tooMany(attempt)]);
   const problems = mergeAnswers(attempt, body.answers || []);
   if (problems.length) return validationError(res, problems);
   // One submit only, even when two arrive together.

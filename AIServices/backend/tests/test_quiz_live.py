@@ -77,3 +77,42 @@ async def test_live_full_python_quiz_and_one_grade(real_db):  # noqa: F811
           f"user B: reused={other['reused']} generated={other['generated']} new LLM calls=0; "
           f"grade: score={item['score']} covered={item['covered']}/{item['total']} in {grade_s:.1f} s; "
           f"calls={[(d['feature'], d['status'], d.get('attempts')) for d in usage]}")
+
+
+async def test_live_role_assembly_four_skills_then_a_second_user(real_db, caplog):  # noqa: F811
+    """Role assessment with the real assessment key: 4 skills on an empty bank (at most 2 batched calls), then a second
+    user on the same skills (expected: 0 calls, all reused). Prints counts and check names only."""
+    import logging
+    import re
+    from collections import Counter
+
+    from app.services.quiz import role
+
+    if not settings.GEMINI_API_KEY_ASSESSMENT or settings.LLM_PROVIDER != "gemini":
+        pytest.skip("GEMINI_API_KEY_ASSESSMENT is not set for the Gemini provider")
+    await llm_client.ensure_llm_indexes(real_db)
+    await bank.ensure_quiz_indexes(real_db)
+    assessment = GeminiProvider(settings.GEMINI_API_KEY_ASSESSMENT, settings.LLM_MODEL, settings.LLM_BASE_URL)
+    llm_client.use_llm_client(LLMClient(None, db=real_db, providers={"assessment": assessment}))
+    caplog.set_level(logging.WARNING, logger="app.services.llm.client")
+
+    skills = ["Python", "SQL", "Docker", "Git"]
+    started = time.perf_counter()
+    first = await _with_waits(lambda: role.assemble_role(skills=skills, user_id="llm-live-role-a", db=real_db))
+    first_s = time.perf_counter() - started
+    usage_a = [d async for d in real_db["llm_usage"].find({}, {"feature": 1, "status": 1, "attempts": 1, "key_profile": 1})]
+    assert {d["key_profile"] for d in usage_a} == {"assessment"} and {d["feature"] for d in usage_a} == {"quiz_generate"}
+    assert len(usage_a) <= 2
+    per_skill = {s: Counter(q["difficulty"] for q in first["questions"] if q["skill"] == s) for s in skills}
+    assert all(q["type"] == "mcq" and len(q["options"]) == 4 and 0 <= q["correct_index"] < 4 for q in first["questions"])
+
+    second = await _with_waits(lambda: role.assemble_role(skills=skills, user_id="llm-live-role-b", db=real_db))
+    usage_b = await real_db["llm_usage"].count_documents({})
+    assert usage_b == len(usage_a) and second["reused"] == len(first["questions"]) and second["generated"] == 0
+
+    rejected = sorted({m for r in caplog.records if "output rejected" in r.getMessage()
+                       for m in re.findall(r"(?:checks|where)=\S+", r.getMessage())})
+    print(f"\nlive role: user A calls={[(d['status'], d.get('attempts')) for d in usage_a]} in {first_s:.1f} s; "
+          f"questions={len(first['questions'])} unfilled={first['unfilled']} "
+          f"per skill={ {s: dict(c) for s, c in per_skill.items()} }; rejected={rejected or 'none'}; "
+          f"user B: new calls={usage_b - len(usage_a)} reused={second['reused']} generated={second['generated']}")
