@@ -67,6 +67,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Module 7 Part 4b (role assessment, AI + Core) | uncommitted on `c89fa0e` | 734 + 1 skipped | 2 + 2 xfailed | 348 | 89 | 46 | 125 | automatic |
 | Module 7 grading recovery (lease), deletion of learning paths with the account | uncommitted on `bc13de0` | 727 + 1 skipped | 2 + 2 xfailed | 339 | 89 | 46 | 125 | automatic |
 | One AI consent for all features (version 2026-12-03) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 334 | 89 | 46 | 125 | automatic |
 | Module 7 bare-list wrap (quiz_generate), prompt v2 | uncommitted on `f2e3670` | 727 + 1 skipped | n/r | n/r | n/r | n/r | n/r | recorded |
@@ -1278,4 +1279,39 @@ suites).
     `afterAll` waits for both background jobs; the re-run (`134032`) passed;
   - the concurrency test first awaited the winning job, which waited for a gate opened only afterwards (test hang);
     the jobs are now started without awaiting them.
+
+## Module 7 Part 4b — role assessment (AIServices + Core) (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `c89fa0e` · test run `2026-12-03T135534-c89fa0e` (all suites).
+
+- **Change (AI):** `POST /internal/quiz/assemble_role` {skills: ≤ 10}: per skill 3 MCQ (easy / medium / hard), unseen
+  bank questions of any sub-topic first; all missing slots of all skills in at most 2 batched calls (prompt
+  `quiz_role@v1`, feature quiz_generate, assessment key; at most 15 slots per call; as few calls as possible, a spare
+  call fills slots lost to near-duplicates, otherwise they are reported as `unfilled`); no sub-topic call (cached
+  topics, else "general"); same validation, dedup and stem-hash rules; generated questions stored in the bank; ids
+  marked seen per skill.
+- **Change (Core):** `QuizAttempt` mode "role" (+ professionId, roleTitle, skills with held / match status, question
+  skill, result.bySkill); `POST /api/skill-verification/quizzes {mode: "role", professionId}` — the role must be one
+  of the user's career matches (the career-match detail request, shared with `careerMatchController`), skills
+  required first then optional in match order, at most 10, any-of → the held option else the first; 40 minutes;
+  2 per role and Asia/Karachi day, failed build not counted, one in progress per role; `GET /api/skill-verification/roles`
+  (matches + latest readiness + attempts left). Instant scoring on submit (no AI): readiness %, per skill strong ≥ 70 /
+  partial 50–69 / gap < 50, held / missing; verified skills and levels never change. Answers schema allows 30 items.
+- **Automated tests (all passed):** AI 734 passed, 1 skipped, 6 deselected; AI slow 2 passed, 2 xfailed; Core 348;
+  Gateway 89; frontend 171 (46 node + 125 Vitest).
+- **New test files:**
+  - AI `test_quiz_role.py` (7): ≤ 2 calls for 10 empty skills (15 + 15 slots), per-skill difficulty split and weights,
+    cached topics without a topic call, full reuse = 0 calls, unseen first, full-quiz questions of any sub-topic reused,
+    validation retry then QUIZ_GENERATION_FAILED, a duplicate-lost slot filled by the spare call, route auth / validation;
+  - Core `roleAssessment.test.js` (9): selection order / cap / any-of / user spelling, labels, role must be a match
+    (404, not-ready 503 with Retry-After), 30 questions without answers and 40 minutes, the AI gets only skill names,
+    one in progress, 2 per day, failed build not counted, roles separate, instant scoring maths, verified skills
+    untouched, `GET /roles`, owner only, consent, matching down → clear 503.
+- **Problems found by testing, with their fixes:**
+  - the batch split spread slots over both calls even when one call sufficed (3 slots → 2 + 1); it now uses as few
+    calls as possible and keeps the spare call for duplicate-lost slots;
+  - a pydantic field named `questions` shadowed the `questions` module in a subclass annotation (import error); the
+    classes are now imported directly;
+  - a role submit with 30 answers was refused (answers schema max 20); raised to 30.
+- **Not done:** no live (real Gemini) check of `assemble_role` yet; no UI (Part 4b is AI + Core only).
 

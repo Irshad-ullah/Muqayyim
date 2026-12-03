@@ -39,21 +39,38 @@ const send = (res, status, body, retryAfter) => {
   return res.status(status).json(body);
 };
 
+// One GET to AIServices' matching API for the signed-in user (any status; throws only when AI is unreachable).
+const aiGet = async (req, path) => {
+  const relatedCredit = await relatedCreditEnabled();
+  return client.get(`${aiBase()}${path}`, {
+    timeout: timeoutMs(),
+    headers: {
+      'X-Internal-Key': process.env.INTERNAL_API_KEY || '',
+      'X-User-Id': String(req.user.userId),
+      'X-Related-Credit': relatedCredit ? 'true' : 'false',
+      ...(req.requestId ? { 'X-Request-Id': req.requestId } : {}),
+    },
+    validateStatus: () => true,
+  });
+};
+
+// Module 7 Part 4b (role assessment): the same requests, returning AI's answer as data instead of a response.
+// { status, data, retryAfter }; throws when AIServices is unreachable or too slow.
+export const fetchMatches = async (req) => {
+  const r = await aiGet(req, PREFIX);
+  return { status: r.status, data: r.data, retryAfter: r.headers['retry-after'] };
+};
+export const fetchMatch = async (req, professionId) => {
+  if (!PROFESSION_ID.test(professionId || '')) return { status: 404, data: { success: false, code: 'PROFESSION_NOT_FOUND' } };
+  const r = await aiGet(req, `${PREFIX}/${encodeURIComponent(professionId)}`);
+  return { status: r.status, data: r.data, retryAfter: r.headers['retry-after'] };
+};
+
 const callAi = async (req, res, path, label) => {
   const started = Date.now();
   const ref = userRef(req.user.userId);
   try {
-    const relatedCredit = await relatedCreditEnabled();
-    const response = await client.get(`${aiBase()}${path}`, {
-      timeout: timeoutMs(),
-      headers: {
-        'X-Internal-Key': process.env.INTERNAL_API_KEY || '',
-        'X-User-Id': String(req.user.userId),
-        'X-Related-Credit': relatedCredit ? 'true' : 'false',
-        ...(req.requestId ? { 'X-Request-Id': req.requestId } : {}),
-      },
-      validateStatus: () => true,
-    });
+    const response = await aiGet(req, path);
     const { status, data } = response;
     const ms = Date.now() - started;
     if (status === 200 && data?.success) {

@@ -29,6 +29,36 @@ export const originalIndex = (question, displayIndex) => {
 /** Display index of the correct option (shown after grading). */
 export const correctDisplayIndex = (question) => (question.order || []).indexOf(question.correctIndex);
 
+// Role assessment (Module 7 Part 4b): readiness labels per skill. Never a level, never a verified skill.
+export const ROLE_LABELS = [{ min: 70, label: 'strong' }, { min: 50, label: 'partial' }, { min: 0, label: 'gap' }];
+export const roleLabelFor = (percent) => ROLE_LABELS.find((l) => percent >= l.min).label;
+
+const mcqRow = (q, a) => {
+  const correct = originalIndex(q, a?.choice) === q.correctIndex;
+  return { questionId: q.id, type: q.type, subtopic: q.subtopic, max: q.weight, earned: correct ? q.weight : 0, correct };
+};
+
+/**
+ * Role assessment: all MCQ, scored instantly. readiness = percent overall; per skill the same with its label;
+ * `skills` (from the attempt) gives each skill's held / missing state from the career match.
+ */
+export const scoreRoleAttempt = (questions, answers, skills = []) => {
+  const answerOf = new Map((answers || []).map((a) => [a.questionId, a]));
+  const perQuestion = questions.map((q) => mcqRow(q, answerOf.get(q.id)));
+  const earned = perQuestion.reduce((n, p) => n + p.earned, 0);
+  const total = perQuestion.reduce((n, p) => n + p.max, 0);
+  const heldOf = new Map(skills.map((s) => [s.skill, Boolean(s.held)]));
+  const order = [...skills.map((s) => s.skill), ...questions.map((q) => q.skill)].filter((s, i, all) => s && all.indexOf(s) === i);
+  const bySkill = order.map((skill) => {
+    const rows = perQuestion.filter((_, i) => questions[i].skill === skill);
+    const e = rows.reduce((n, p) => n + p.earned, 0);
+    const t = rows.reduce((n, p) => n + p.max, 0);
+    const percent = percentOf(e, t);
+    return { skill, held: heldOf.get(skill) ?? false, earned: e, total: t, percent, label: roleLabelFor(percent) };
+  }).filter((s) => s.total > 0);
+  return { earned, total, percent: percentOf(earned, total), bySkill, perQuestion };
+};
+
 /**
  * questions: stored attempt questions; answers: [{questionId, choice, text}];
  * shortGrades: Map questionId → {score, covered, total, coveredKeyPoints, feedback} from AIServices;

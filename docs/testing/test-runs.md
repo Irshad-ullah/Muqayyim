@@ -402,3 +402,18 @@ Result: **PASS** · total time 263 s
 | Frontend node --test + Vitest | ✅ 171 passed (46 node + 125 Vitest), 0 failed | 13.7 s | `node --test: pass 46, fail 0 (0.2s) \| Vitest: 125 passed (125) (13.5s)` |
 
 Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 13:55 Pakistan Standard Time · `c89fa0e` (main, 12 uncommitted change(s))
+
+Commit: Module 7: resume stuck grading after restart (atomic lease); delete learning paths with account  
+Result: **PASS** · total time 312 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 734 passed, 0 failed, 1 skipped, 6 deselected | 201.3 s | `734 passed, 1 skipped, 6 deselected in 201.32s (0:03:21)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 737 deselected | 13.5 s | `2 passed, 737 deselected, 2 xfailed in 13.53s` |
+| CoreServices Jest | ✅ 348 passed, 0 failed | 65.8 s | `Tests: 348 passed, 348 total \| Test Suites: 26 passed, 26 total` |
+| API Gateway Jest | ✅ 89 passed, 0 failed | 4.7 s | `Tests: 89 passed, 89 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 171 passed (46 node + 125 Vitest), 0 failed | 14.2 s | `node --test: pass 46, fail 0 (0.2s) \| Vitest: 125 passed (125) (14.1s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

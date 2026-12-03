@@ -4,12 +4,24 @@ import { z } from 'zod';
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, 'Invalid id');
 
+export const PROFESSION_ID = /^(onet|esco|curated|manual):[A-Za-z0-9._-]{1,100}$/;
+
 export const createQuizSchema = z.object({
-  skill: z.string().trim().min(1, 'Choose a skill').max(120),
-  mode: z.enum(['full', 'practice']).default('full'),
+  skill: z.string().trim().min(1, 'Choose a skill').max(120).optional(),
+  mode: z.enum(['full', 'practice', 'role']).default('full'),
   fromAttemptId: objectId.optional(),
-}).strict().refine((b) => b.mode !== 'practice' || b.fromAttemptId, {
-  message: 'Practice needs the graded full quiz it practises (fromAttemptId)', path: ['fromAttemptId'],
+  professionId: z.string().regex(PROFESSION_ID, 'Choose a career from your matches').optional(), // role
+}).strict().superRefine((b, ctx) => {
+  if (b.mode === 'role') {
+    if (!b.professionId) ctx.addIssue({ code: 'custom', path: ['professionId'], message: 'Choose a career from your matches' });
+    if (b.skill || b.fromAttemptId) ctx.addIssue({ code: 'custom', path: ['mode'], message: 'A role assessment takes only a career' });
+    return;
+  }
+  if (!b.skill) ctx.addIssue({ code: 'custom', path: ['skill'], message: 'Choose a skill' });
+  if (b.professionId) ctx.addIssue({ code: 'custom', path: ['professionId'], message: 'Only a role assessment takes a career' });
+  if (b.mode === 'practice' && !b.fromAttemptId) {
+    ctx.addIssue({ code: 'custom', path: ['fromAttemptId'], message: 'Practice needs the graded full quiz it practises (fromAttemptId)' });
+  }
 });
 
 const answerItem = z.object({
@@ -19,11 +31,11 @@ const answerItem = z.object({
 }).strict();
 
 export const answersSchema = z.object({
-  answers: z.array(answerItem).max(20),
+  answers: z.array(answerItem).max(30), // a role assessment has up to 30 questions
 }).strict();
 
 export const submitSchema = z.object({
-  answers: z.array(answerItem).max(20).optional(),
+  answers: z.array(answerItem).max(30).optional(),
 }).strict();
 
 /** { data } or { errors: [{field, message}] } */

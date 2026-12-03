@@ -22,3 +22,5 @@ const GRADE_TIMEOUT = () => Number(process.env.QUIZ_GRADE_TIMEOUT_MS) || 45000;
 
 export const requestAssemble = (userId, body, req) => post('/internal/quiz/assemble', userId, body, req, ASSEMBLE_TIMEOUT());
 export const requestGrade = (userId, body, req) => post('/internal/quiz/grade', userId, body, req, GRADE_TIMEOUT());
+// Module 7 Part 4b: { skills: [≤ 10 names] } → 3 MCQ per skill (at most 2 batched LLM calls in AIServices).
+export const requestAssembleRole = (userId, body, req) => post('/internal/quiz/assemble_role', userId, body, req, ASSEMBLE_TIMEOUT());

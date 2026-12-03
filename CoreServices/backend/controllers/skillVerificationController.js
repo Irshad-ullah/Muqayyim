@@ -5,9 +5,10 @@ import Profile from '../models/Profile.js';
 import QuizAttempt from '../models/QuizAttempt.js';
 import User from '../models/User.js';
 import { consentView, hasConsent } from './aiController.js';
-import { requestAssemble, requestGrade } from '../services/aiQuizClient.js';
+import { fetchMatch, fetchMatches } from './careerMatchController.js';
+import { requestAssemble, requestAssembleRole, requestGrade } from '../services/aiQuizClient.js';
 import { logError } from '../services/errorLogger.js';
-import { correctDisplayIndex, isVerifiedLevel, scoreAttempt } from '../services/quizScoring.js';
+import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
 import { mergedSkills } from '../services/skillEmbeddingSync.js';
 import { answersSchema, createQuizSchema, parse, submitSchema } from '../validation/skillVerificationSchemas.js';
 import { handleServerError } from '../utils/serverError.js';
@@ -30,10 +31,19 @@ import { handleServerError } from '../utils/serverError.js';
 // attempt "grading" and retries in the background (automatic_retry: not counted against the user's AI quota), up to
 // MAX_GRADING_RETRIES times with backoff; then it stays "grading" with a clear message.
 // Only a FULL quiz with level Advanced / Intermediate writes Profile.verifiedSkills, keeping the best score.
+//
+// Role assessment (Part 4b): GET /api/skill-verification/roles lists the career matches with the latest readiness and
+// role attempts left; POST /quizzes { mode: "role", professionId } builds 3 MCQ per skill for up to 10 of the role's
+// requirements (required rows first, then optional, in match order; an any-of requirement uses the option the user
+// holds, else the first), 40 minutes, 2 per role and day, one in progress per role (skillKey "role:<professionId>").
+// Scored instantly on submit (no AI): readiness %, per skill strong / partial / gap and held / missing. It never
+// changes verifiedSkills or levels.
 
 export const QUIZ_MINUTES = 30;
+export const ROLE_MINUTES = 40;
+export const MAX_ROLE_SKILLS = 10;
 export const GRACE_MS = 30 * 1000;
-export const DAILY_LIMITS = { full: 3, practice: 5 };
+export const DAILY_LIMITS = { full: 3, practice: 5, role: 2 };
 export const MAX_GRADING_RETRIES = 3;
 export const MAX_WEAK_FOR_PRACTICE = 5;
 const KARACHI_OFFSET_MS = 5 * 60 * 60 * 1000; // UTC+5, no daylight saving
@@ -105,7 +115,7 @@ const ownAttempt = async (req) => {
 // ── views ───────────────────────────────────────────────────────────────────
 const publicQuestion = (q, graded, pq) => {
   const out = { id: q.id, slot: q.slot, type: q.type, difficulty: q.difficulty, weight: q.weight, subtopic: q.subtopic,
-    stem: q.stem };
+    stem: q.stem, ...(q.skill ? { skill: q.skill } : {}) };
   if (q.type === 'mcq') out.options = q.order.map((i) => q.options[i]);
   if (!graded) return out; // never an answer, key point or explanation before grading
   out.explanation = q.explanation;
@@ -125,12 +135,15 @@ export const view = (doc) => {
   return {
     id: String(a._id), skill: a.skill, mode: a.mode, status: a.status, subtopics: a.subtopics,
     fromAttemptId: a.fromAttemptId ? String(a.fromAttemptId) : undefined,
+    ...(a.mode === 'role' ? { professionId: a.professionId, roleTitle: a.roleTitle,
+      skills: (a.skills || []).map(({ skill, requirement, held, matchStatus }) => ({ skill, requirement, held, matchStatus })) } : {}),
     startedAt: a.startedAt, expiresAt: a.expiresAt, graceSeconds: GRACE_MS / 1000, serverTime: new Date(),
     submittedAt: a.submittedAt, gradedAt: a.gradedAt,
     questions: a.questions.map((q) => publicQuestion(q, graded, pqOf.get(q.id))),
     answers: a.answers.map(({ questionId, choice, text }) => ({ questionId, choice, text })),
     ...(graded ? { result: { earned: a.result.earned, total: a.result.total, percent: a.result.percent,
-      level: a.result.level, bySubtopic: a.result.bySubtopic, weakSubtopics: a.result.weakSubtopics } } : {}),
+      level: a.result.level, bySubtopic: a.result.bySubtopic, weakSubtopics: a.result.weakSubtopics,
+      ...(a.mode === 'role' ? { readiness: a.result.percent, bySkill: a.result.bySkill } : {}) } } : {}),
     ...(a.status === 'grading' ? { message: a.gradingError?.message || GRADING_PENDING } : {}),
   };
 };
@@ -146,7 +159,7 @@ const shuffle = (n) => {
 };
 
 const fromAi = (q) => ({
-  id: q.id, slot: q.slot, batch: q.batch, type: q.type, difficulty: q.difficulty, weight: q.weight, subtopic: q.subtopic,
+  id: q.id, slot: q.slot, ...(q.skill ? { skill: q.skill } : {}), batch: q.batch, type: q.type, difficulty: q.difficulty, weight: q.weight, subtopic: q.subtopic,
   stem: q.stem, explanation: q.explanation || '', promptRef: q.prompt_ref || '',
   ...(q.type === 'mcq' ? { options: q.options, correctIndex: q.correct_index, order: shuffle(q.options.length) }
     : { keyPoints: q.key_points }),
@@ -233,7 +246,8 @@ export const gradeAttempt = async (attemptId, userId, { automatic = false, req }
   } else {
     for (const q of shorts) grades.set(q.id, { score: 0, covered: 0, total: q.keyPoints.length, coveredKeyPoints: [], feedback: EMPTY_FEEDBACK });
   }
-  const result = scoreAttempt(attempt.questions, attempt.answers, grades, attempt.mode);
+  const result = attempt.mode === 'role' ? scoreRoleAttempt(attempt.questions, attempt.answers, attempt.skills)
+    : scoreAttempt(attempt.questions, attempt.answers, grades, attempt.mode);
   // Conditional write: only one grader can move the attempt to "graded" (and record a verified skill).
   const graded = await QuizAttempt.findOneAndUpdate({ _id: attempt._id, status: { $in: ['submitted', 'grading'] } },
     { $set: { result, status: 'graded', gradedAt: new Date(), ...(gradeRef ? { 'promptRefs.grade': gradeRef } : {}) },
@@ -331,12 +345,146 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
         weakSubtopics: last.result.weakSubtopics || [], gradedAt: last.gradedAt } : null,
     };
   });
-  return res.json({ success: true, data, limits: { ...DAILY_LIMITS, minutes: QUIZ_MINUTES, timezone: 'Asia/Karachi' } });
+  return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
+    timezone: 'Asia/Karachi' } });
+}));
+
+// ── role assessment (Part 4b) ───────────────────────────────────────────────
+const MATCH_NOT_READY = new Set(['EMBEDDINGS_PENDING', 'MODEL_LOADING', 'INDEX_BUILDING', 'NO_PROFESSIONS', 'MATCHING_UNAVAILABLE']);
+const roleKeyOf = (professionId) => `role:${professionId}`;
+
+/** A career-match answer that is not a success → the user's response (not-ready codes pass through). */
+const matchFailure = (res, ai) => {
+  const code = ai?.data?.code;
+  if (ai && ai.status === 503 && MATCH_NOT_READY.has(code)) {
+    if (ai.retryAfter) res.set('Retry-After', String(ai.retryAfter));
+    return res.status(503).json({ success: false, code, message: ai.data.message || 'Career matching is not ready yet.' });
+  }
+  if (ai && ai.status === 404) {
+    return res.status(404).json({ success: false, code: 'ROLE_NOT_MATCHED', message: 'That career is not in your career matches.' });
+  }
+  return res.status(503).json({ success: false, code: 'MATCHING_UNAVAILABLE',
+    message: 'Career matching is temporarily unavailable. Please try again shortly.' });
+};
+
+/**
+ * The skills to assess from one career match (AIServices' match detail member): required rows first, then optional,
+ * in match order, at most MAX_ROLE_SKILLS, each once. An any-of requirement uses the option the user holds (matched
+ * through it), else its first option. held = matched in the career match.
+ */
+export const selectRoleSkills = (member) => {
+  const rows = [...(member?.required || []), ...(member?.optional || [])];
+  const out = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const options = row.group?.alternatives || [];
+    const held = row.status === 'matched';
+    let skill = row.name;
+    if (options.length) {
+      const via = held ? String(row.via?.name || '') : '';
+      skill = (via && options.find((o) => o.toLowerCase() === via.toLowerCase())) || (via || options[0]);
+    }
+    const key = skillKeyOf(skill);
+    if (!skill || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ skill, skillKey: key, requirement: row.name, held, matchStatus: row.status });
+    if (out.length === MAX_ROLE_SKILLS) break;
+  }
+  return out;
+};
+
+const createRoleQuiz = async (req, res, body) => {
+  const userId = req.user.userId;
+  const key = roleKeyOf(body.professionId);
+  let match;
+  try {
+    match = await fetchMatch(req, body.professionId);
+  } catch {
+    return matchFailure(res, null);
+  }
+  if (match.status !== 200 || !match.data?.success) return matchFailure(res, match);
+  const detail = match.data.data;
+  const member = (detail.members || []).find((m) => m.profession_id === body.professionId) || (detail.members || [])[0];
+  const roleTitle = member?.title || detail.title || body.professionId;
+
+  await expireStale({ userId, skillKey: key });
+  const open = await QuizAttempt.findOne({ userId, skillKey: key, status: 'in_progress' });
+  if (open) return res.json({ success: true, resumed: true, data: view(open) });
+  const count = await countsToday(userId);
+  if (count(key, 'role') >= DAILY_LIMITS.role) {
+    return res.status(429).json({ success: false, code: 'QUIZ_DAILY_LIMIT',
+      message: `You have used today's ${DAILY_LIMITS.role} role assessments for ${roleTitle}. Try again tomorrow.` });
+  }
+  const skills = selectRoleSkills(member);
+  if (!skills.length) {
+    return res.status(422).json({ success: false, code: 'ROLE_HAS_NO_SKILLS', message: 'This career has no skills to assess.' });
+  }
+  let ai;
+  try {
+    ai = await requestAssembleRole(userId, { skills: skills.map((s) => s.skill) }, req);
+  } catch {
+    return aiFailure(res, req, undefined);
+  }
+  if (ai.status !== 200 || !ai.data?.success) return aiFailure(res, req, ai.data?.code, ai.retryAfter);
+  const quiz = ai.data.data;
+  // AIServices returns each question with its skill name (normalised): map it back to the chosen skill's spelling.
+  const byKey = new Map(skills.map((s) => [s.skillKey, s]));
+  const aiNames = new Map((quiz.skills || []).map((s, i) => [s.skill_key, skills[i]?.skill]));
+  const questions = quiz.questions.map((q) => fromAi({ ...q,
+    skill: byKey.get(skillKeyOf(q.skill))?.skill || aiNames.get(q.skill_key) || q.skill }));
+  const now = new Date();
+  try {
+    const attempt = await QuizAttempt.create({
+      userId, skill: roleTitle, skillKey: key, mode: 'role', professionId: body.professionId, roleTitle, skills,
+      questions, startedAt: now, expiresAt: new Date(now.getTime() + ROLE_MINUTES * 60 * 1000),
+      promptRefs: { questions: quiz.prompt_refs?.questions || [] },
+    });
+    return res.status(201).json({ success: true, data: view(attempt) });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    const existing = await QuizAttempt.findOne({ userId, skillKey: key, status: 'in_progress' });
+    if (!existing) throw error;
+    return res.json({ success: true, resumed: true, data: view(existing) });
+  }
+};
+
+export const listRoles = guarded('Could not load your career matches', withConsent(async (req, res) => {
+  const userId = req.user.userId;
+  let matches;
+  try {
+    matches = await fetchMatches(req);
+  } catch {
+    return matchFailure(res, null);
+  }
+  if (matches.status !== 200 || !matches.data?.success) return matchFailure(res, matches);
+  await expireStale({ userId, mode: 'role' });
+  const [count, open, graded] = await Promise.all([
+    countsToday(userId),
+    QuizAttempt.find({ userId, mode: 'role', status: 'in_progress' }).select('professionId').lean(),
+    QuizAttempt.find({ userId, mode: 'role', status: 'graded' }).sort({ gradedAt: -1 })
+      .select('professionId gradedAt result.percent result.bySkill').lean(),
+  ]);
+  const latest = new Map();
+  for (const a of graded) if (!latest.has(a.professionId)) latest.set(a.professionId, a);
+  const data = (matches.data.data?.results || []).map((r, i) => {
+    const last = latest.get(r.profession_id);
+    return {
+      professionId: r.profession_id, title: r.title, category: r.category, matchScore: r.score, rank: i + 1,
+      attemptsLeft: Math.max(0, DAILY_LIMITS.role - count(roleKeyOf(r.profession_id), 'role')),
+      inProgressAttemptId: open.find((a) => a.professionId === r.profession_id)?._id?.toString() || null,
+      latest: last ? { attemptId: String(last._id), readiness: last.result.percent, gradedAt: last.gradedAt,
+        strong: (last.result.bySkill || []).filter((s) => s.label === 'strong').length,
+        gaps: (last.result.bySkill || []).filter((s) => s.label === 'gap').map((s) => s.skill) } : null,
+    };
+  });
+  return res.json({ success: true, data, limits: { role: DAILY_LIMITS.role, minutes: ROLE_MINUTES, maxSkills: MAX_ROLE_SKILLS,
+    timezone: 'Asia/Karachi' } });
 }));
 
 export const createQuiz = guarded('Could not start the quiz', withConsent(async (req, res) => {
   const { data: body, errors } = parse(createQuizSchema, req.body);
   if (errors) return validationError(res, errors);
+  if (body.mode === 'role') return createRoleQuiz(req, res, body);
   const userId = req.user.userId;
   const profile = await Profile.findOne({ userId }).select('skills').lean();
   const key = skillKeyOf(body.skill);

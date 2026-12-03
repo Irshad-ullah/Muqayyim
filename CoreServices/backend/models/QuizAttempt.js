@@ -9,10 +9,11 @@ const { Schema } = mongoose;
 const str = (max) => ({ type: String, default: '', maxlength: max });
 
 export const STATUSES = ['in_progress', 'submitted', 'grading', 'graded', 'expired'];
-export const MODES = ['full', 'practice'];
+export const MODES = ['full', 'practice', 'role']; // role: Module 7 Part 4b role assessment (skillKey "role:<professionId>")
 
 const questionSchema = new Schema({
   id: { type: String, required: true, maxlength: 64 }, // the AI bank question id
+  skill: { type: String, default: undefined, maxlength: 120 }, // role: the skill this question tests
   slot: Number,
   batch: Number,
   type: { type: String, enum: ['mcq', 'short'], required: true },
@@ -57,6 +58,13 @@ const quizAttemptSchema = new Schema({
   mode: { type: String, enum: MODES, required: true },
   status: { type: String, enum: STATUSES, default: 'in_progress' },
   fromAttemptId: { type: Schema.Types.ObjectId, default: undefined }, // practice: the graded full attempt
+  // role: the career match it assesses and the skills chosen from it (held = matched in the career match).
+  professionId: { type: String, default: undefined, maxlength: 120 },
+  roleTitle: { type: String, default: undefined, maxlength: 200 },
+  skills: {
+    type: [{ skill: String, skillKey: String, requirement: String, held: Boolean, matchStatus: String, _id: false }],
+    default: undefined,
+  },
   subtopics: { type: [String], default: [] },
   subtopicsSource: str(20),
   questions: { type: [questionSchema], default: [] },
@@ -79,6 +87,9 @@ const quizAttemptSchema = new Schema({
     bySubtopic: { type: [{ subtopic: String, earned: Number, total: Number, percent: Number, weak: Boolean, _id: false }],
       default: undefined },
     weakSubtopics: { type: [String], default: undefined },
+    // role: readiness per skill (strong ≥ 70, partial 50-69, gap < 50) and held / missing from the career match
+    bySkill: { type: [{ skill: String, held: Boolean, earned: Number, total: Number, percent: Number, label: String, _id: false }],
+      default: undefined },
     perQuestion: { type: [perQuestionSchema], default: undefined },
   },
 }, { timestamps: true, collection: 'quizattempts' });
