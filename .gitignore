@@ -80,3 +80,5 @@ AIServices/data/index/
 
 # Raw console output of scripts/run_all_tests (kept locally, not committed)
 docs/testing/runs/raw/
+
+models/
