@@ -66,6 +66,8 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 Part 3 (short-answer grading, AI only) | uncommitted on `1bd2628` | 722 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
+| Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| One AI consent for all features (version 2026-12-03) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 334 | 89 | 46 | 125 | automatic |
 | Module 7 bare-list wrap (quiz_generate), prompt v2 | uncommitted on `f2e3670` | 727 + 1 skipped | n/r | n/r | n/r | n/r | n/r | recorded |
 
 ¹ From the "Before" column of the 08 change note. ² The 09a2 note records React ↔ Python and Redux ↔ Redis as
@@ -1191,4 +1193,63 @@ New test files and tests:
 - **Problem during testing:** the first AI-suite run did not finish within 30 minutes; its output was piped through
   `tail` so the stalled test is not recorded. It was stopped and re-run with verbose output to a file: it finished
   normally in 3 min 11 s. Cause not recorded.
+
+## Module 7 Part 4a — skill verification API in Core; gateway route (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `b8313fa` · test run `2026-12-03T125623-b8313fa` (all suites).
+
+- **Change:** `core_db.quizattempts` (questions with answers kept server-side, option shuffle map, answers, 30-minute
+  limit, status in_progress / submitted / grading / graded / expired, result); `Profile.verifiedSkills` (best full-quiz
+  score per skill, Advanced / Intermediate only); `/api/skill-verification` (`GET /skills`, `POST /quizzes`,
+  `GET /quizzes/:id`, `PUT /quizzes/:id/answers`, `POST /quizzes/:id/submit`), auth + AI consent on every endpoint;
+  scoring in Core (`services/quizScoring.js`); background grading retry (`automatic_retry`, 3 tries); quiz attempts
+  deleted with the account (admin delete). Gateway: `/api/skill-verification` proxied to Core; quiz build and submit
+  get a 120 s upstream timeout (`GATEWAY_AI_TIMEOUT_MS`), everything else keeps 30 s.
+- **Automated tests (all passed):** AI 727 passed, 1 skipped, 6 deselected; AI slow 2 passed, 2 xfailed; Core 331
+  passed (310 before); Gateway 89 passed (82 before); frontend 170 (46 node + 124 Vitest).
+- **New / changed test files:**
+  - Core `skillVerification.test.js` (21 tests): consent and auth, skills list (all sources), creation without answers,
+    shuffle map, skill must be in the profile, one in-progress per skill, daily limits full 3 / practice 5 (separate;
+    failed build not counted; expired counted), Asia/Karachi day, practice from weak sub-topics, AI error mapping,
+    owner only, no answers before grading (also while grading), autosave, 30 s grace and lazy expiry, double submit,
+    scoring maths, empty short answers without AI, level boundaries, best verified score kept, practice never changes
+    the level, grading retry (succeeds / gives up after 3);
+  - Gateway `aiRoute.test.js`: `/api/skill-verification/*` proxied with the token, `/internal/quiz/*` blocked, long
+    timeout only for quiz build / submit.
+- **Problems found by testing, with their fixes:**
+  - a test set `QUIZ_GRADING_RETRY_DELAYS_MS=''`, which falls back to the production delays (10 s / 60 s / 300 s), so the
+    background retry waited and the next tests timed out; the test now uses `'0'` (test bug, no code change);
+  - the first run of the new file was stopped while hanging and left `core_db_test` behind (duplicate test users on the
+    next run); the database was dropped and the file re-run: 21 / 21 passed.
+- **Not done in 4a:** account self-deletion does not exist (only admin deletion, which now removes quiz attempts);
+  learning paths are still not deleted with the account (pre-existing); grading retries live in memory (a restart
+  leaves an attempt "grading").
+
+## One AI consent for all AI features — notice version 2026-12-03 (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `b8313fa` (after Module 7 Part 4a) · test run `2026-12-03T131015-b8313fa` (all
+suites).
+
+- **Change:** `AI_CONSENT_VERSION` 2026-10-18 → 2026-12-03 (`CoreServices/backend/constants/aiConsent.js`). The notice
+  now lists everything sent to Google Gemini — CV and profile text, skills and learning preferences (CV writing help,
+  learning paths); written quiz answers, to grade them (Skill Verification); mock interview answers, to give feedback
+  (AI Mock Interview, coming soon) — and the protections in plain words: only what each feature needs, name and
+  contact details never sent, a hashed reference instead of the account, every CV suggestion shown first and used
+  only if accepted, withdrawal at any time, the free-tier note. Existing users are asked once; then every AI feature
+  works without further prompts. Frontend: the consent dialog and the Account card use general wording ("Use
+  Muqayyim's AI features?", "AI features") and list four protections; the notice itself still comes from the server.
+- **Automated tests (all passed):** AI 727 passed, 1 skipped, 6 deselected; AI slow 2 passed, 2 xfailed; Core 334
+  passed; Gateway 89 passed; frontend 171 (46 node + 125 Vitest).
+- **New / changed tests:**
+  - Core `aiConsent.test.js` (new, 3): version bumped; a 2026-10-18 consent counts as none for CV assist, learning
+    paths and both quiz endpoints (and cannot be re-given); one agreement unlocks all four with no further prompt;
+    withdrawal locks all four again;
+  - Core `aiAssist.test.js` (notice parts and version instead of the old exact text), `learningPaths.test.js` (new
+    learning-path phrase);
+  - FE `components/ai/AiConsentDialog.spec.jsx` (new: general title, server text shown as given, four protections);
+    `AiConsentCard.spec.jsx` (describe name), `LearningPaths.spec.jsx` (mock notice and version 2026-12-03).
+- **Problems found by testing, with their fixes:** the new Core test's `afterAll` waited for the withdrawal's
+  cache-deletion retries to a closed port (default delays 0 / 1 / 4 s) past the 5 s hook limit, and the next file then
+  met a half-dropped `core_db_test`; the test now sets `LLM_DELETE_RETRY_DELAYS_MS='0,0'` (as `aiAssist.test.js` does).
+  A spec edit lost an escaped apostrophe (syntax error); the string now uses double quotes.
 

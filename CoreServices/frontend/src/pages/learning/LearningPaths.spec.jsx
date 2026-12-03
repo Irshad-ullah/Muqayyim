@@ -162,14 +162,14 @@ describe('LearningPathPage — Part 6', () => {
     learningPathService.get.mockResolvedValue(PATH);
     const withMore = { ...PATH, modules: [{ ...PATH.modules[0], recommendations: [...PATH.modules[0].recommendations, rec('JS Deep Dive')] }, PATH.modules[1]] };
     learningPathService.more
-      .mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'AI_CONSENT_REQUIRED', data: { text: 'Notice…', currentVersion: '2026-10-18' } }))
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'AI_CONSENT_REQUIRED', data: { text: 'Notice…', currentVersion: '2026-12-03' } }))
       .mockResolvedValueOnce(withMore);
     aiService.giveConsent.mockResolvedValue({ granted: true });
     renderAt('/learning-paths/p1', <LearningPathPage />, '/learning-paths/:id');
     await user.click(await screen.findByRole('button', { name: /Suggest another resource/ }));
     await user.click(await screen.findByRole('button', { name: /Agree/ }));
     await waitFor(() => expect(within(screen.getByTestId('module-details')).getAllByTestId('recommendation')).toHaveLength(3));
-    expect(aiService.giveConsent).toHaveBeenCalledWith('2026-10-18');
+    expect(aiService.giveConsent).toHaveBeenCalledWith('2026-12-03');
     expect(learningPathService.more).toHaveBeenCalledTimes(2);
     learningPathService.more.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'SUGGESTION_UNAVAILABLE' }));
     await user.click(screen.getByRole('button', { name: /Suggest another resource/ }));
@@ -208,7 +208,7 @@ describe('GeneratePathDialog', () => {
     const user = userEvent.setup();
     learningPathService.create
       .mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'AI_CONSENT_REQUIRED',
-        data: { text: 'Your CV/profile text, and your skills and learning preferences, to build learning paths, are sent to Google Gemini…', currentVersion: '2026-10-18' } }))
+        data: { text: "One agreement covers all of Muqayyim's AI features. … skills and learning preferences (CV writing help and learning paths) …", currentVersion: '2026-12-03' } }))
       .mockResolvedValueOnce({ id: 'new1' });
     aiService.giveConsent.mockResolvedValue({ granted: true });
     renderAt('/careers', <GeneratePathDialog professionId="curated:frontend-developer" title="Frontend Developer" member={member} onClose={vi.fn()} />, '/careers');
@@ -217,10 +217,10 @@ describe('GeneratePathDialog', () => {
     await user.selectOptions(screen.getByLabelText('Resources'), 'include_paid');
     await user.click(screen.getByRole('button', { name: 'Create learning path' }));
     expect(await screen.findByTestId('ai-consent-text')).toBeTruthy();
-    expect(screen.getByTestId('ai-consent-text').textContent).toContain('learning preferences, to build learning paths');
+    expect(screen.getByTestId('ai-consent-text').textContent).toContain('learning preferences (CV writing help and learning paths)');
     await user.click(screen.getByRole('button', { name: /Agree/ }));
     await waitFor(() => expect(screen.getByTestId('opened-path')).toBeTruthy());
-    expect(aiService.giveConsent).toHaveBeenCalledWith('2026-10-18');
+    expect(aiService.giveConsent).toHaveBeenCalledWith('2026-12-03');
     expect(learningPathService.create).toHaveBeenLastCalledWith({ professionId: 'curated:frontend-developer', choices: { react: 'angular' },
       preferences: { cost: 'include_paid', hoursPerWeek: 5 } });
   });

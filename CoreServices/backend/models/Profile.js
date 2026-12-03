@@ -55,6 +55,22 @@ const profileSchema = new mongoose.Schema(
       // Module 6: skills of completed learning-path modules (not verified; written only by the learning-path API).
       learning: stringList(),
     },
+    // Module 7: skills verified by a full quiz (level Advanced or Intermediate). Separate from the skill sources and
+    // written only by the skill-verification API (not in the profile save allowlist); the BEST score per skill is kept.
+    verifiedSkills: {
+      type: [
+        {
+          skill: { type: String, maxlength: LIMITS.skill.max },
+          skillKey: { type: String, maxlength: 120 },
+          level: { type: String, enum: ["Advanced", "Intermediate"] },
+          score: Number,
+          verifiedAt: Date,
+          attemptId: { type: mongoose.Schema.Types.ObjectId, ref: "QuizAttempt" },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
     certifications: [
       {
         name: req(LIMITS.titleMax),

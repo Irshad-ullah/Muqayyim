@@ -36,7 +36,7 @@ export default function AiConsentCard() {
   return (
     <div className="card p-6" data-testid="ai-consent-card">
       <h3 className="text-base font-semibold text-slate-900 mb-3 flex items-center gap-2">
-        <Sparkles className="w-4 h-4 text-violet-500" aria-hidden="true" /> AI writing help
+        <Sparkles className="w-4 h-4 text-violet-500" aria-hidden="true" /> AI features
       </h3>
       {!consent && !error && <p className="text-sm text-slate-400">Loading…</p>}
       {consent && (
@@ -44,17 +44,17 @@ export default function AiConsentCard() {
           <p className="text-slate-700" data-testid="ai-consent-status">
             {consent.granted
               ? `On — you agreed on ${formatDate(consent.grantedAt)}.`
-              : 'Off — AI writing help in the CV generator is not used.'}
+              : 'Off — AI features (CV writing help, learning paths, skill quizzes) are not used.'}
           </p>
           <p className="rounded-xl border border-violet-200 bg-violet-50 p-3 text-violet-900">{consent.text}</p>
           {consent.granted ? (
             confirming ? (
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 space-y-2" role="alertdialog" aria-label="Withdraw AI consent">
-                <p className="text-red-800">This turns AI writing help off and deletes your saved AI suggestions. Continue?</p>
+                <p className="text-red-800">This turns all AI features off and deletes your saved AI suggestions. Continue?</p>
                 <div className="flex gap-2">
                   <button type="button" className="btn-secondary text-sm" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
                   <button type="button" className="btn-primary text-sm bg-red-600 hover:bg-red-700" disabled={busy}
-                    onClick={() => act(aiService.withdrawConsent, 'AI writing help is off and your saved AI suggestions are being deleted.')}>
+                    onClick={() => act(aiService.withdrawConsent, 'AI features are off and your saved AI suggestions are being deleted.')}>
                     {busy ? 'Withdrawing…' : 'Withdraw consent'}
                   </button>
                 </div>
@@ -64,7 +64,7 @@ export default function AiConsentCard() {
             )
           ) : (
             <button type="button" className="btn-primary text-sm" disabled={busy}
-              onClick={() => act(() => aiService.giveConsent(consent.currentVersion), 'AI writing help is on.')}>
+              onClick={() => act(() => aiService.giveConsent(consent.currentVersion), 'AI features are on.')}>
               {busy ? 'Saving…' : 'Agree and turn on'}
             </button>
           )}

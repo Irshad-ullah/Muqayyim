@@ -16,7 +16,7 @@ const state = (granted) => ({ granted, version: 'v1', currentVersion: 'v1', text
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
-describe('Account page — AI writing help', () => {
+describe('Account page — AI features (one consent for all)', () => {
   test('withdrawing asks for confirmation, then turns AI off (cached suggestions deleted on the server)', async () => {
     const user = userEvent.setup();
     aiService.getConsent.mockResolvedValue(state(true));

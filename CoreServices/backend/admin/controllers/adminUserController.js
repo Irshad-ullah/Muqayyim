@@ -5,6 +5,7 @@ import { markAdminEmailsStale } from '../../services/alertService.js';
 import { normalizeEmail, isDuplicateKeyError, emailInUse } from '../../utils/apiErrors.js';
 import { handleServerError } from '../../utils/serverError.js';
 import { deleteUserEmbeddings } from '../../services/skillEmbeddingSync.js';
+import QuizAttempt from '../../models/QuizAttempt.js';
 import { deleteUserLlmData } from '../../services/aiLlmClient.js';
 
 const SAFE_FIELDS = '-password -resetToken -resetTokenExpiry';
@@ -260,6 +261,7 @@ export const deleteUser = async (req, res) => {
     await Promise.all([
       User.findByIdAndDelete(req.params.id),
       Profile.findOneAndDelete({ userId: req.params.id }),
+      QuizAttempt.deleteMany({ userId: req.params.id }), // Module 7: quiz attempts (answers included)
     ]);
     deleteUserEmbeddings(user._id); // AIServices skill profile; background, retried
     deleteUserLlmData(user._id); // 12: the user's cached AI outputs; background, retried

@@ -85,7 +85,13 @@ describe('consent', () => {
   test('the consent state carries the exact free-tier text; agreeing stores it on the user', async () => {
     const before = await as(request(app).get('/api/ai/consent'));
     expect(before.body.data).toMatchObject({ granted: false, text: AI_CONSENT_TEXT, currentVersion: AI_CONSENT_VERSION, provider: 'Google Gemini' });
-    expect(before.body.data.text).toBe('Your CV/profile text, and your skills and learning preferences, to build learning paths, are sent to Google Gemini for processing. On the free tier, Google may use this content to improve its products.');
+    // One notice for all AI features (2026-12-03): what is sent, and the protections in plain words.
+    for (const part of ['CV and profile text', 'skills and learning preferences', 'written quiz answers, to grade them',
+      'mock interview answers, to give feedback', 'Only what each feature needs is sent', 'name and contact details are never sent',
+      'hashed reference', 'used only if you accept it', 'withdraw this consent at any time', 'On the free tier, Google may use this content']) {
+      expect(before.body.data.text).toContain(part);
+    }
+    expect(before.body.data.currentVersion).toBe('2026-12-03');
     const given = await consent();
     expect(given.status).toBe(200);
     expect(given.body.data.granted).toBe(true);

@@ -20,8 +20,8 @@ import { handleServerError } from '../utils/serverError.js';
 // POST   /api/learning-paths/:id/enrich                { keys? } "Retry AI details" for modules without them (needs consent)
 // AI details per module (aiStatus): modules the LLM answer did not cover validly are retried ONCE automatically in the
 // background (not counted against the user's daily AI quota); what still fails gets a "Retry AI details" button.
-// The user id comes only from the verified JWT. Creating a path needs the current AI consent (the notice includes
-// "your skills and learning preferences, to build learning paths"). The structure is deterministic (AIServices);
+// The user id comes only from the verified JWT. Creating a path needs the current AI consent (the one notice for all
+// AI features includes "skills and learning preferences (CV writing help and learning paths)"). The structure is deterministic (AIServices);
 // the enrichment is the LLM's — if it is unavailable or rejected, the path is still saved without it.
 
 export const MAX_PATHS = 5;

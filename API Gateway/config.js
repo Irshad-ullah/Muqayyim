@@ -48,6 +48,8 @@ export const loadConfig = (env = process.env) => ({
   jwtSecret: env.JWT_SECRET || '',
   proxyTimeoutMs: positiveInt(env.GATEWAY_PROXY_TIMEOUT_MS, 30000),
   uploadTimeoutMs: positiveInt(env.GATEWAY_UPLOAD_TIMEOUT_MS, 60000),
+  // Module 7: building a quiz (sub-topics + 2 LLM batches) or grading on submit can take longer than 30 s.
+  aiLongTimeoutMs: positiveInt(env.GATEWAY_AI_TIMEOUT_MS, 120000),
   authServiceUrl: env.AUTH_SERVICE_URL || 'http://localhost:3000',
   cvServiceUrl: env.CV_SERVICE_URL || 'http://localhost:8000',
   // Used to report gateway errors to CoreServices (POST /internal/logs).
@@ -64,3 +66,7 @@ export const isTaxonomyUpload = (req) => req.method === 'POST' && pathOf(req).re
 
 // Path without query string, e.g. "/api/cv/upload".
 export const pathOf = (req) => (req.originalUrl || req.url || '').split('?')[0];
+
+// Module 7: POST /api/skill-verification/quizzes (build) and POST /api/skill-verification/quizzes/:id/submit (grade).
+export const isLongAiRequest = (req) => req.method === 'POST'
+  && /^\/api\/skill-verification\/quizzes(\/[^/]+\/submit)?\/?$/.test(pathOf(req));

@@ -101,8 +101,8 @@ beforeEach(async () => {
 });
 
 describe('consent', () => {
-  test('the notice now covers learning paths; an older consent is asked again before the first path', async () => {
-    expect(AI_CONSENT_TEXT).toContain('your skills and learning preferences, to build learning paths');
+  test('the notice covers learning paths; an older consent is asked again before the first path', async () => {
+    expect(AI_CONSENT_TEXT).toContain('skills and learning preferences (CV writing help and learning paths)');
     await User.updateOne({ _id: alice._id }, { $set: { 'aiConsent.version': '2026-10-17' } });
     const res = await create();
     expect(res.status).toBe(403);

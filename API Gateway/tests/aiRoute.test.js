@@ -67,3 +67,33 @@ test('/internal/learning/* is not reachable through the gateway', async () => {
   expect(hits.core).toEqual([]);
   expect(hits.ai).toEqual([]);
 });
+
+// Module 7: /api/skill-verification goes to Core, which calls AIServices /internal/quiz/*.
+test.each([['get', '/api/skill-verification/skills'], ['post', '/api/skill-verification/quizzes'],
+  ['get', '/api/skill-verification/quizzes/abc'], ['put', '/api/skill-verification/quizzes/abc/answers'],
+  ['post', '/api/skill-verification/quizzes/abc/submit']])(
+  '%s %s is proxied to Core with the token', async (method, path) => {
+    const res = await request(app)[method](path).set('Authorization', 'Bearer t').send({});
+    expect(res.status).toBe(200);
+    expect(hits.core.at(-1)).toEqual({ url: path, auth: 'Bearer t' });
+    expect(hits.ai).toEqual([]);
+  });
+
+test('/internal/quiz/* is not reachable through the gateway', async () => {
+  for (const path of ['/internal/quiz/assemble', '/internal/quiz/grade']) {
+    const res = await request(app).post(path).set('X-Internal-Key', 'guess').send({});
+    expect(res.status).toBe(404);
+  }
+  expect([...hits.core, ...hits.ai]).toEqual([]);
+});
+
+test('building and submitting a quiz get the long AI timeout; everything else keeps the default', async () => {
+  const { isLongAiRequest } = await import('../config.js');
+  const req = (method, url) => ({ method, originalUrl: url });
+  expect(isLongAiRequest(req('POST', '/api/skill-verification/quizzes'))).toBe(true);
+  expect(isLongAiRequest(req('POST', '/api/skill-verification/quizzes/abc/submit'))).toBe(true);
+  expect(isLongAiRequest(req('PUT', '/api/skill-verification/quizzes/abc/answers'))).toBe(false);
+  expect(isLongAiRequest(req('GET', '/api/skill-verification/quizzes/abc'))).toBe(false);
+  expect(isLongAiRequest(req('POST', '/api/learning-paths'))).toBe(false);
+  expect(loadConfig({}).aiLongTimeoutMs).toBe(120000);
+});
