@@ -67,6 +67,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Navigation: side drawer instead of the top navbar | uncommitted on `127a0d4` | 743 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 152 | automatic |
 | Module 7 fix: quiz generation on narrow skills (no cache, avoid per sub-topic, fallbacks) | uncommitted on `fa96423` | 743 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
 | Module 7 Part 5a (Skill Verification UI: My Skills, quiz, results) | uncommitted on `96092d1` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
 | Module 7 Part 4b follow-up (unfilled slots, per-mode answer limit, live role check) | uncommitted on `ee4f21b` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 46 | 125 | automatic |
@@ -1412,4 +1413,26 @@ suites).
   set-ups were wrong at first (blueprint slot sharing, Scala stems not in the bank) and were corrected; a targeted
   pytest run started while `run_all_tests` was running collided on `ai_db_test` — that full run was stopped, its
   leftover processes ended, and the suites were re-run alone (no record was written for the stopped run).
+
+## Navigation — side drawer instead of the top navbar (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `127a0d4` · test run `2026-12-03T160311-127a0d4` (all suites).
+
+- **Change (frontend only; no page content, route or backend change):** one navigation config
+  (`src/config/navigation.js`: groups Profile, Career, Assessment and the admin-only Admin group, plus Dashboard;
+  items with label, path, lucide icon, optional roles); `components/Navbar.jsx` (same default export, so every page
+  keeps `<Navbar />`) now renders a slim fixed top bar (64 px: logo on mobile, menu button, user menu with sign-out), a
+  desktop sidebar (md and up) collapsible to icons with tooltips, the state in localStorage (`muqayyim.sidebar.collapsed`,
+  failures ignored), and a mobile off-canvas drawer (backdrop; closes on Esc, backdrop click and route change; focus
+  trapped while open and returned to the menu button; dialog / aria labels). The content shifts through body classes
+  (`has-sidebar`, `sidebar-collapsed` in `index.css`: padding-left 16 rem / 4 rem from md up, no horizontal scroll); the
+  pages' existing `pt-16` still fits the top bar.
+- **Automated tests (all passed):** AI 743 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 351;
+  Gateway 89; frontend 202 (50 node + 152 Vitest).
+- **New test file:** FE `components/Navbar.spec.jsx` (10): config groups / admin-only / active rule; sidebar groups and
+  active item; Admin group for admins; collapse with tooltips, persistence and restore; localStorage failure; drawer
+  open + Esc + focus return; backdrop / route change / link click close it; focus trap; sign-out; layout classes
+  removed on unmount. There were no Navbar tests before (page specs mock the Navbar).
+- **Page check:** every page that renders the Navbar is covered by its existing spec (with the Navbar mocked) and the
+  production build compiles; a manual browser walkthrough of the pages was not done (not recorded).
 
