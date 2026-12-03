@@ -14,6 +14,7 @@ import {
   Menu,
   X,
   GraduationCap,
+  ShieldCheck,
 } from 'lucide-react';
 
 export default function Navbar() {
@@ -44,6 +45,7 @@ export default function Navbar() {
     { to: '/cv-generator',    label: 'CV Generator',     icon: FileText },
     { to: '/career-matches',  label: 'Career Matches',   icon: Compass },
     { to: '/learning-paths',  label: 'Learning Paths',   icon: GraduationCap },
+    { to: '/skill-verification', label: 'Skill Verification', icon: ShieldCheck },
     { to: '/profile',         label: 'Account',          icon: User },
   ];
 

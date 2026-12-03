@@ -432,3 +432,18 @@ Result: **PASS** · total time 510 s
 | Frontend node --test + Vitest | ✅ 171 passed (46 node + 125 Vitest), 0 failed | 15.4 s | `node --test: pass 46, fail 0 (0.2s) \| Vitest: 125 passed (125) (15.2s)` |
 
 Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-03 15:00 Pakistan Standard Time · `96092d1` (main, 6 uncommitted change(s))
+
+Commit: Module 7 Part 4b: handle unfilled role slots (not_assessed, partial coverage, minimum questions), per-mode answer limits, live role check  
+Result: **PASS** · total time 271 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 734 passed, 0 failed, 1 skipped, 7 deselected | 173.1 s | `734 passed, 1 skipped, 7 deselected in 173.10s (0:02:53)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 738 deselected | 9.7 s | `2 passed, 738 deselected, 2 xfailed in 9.66s` |
+| CoreServices Jest | ✅ 351 passed, 0 failed | 60.6 s | `Tests: 351 passed, 351 total \| Test Suites: 26 passed, 26 total` |
+| API Gateway Jest | ✅ 89 passed, 0 failed | 4.7 s | `Tests: 89 passed, 89 total \| Test Suites: 11 passed, 11 total` |
+| Frontend node --test + Vitest | ✅ 192 passed (50 node + 142 Vitest), 0 failed | 14.5 s | `node --test: pass 50, fail 0 (0.2s) \| Vitest: 142 passed (142) (14.3s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

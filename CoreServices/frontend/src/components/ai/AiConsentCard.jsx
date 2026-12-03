@@ -6,7 +6,9 @@ import { aiService } from '../../services/aiService.js';
 // user's saved AI suggestions in AIServices.
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
-export default function AiConsentCard() {
+// onChange (optional): called with the new consent state after the user agrees or withdraws (e.g. a page that is
+// gated on consent shows its content right away).
+export default function AiConsentCard({ onChange } = {}) {
   const [consent, setConsent] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -22,8 +24,10 @@ export default function AiConsentCard() {
     setError('');
     setMessage('');
     try {
-      setConsent(await fn());
+      const next = await fn();
+      setConsent(next);
       setMessage(done);
+      onChange?.(next);
     } catch (err) {
       if (err.data) setConsent(err.data);
       setError(err.code === 'CONSENT_VERSION_CHANGED' ? 'The notice has changed — please read it again.' : 'Something went wrong. Please try again.');

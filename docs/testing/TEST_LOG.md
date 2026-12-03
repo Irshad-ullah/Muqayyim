@@ -67,6 +67,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Module 7 Part 5a (Skill Verification UI: My Skills, quiz, results) | uncommitted on `96092d1` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
 | Module 7 Part 4b follow-up (unfilled slots, per-mode answer limit, live role check) | uncommitted on `ee4f21b` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 46 | 125 | automatic |
 | Module 7 Part 4b (role assessment, AI + Core) | uncommitted on `c89fa0e` | 734 + 1 skipped | 2 + 2 xfailed | 348 | 89 | 46 | 125 | automatic |
 | Module 7 grading recovery (lease), deletion of learning paths with the account | uncommitted on `bc13de0` | 727 + 1 skipped | 2 + 2 xfailed | 339 | 89 | 46 | 125 | automatic |
@@ -1338,4 +1339,36 @@ suites).
   12 reused, 0 generated.
 - **Decision noted:** the 15-question minimum is lowered to 3 per chosen skill for roles with fewer than 5 skills,
   since such roles can never reach 15 questions.
+
+## Module 7 Part 5a — Skill Verification UI: My Skills, the quiz, results (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `96092d1` · test run `2026-12-03T150056-96092d1` (all suites).
+
+- **Change (frontend only; no backend change — every quiz response already carries `serverTime`):**
+  - shared `components/Badge.jsx` (variants advanced / intermediate / developing / not_yet / neutral, `levelVariant`);
+  - nav item "Skill Verification" → `/skill-verification`: tabs "My Skills" and "Role Assessment" (placeholder until
+    5b), arrow-key tab navigation; without the AI consent the page shows `AiConsentCard` (new optional `onChange`
+    prop, so agreeing shows the content at once);
+  - My Skills: every profile skill with source chip, level badge + score, attempts left today, Verify / Resume /
+    Try again / See grading, disabled with the reason at the daily limit, search above 15 skills; starting shows
+    "Preparing your quiz… This can take 10–20 seconds", one request even on double clicks, error codes → clear
+    messages;
+  - quiz `/skill-verification/quiz/:id`: one question at a time, navigator (answered / not answered), radios, textarea
+    with a 1000-character counter, autosave (1.5 s debounce, at once on navigation), resume after reload,
+    beforeunload warning, confirmation listing unanswered questions, auto-submit at 0; timer from `expiresAt`
+    corrected by the server clock skew; focus moves to the question;
+  - grading: "Grading your answers…", polling every 5 s, after 3 minutes a "taking longer than usual" message with
+    "Check again"; results: percent, level badge, verified (70 %), sub-topic bars, weak areas + "Practice weak areas",
+    review (your answer, correct answer, explanation, key points covered, feedback); practice results say they do not
+    change the level.
+- **Automated tests (all passed):** AI 734 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 351;
+  Gateway 89; frontend 192 (50 node + 142 Vitest; before 46 + 125).
+- **New test files:** FE `pages/skillVerification/SkillVerification.spec.jsx` (17: Badge, consent gate, tabs,
+  consent lost, list rows / empty / error / search, start loading + double click + navigation, start errors + resume,
+  resume with clock skew, autosave debounce + on navigation + focus, beforeunload, submit confirmation, auto-submit,
+  grading polling, polling stop + "Check again", results review, practice button + practice note — timer, autosave
+  and polling with fake timers); FE `pages/skillVerification/quizRules.test.js` (4, `node --test`).
+- **Problems found by testing, with their fixes:** the "long grading" test advanced 180 s in one step, but each poll
+  schedules the next one only after React renders; the test now advances poll by poll (test fix, no code change).
+- **Not done:** Role Assessment tab (Part 5b); no manual browser walkthrough yet (not recorded).
 
