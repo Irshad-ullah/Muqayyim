@@ -284,8 +284,8 @@ async def test_invalid_questions_retry_once_then_quiz_generation_failed(quiz):
     doc = await quiz.db["llm_usage"].find_one({"feature": "quiz_generate"})
     assert doc["status"] == "invalid_output" and doc["reject_reason"] == ["correct_option_invalid"]
     quiz.assessment.push(bad, batch_answer)  # the corrective retry succeeds
-    by_slot, ref = await questions.generate_batch("Python", ["Functions"], slots, user_id=USER)
-    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v2"
+    by_slot, ref, checks = await questions.generate_batch("Python", ["Functions"], slots, user_id=USER)
+    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v3"
 
 
 # ── 4. near-duplicates ────────────────────────────────────────────────────────────────────────────────────────────
@@ -344,7 +344,7 @@ async def test_assembly_regenerates_slots_lost_to_duplicates_once_then_fails(qui
     out = await assemble.assemble(skill="Kotlin", user_id="u2", mode="practice", weak_subtopics=["Null safety"])
     assert out["generated"] == 5 and len(quiz.assessment.requests) == 3  # 1 (first quiz) + 2 (one extra round)
     assert data_section(quiz.assessment.requests[-1].prompt, "slots") == [blueprint.practice(["Null safety"])[0].spec()]
-    assert existing["stem"] in data_section(quiz.assessment.requests[-1].prompt, "avoid")
+    assert existing["stem"] in data_section(quiz.assessment.requests[-1].prompt, "avoid")["Null safety"]
     quiz.assessment.push(one_duplicate, one_duplicate)
     with pytest.raises(questions.QuizGenerationFailed):
         await assemble.assemble(skill="Kotlin", user_id="u3", mode="practice", weak_subtopics=["Generics"])
@@ -357,7 +357,7 @@ async def test_full_quiz_generates_once_then_reuses_the_bank_without_llm_calls(q
     assert len(quiz.assessment.requests) == 3  # topics + 2 batches
     assert first["generated"] == 20 and first["reused"] == 0 and len(first["questions"]) == 20
     assert first["subtopics"] == TOPICS and first["subtopics_source"] == "llm"
-    assert first["prompt_refs"] == {"topics": "skill_topics@v1", "questions": ["quiz_questions@v2"]}
+    assert first["prompt_refs"] == {"topics": "skill_topics@v1", "questions": ["quiz_questions@v3"]}
     assert first["blueprint"]["total_points"] == 40 and [q["slot"] for q in first["questions"]] == list(range(1, 21))
     mcq = next(q for q in first["questions"] if q["type"] == "mcq")
     short = next(q for q in first["questions"] if q["type"] == "short")
@@ -513,8 +513,8 @@ async def test_schema_errors_log_type_and_path_only_never_content(quiz, caplog):
 async def test_a_bare_list_is_accepted_for_quiz_generate(quiz):
     slots = blueprint.practice(["Functions"])
     quiz.assessment.push(lambda r: json.dumps([question_for(s) for s in data_section(r.prompt, "slots")]))
-    by_slot, ref = await questions.generate_batch("JavaScript", ["Functions"], slots, user_id=USER)
-    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v2"
+    by_slot, ref, checks = await questions.generate_batch("JavaScript", ["Functions"], slots, user_id=USER)
+    assert sorted(by_slot) == [1, 2, 3, 4, 5] and ref == "quiz_questions@v3"
     assert len(quiz.assessment.requests) == 1  # no corrective retry needed
     assert "exactly ONE JSON object whose only key is \"questions\"" in quiz.assessment.requests[0].prompt
 

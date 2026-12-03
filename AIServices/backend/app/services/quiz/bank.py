@@ -88,22 +88,45 @@ async def insert_questions(db, embedder, skill_key: str, items: List[dict], prom
     return out
 
 
-async def unseen_by_spec(db, user_id: str, skill_key: str, subtopic_keys: List[str]) -> Dict[tuple, List[dict]]:
-    """Bank questions of the skill the user has not seen, grouped by (subtopic_key, type, difficulty), oldest first."""
+async def unseen_by_spec(db, user_id: str, skill_key: str, subtopic_keys: Optional[List[str]]) -> Dict[tuple, List[dict]]:
+    """Bank questions of the skill the user has not seen, grouped by (subtopic_key, type, difficulty), oldest first.
+    subtopic_keys None = every sub-topic of the skill."""
     seen = await db[SEEN].find_one({"user_id": user_id, "skill_key": skill_key}, {"question_ids": 1}) or {}
-    query = {"skill_key": skill_key, "subtopic_key": {"$in": subtopic_keys},
-             "_id": {"$nin": seen.get("question_ids", [])}}
+    query = {"skill_key": skill_key, "_id": {"$nin": seen.get("question_ids", [])}}
+    if subtopic_keys is not None:
+        query["subtopic_key"] = {"$in": subtopic_keys}
     groups: Dict[tuple, List[dict]] = {}
     async for doc in db[QUESTIONS].find(query, {"embedding": 0}).sort("created_at", 1):
         groups.setdefault((doc["subtopic_key"], doc["type"], doc["difficulty"]), []).append(doc)
     return groups
 
 
+async def stems_by_subtopic(db, skill_key: str, subtopic_keys: List[str], per_subtopic: int) -> Dict[str, List[str]]:
+    """{subtopic_key: the newest `per_subtopic` stems of that sub-topic} (the "do not repeat" list of a batch)."""
+    out: Dict[str, List[str]] = {}
+    for key in dict.fromkeys(subtopic_keys):
+        out[key] = [d["stem"] async for d in db[QUESTIONS].find({"skill_key": skill_key, "subtopic_key": key}, {"stem": 1})
+                    .sort("created_at", -1).limit(per_subtopic)]
+    return out
+
+
+async def seen_oldest_first(db, user_id: str, skill_key: str) -> List[dict]:
+    """The bank questions this user has seen for the skill, the one seen longest ago first (quiz_seen keeps the order:
+    $addToSet appends, and a reused question is moved to the end by `mark_seen(..., moved=...)`)."""
+    seen = await db[SEEN].find_one({"user_id": user_id, "skill_key": skill_key}, {"question_ids": 1}) or {}
+    ids = seen.get("question_ids", [])
+    docs = {d["_id"]: d async for d in db[QUESTIONS].find({"_id": {"$in": ids}}, {"embedding": 0})}
+    return [docs[i] for i in ids if i in docs]
+
+
 async def recent_stems(db, skill_key: str, limit: int) -> List[str]:
     return [d["stem"] async for d in db[QUESTIONS].find({"skill_key": skill_key}, {"stem": 1}).sort("created_at", -1).limit(limit)]
 
 
-async def mark_seen(db, user_id: str, skill_key: str, question_ids: list) -> None:
+async def mark_seen(db, user_id: str, skill_key: str, question_ids: list, moved: Optional[list] = None) -> None:
+    """Add the ids to the user's seen list; `moved` (questions shown again) are moved to the end (seen most recently)."""
+    if moved:
+        await db[SEEN].update_one({"user_id": user_id, "skill_key": skill_key}, {"$pull": {"question_ids": {"$in": list(moved)}}})
     if not question_ids:
         return
     update = {"$addToSet": {"question_ids": {"$each": list(question_ids)}}, "$set": {"updated_at": datetime.now(timezone.utc)}}

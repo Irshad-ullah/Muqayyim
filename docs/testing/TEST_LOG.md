@@ -67,6 +67,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Module 7 fix: quiz generation on narrow skills (no cache, avoid per sub-topic, fallbacks) | uncommitted on `fa96423` | 743 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
 | Module 7 Part 5a (Skill Verification UI: My Skills, quiz, results) | uncommitted on `96092d1` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 50 | 142 | automatic |
 | Module 7 Part 4b follow-up (unfilled slots, per-mode answer limit, live role check) | uncommitted on `ee4f21b` | 734 + 1 skipped | 2 + 2 xfailed | 351 | 89 | 46 | 125 | automatic |
 | Module 7 Part 4b (role assessment, AI + Core) | uncommitted on `c89fa0e` | 734 + 1 skipped | 2 + 2 xfailed | 348 | 89 | 46 | 125 | automatic |
@@ -1371,4 +1372,44 @@ suites).
 - **Problems found by testing, with their fixes:** the "long grading" test advanced 180 s in one step, but each poll
   schedules the next one only after React renders; the test now advances poll by poll (test fix, no code change).
 - **Not done:** Role Assessment tab (Part 5b); no manual browser walkthrough yet (not recorded).
+
+## Module 7 fix — quiz generation on narrow skills (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `fa96423` · test run `2026-12-03T154103-fa96423` (all suites).
+
+- **Diagnosis (read-only, before the fix):** a user's 3rd full quiz for "Android Studio" failed to start with
+  `QUIZ_GENERATION_FAILED` (Core logged it 8 times, 10:16–10:21; no attempt created, not counted). Not a limit (18 of
+  400 assessment requests today, user 15 of 20) and not validation (no reject reasons). The user had seen 45 of the 54
+  bank questions (5 sub-topics), so most slots needed generation; new questions on this narrow skill came out as
+  near-duplicates (cosine ≥ 0.90), and every retry was served the same answer from the LLM cache (usage status
+  "cached", same prompt), so it failed again each time.
+- **Change (AIServices only):** no LLM cache for quiz generation (`generate_json(use_cache=False)` for
+  quiz_questions and quiz_role; grading and topics keep it; a cache hit never took quota — checked before acquire,
+  now tested); the "do not repeat" list per needed sub-topic (its newest 40 stems, 120 characters each, plus stems
+  refused earlier in the same quiz); prompt `quiz_questions@v3`; fallbacks before `QUIZ_GENERATION_FAILED`, type and
+  difficulty fixed: a. up to 2 extra rounds (a timed-out round counts as an empty round; rate limits still stop),
+  b. (full quizzes) an unseen question of another sub-topic, from the least-filled one, c. questions the user saw
+  longest ago, at most 4, marked `reused_seen` and moved to the end of the seen order; role assessments use a and c.
+  Logs per batch and per quiz, counts only.
+- **Automated tests (all passed):** AI 743 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Core 351;
+  Gateway 89; frontend 192 (50 node + 142 Vitest).
+- **New / changed tests:** AI `test_quiz_fallbacks.py` (9): fresh request on retry and no generation cache entry,
+  grading still cached and the cache hit taking no quota, avoid list per sub-topic (40, shortened, only needed
+  sub-topics), extra rounds, other sub-topic (same type / difficulty, least filled), seen reuse (oldest first, cap 4,
+  moved to the end), failure only after every step, counts-only logs, timed-out round, rate limit stops, role a + c
+  with the cap of 4; `test_quiz.py` updated (3-value `generate_batch`, prompt v3, avoid dict).
+- **Live check, 2026-12-03 (real Gemini, assessment key, real bge-small), on a copy:** the Android Studio bank (54),
+  its sub-topics and the test user's seen list (45) were copied into a throwaway database `ai_db_livecheck` (dropped
+  afterwards; `ai_db` only read), so the real user's seen list and quota were not touched.
+  - first try: batch 1 ok; batch 2 timed out (`LLM_TIMEOUT`, 15 s) and the error escaped the fallbacks → the timeout
+    handling above was added;
+  - second try: **passed** — batch 1: 1 slot, 1 generated; batch 2 round 1: 10 slots, 8 generated, 2 near-duplicates;
+    round 2: 2 slots, 1 generated, 1 near-duplicate; round 3: 1 slot, 1 generated; quiz: 20 questions (9 unseen
+    bank + 11 generated), 3 near-duplicates, 0 check rejections, 0 timeouts, fallback b 0, fallback c 0, unfilled 0;
+    16 MCQ + 4 short, 6 / 8 / 6; 4 LLM calls (two of them needed provider retries).
+- **Problems found by testing, with their fixes:** the role call budget was 2 + 2 calls even when the first pass needed
+  one (now first-pass calls + 2); a timed-out round stopped the assembly (now an empty round); several new test
+  set-ups were wrong at first (blueprint slot sharing, Scala stems not in the bank) and were corrected; a targeted
+  pytest run started while `run_all_tests` was running collided on `ai_db_test` — that full run was stopped, its
+  leftover processes ended, and the suites were re-run alone (no record was written for the stopped run).
 

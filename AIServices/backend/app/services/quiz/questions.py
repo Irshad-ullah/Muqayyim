@@ -10,7 +10,7 @@ The client's one corrective retry applies; a second invalid answer is QUIZ_GENER
 Only the skill name, its sub-topics, the slots and bank question texts (to avoid repeats) are sent: never user data.
 """
 
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -24,7 +24,9 @@ from app.services.quiz.blueprint import MCQ, SHORT, Slot
 FEATURE, PROMPT = "quiz_generate", "quiz_questions"
 MAX_STEM, MAX_EXPLANATION, MAX_OPTION, MAX_KEY_POINT = 300, 300, 150, 150
 MCQ_OPTIONS, MIN_KEY_POINTS, MAX_KEY_POINTS = 4, 2, 5
-MAX_AVOID, AVOID_CHARS = 30, 160  # bank stems sent as "do not repeat" (bounded prompt size)
+MAX_AVOID, AVOID_CHARS = 30, 160  # role batches: recent bank stems sent as "do not repeat" (bounded prompt size)
+# Full / practice batches: per needed sub-topic, that sub-topic's existing stems (narrow skills repeat themselves).
+AVOID_PER_SUBTOPIC, AVOID_SHORT_CHARS = 40, 120
 MAX_OUTPUT_TOKENS = 6144
 
 
@@ -126,10 +128,13 @@ class QuestionBatch(BaseModel):
 
 
 async def generate_batch(skill: str, subtopics: List[str], slots: List[Slot], *, user_id: Optional[str],
-                         avoid_stems: List[str] = ()) -> tuple:
-    """(validated questions by slot number, prompt_ref) for `slots` (one batch). Raises QuizGenerationFailed after
-    the corrective retry, or the client's LLMError (disabled, key missing, rate limited, ...)."""
-    avoid = [qtext.shorten(s, AVOID_CHARS) for s in list(avoid_stems)[:MAX_AVOID]]
+                         avoid_by_subtopic: Optional[Dict[str, List[str]]] = None) -> tuple:
+    """(validated questions by slot number, prompt_ref, number of checks the first answer failed) for `slots` (one
+    batch). The LLM cache is not used: a retry always gets a fresh answer. `avoid_by_subtopic`: {sub-topic: stems}
+    already in the bank for the sub-topics this batch needs (at most AVOID_PER_SUBTOPIC each, shortened). Raises
+    QuizGenerationFailed after the corrective retry, or the client's LLMError (disabled, key missing, rate limited…)."""
+    avoid = {sub: [qtext.shorten(x, AVOID_SHORT_CHARS) for x in stems[:AVOID_PER_SUBTOPIC]]
+             for sub, stems in (avoid_by_subtopic or {}).items() if stems}
     values = {
         "skill": data_block("skill", {"skill": skill}),
         "subtopics": data_block("subtopics", list(subtopics)),
@@ -140,7 +145,7 @@ async def generate_batch(skill: str, subtopics: List[str], slots: List[Slot], *,
     try:
         result = await get_llm_client().generate_json(FEATURE, PROMPT, QuestionBatch, user_id=user_id, values=values,
                                                       max_output_tokens=MAX_OUTPUT_TOKENS, temperature=0.5,
-                                                      validation_context=context)
+                                                      validation_context=context, use_cache=False)
     except LLMInvalidOutput:
         raise QuizGenerationFailed()
-    return {q.slot: q for q in result.data.questions}, result.prompt_ref
+    return {q.slot: q for q in result.data.questions}, result.prompt_ref, len(result.reject_reason or [])

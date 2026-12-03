@@ -1,9 +1,10 @@
-# version: 2
+# version: 3
 # Quiz question generation (Module 7). Our code plans the quiz (blueprint: type, difficulty and sub-topic of every
 # slot) and asks only for the slots it still needs. Only the skill name, its sub-topics, the slots and question texts
 # already in the bank (to avoid repeats) are sent: never user data. Answers are validated in code (one correct option,
 # 4 distinct options, slot set, sub-topics, lengths, no URLs, no repeated questions).
 # v2: the reply must be ONE JSON object with a "questions" key (a bare list was seen live, 2026-12-03).
+# v3: AVOID lists the existing questions per needed sub-topic (narrow skills repeated themselves, 2026-12-03).
 Task: Write knowledge-check questions on the skill in the SKILL data, exactly one question for each slot in the
 SLOTS data.
 
@@ -37,5 +38,5 @@ ${subtopics}
 Slots:
 ${slots}
 
-Questions already used (do not repeat or rephrase them):
+Questions already in use, by sub-topic (do not repeat or rephrase them; ask about a different fact or angle):
 ${avoid}

@@ -23,6 +23,8 @@ Partial answers: with generate_json(salvage=LooseSchema), an answer that still f
 corrective retry is parsed with the loose schema instead; the result has partial=True, the usage status is "partial"
 (with reject_reason) and it is never cached — the feature validates the parts itself and keeps the valid ones.
 count_user_quota=False (an automatic retry the user did not ask for) takes a global slot but not the user's quota.
+use_cache=False (quiz question generation): no cache lookup and no cache write, so a retry always reaches the model
+and gets a fresh answer. A cache hit never takes a limit slot or the user's quota (it is checked before acquire).
 Key profiles (Module 7, key_profiles.py): each feature maps to a profile with its own key and provider instance; the
 global limits are counted per profile and the usage record names the profile. A profile without a key raises
 LLMKeyMissing (<PROFILE>_KEY_MISSING); it never falls back to the default key. The default profile is unchanged.
@@ -208,9 +210,10 @@ class LLMClient:
     async def generate_json(self, feature: str, prompt_name: str, schema: Type[BaseModel], *, user_id: Optional[str],
                             values: Optional[dict] = None, max_output_tokens: Optional[int] = None,
                             temperature: float = 0.2, validation_context: Optional[dict] = None,
-                            salvage: Optional[Type[BaseModel]] = None, count_user_quota: bool = True) -> LLMResult:
+                            salvage: Optional[Type[BaseModel]] = None, count_user_quota: bool = True,
+                            use_cache: bool = True) -> LLMResult:
         return await self._run(feature, prompt_name, user_id, values or {}, schema, max_output_tokens, temperature,
-                               validation_context, salvage, count_user_quota)
+                               validation_context, salvage, count_user_quota, use_cache)
 
     # ── internals ─────────────────────────────────────────────────────────────
     async def _record(self, feature, user, prompt_ref, status, attempts=0, input_tokens=0, output_tokens=0, latency_ms=0,
@@ -260,7 +263,7 @@ class LLMClient:
         return (len(request.system) + len(request.prompt)) // 4 + request.max_output_tokens
 
     async def _run(self, feature, prompt_name, user_id, values, schema, max_output_tokens, temperature,
-                   context=None, salvage=None, count_user_quota=True) -> LLMResult:
+                   context=None, salvage=None, count_user_quota=True, use_cache=True) -> LLMResult:
         template = load(prompt_name)
         user = cache.user_ref(user_id)
         profile = key_profiles.profile_for(feature)
@@ -281,7 +284,7 @@ class LLMClient:
                        + json.dumps(schema.model_json_schema(), ensure_ascii=False))
         model = getattr(provider, "model", "")
         key = cache.cache_key(user, feature, template.ref, model, system, prompt, "json" if schema else "text")
-        hit = await cache.get(self.db, key)
+        hit = await cache.get(self.db, key) if use_cache else None
         if hit is not None:
             data = parse_json(hit, schema, context) if schema is not None else None
             await self._record(feature, user, template.ref, "cached", provider_obj=provider, profile=profile)
@@ -339,7 +342,7 @@ class LLMClient:
         latency = round((time.perf_counter() - started) * 1000)
         if state["taken"]:
             await limits.adjust_tokens(self.db, state["taken"][0], tokens_in + tokens_out)
-        if not partial:  # a partial answer is never cached (a cache hit is parsed with the strict schema)
+        if not partial and use_cache:  # a partial answer is never cached (a cache hit is parsed with the strict schema)
             await cache.put(self.db, key, user, feature, text)
         await self._record(feature, user, template.ref, "partial" if partial else "ok", state["attempts"], tokens_in,
                            tokens_out, latency, state["rejected"] or None, provider_obj=provider, profile=profile)
