@@ -66,6 +66,9 @@ const quizAttemptSchema = new Schema({
   submittedAt: Date,
   gradedAt: Date,
   gradingRetries: { type: Number, default: 0 },
+  // The background grading job that owns this attempt: claimed atomically (findOneAndUpdate) and renewed before each
+  // try, so a restart, a GET and a second process never grade the same attempt twice. Expired lease = nobody owns it.
+  gradingLease: { token: { type: String, default: undefined }, until: { type: Date, default: undefined } },
   gradingError: { code: str(60), message: str(300) },
   promptRefs: { topics: str(60), questions: { type: [String], default: [] }, grade: str(60) },
   result: {

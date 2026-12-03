@@ -233,34 +233,68 @@ export const gradeAttempt = async (attemptId, userId, { automatic = false, req }
   } else {
     for (const q of shorts) grades.set(q.id, { score: 0, covered: 0, total: q.keyPoints.length, coveredKeyPoints: [], feedback: EMPTY_FEEDBACK });
   }
-  attempt.result = scoreAttempt(attempt.questions, attempt.answers, grades, attempt.mode);
-  attempt.status = 'graded';
-  attempt.gradedAt = new Date();
-  attempt.gradingError = undefined;
-  if (gradeRef) attempt.promptRefs.grade = gradeRef;
-  await attempt.save();
-  if (attempt.mode === 'full' && isVerifiedLevel(attempt.result.level)) await recordVerified(userId, attempt);
-  return { ok: true, attempt };
+  const result = scoreAttempt(attempt.questions, attempt.answers, grades, attempt.mode);
+  // Conditional write: only one grader can move the attempt to "graded" (and record a verified skill).
+  const graded = await QuizAttempt.findOneAndUpdate({ _id: attempt._id, status: { $in: ['submitted', 'grading'] } },
+    { $set: { result, status: 'graded', gradedAt: new Date(), ...(gradeRef ? { 'promptRefs.grade': gradeRef } : {}) },
+      $unset: { gradingError: 1, gradingLease: 1 } }, { new: true });
+  if (!graded) return { ok: true, attempt: await QuizAttempt.findById(attempt._id) }; // graded by another job meanwhile
+  if (graded.mode === 'full' && isVerifiedLevel(graded.result.level)) await recordVerified(userId, graded);
+  return { ok: true, attempt: graded };
 };
 
+// Background grading (retries). Retry i (0-based) waits delays[i] (the last delay repeats if fewer are configured);
+// at most MAX_GRADING_RETRIES retries per attempt in total, counted in gradingRetries across restarts.
+// Ownership: a job claims the attempt atomically (gradingLease: token + until, only when no live lease exists) and
+// renews the lease before each wait and each try; a job that loses its lease stops. The lease covers the wait plus
+// LEASE_MS (the grading call's timeout and a margin), so a lease left by a stopped process expires on its own and the
+// attempt is resumed on the next Core start (resumePendingGrading) or the next GET of the attempt.
+const LEASE_MS = () => (Number(process.env.QUIZ_GRADE_TIMEOUT_MS) || 45000) + 30000;
 const retryDelays = () => (process.env.QUIZ_GRADING_RETRY_DELAYS_MS || '10000,60000,300000')
   .split(',').map((n) => Number(n) || 0).slice(0, MAX_GRADING_RETRIES);
+const delayFor = (i) => { const d = retryDelays(); return d.length ? d[Math.min(i, d.length - 1)] : 0; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pendingGrading = new Set();
+const leaseFree = () => ({ $or: [{ 'gradingLease.until': { $exists: false } }, { 'gradingLease.until': null },
+  { 'gradingLease.until': { $lt: new Date() } }] });
+const until = (ms) => new Date(Date.now() + ms);
 
-const scheduleGradingRetry = (attemptId, userId) => {
+/** Start the background grading of a "grading" attempt unless another job owns it. Resolves true if it ran. */
+export const resumeGrading = (attemptId, userId) => {
+  const token = crypto.randomUUID();
+  const mine = { _id: attemptId, status: 'grading', 'gradingLease.token': token };
   const job = (async () => {
-    for (const delay of retryDelays()) {
+    const claimed = await QuizAttempt.findOneAndUpdate(
+      { _id: attemptId, status: 'grading', gradingRetries: { $lt: MAX_GRADING_RETRIES }, ...leaseFree() },
+      { $set: { gradingLease: { token, until: until(LEASE_MS()) } } }, { new: true });
+    if (!claimed) return false; // graded, gone, out of retries, or owned by a live job
+    for (let i = claimed.gradingRetries; i < MAX_GRADING_RETRIES; i += 1) {
+      const delay = delayFor(i);
+      if (!(await QuizAttempt.updateOne(mine, { $set: { 'gradingLease.until': until(delay + LEASE_MS()) } })).modifiedCount) return true;
       await sleep(delay);
-      const current = await QuizAttempt.findOneAndUpdate({ _id: attemptId, status: 'grading' }, { $inc: { gradingRetries: 1 } }, { new: true });
-      if (!current) return; // graded meanwhile (or gone)
+      const current = await QuizAttempt.findOneAndUpdate(mine,
+        { $inc: { gradingRetries: 1 }, $set: { 'gradingLease.until': until(LEASE_MS()) } }, { new: true });
+      if (!current) return true; // graded meanwhile, or the lease was lost
       const outcome = await gradeAttempt(attemptId, userId, { automatic: true });
-      if (outcome.ok) return;
-      await QuizAttempt.updateOne({ _id: attemptId, status: 'grading' }, { $set: { 'gradingError.code': outcome.code } });
+      if (outcome.ok) return true;
+      await QuizAttempt.updateOne(mine, { $set: { 'gradingError.code': outcome.code } });
     }
-    await QuizAttempt.updateOne({ _id: attemptId, status: 'grading' }, { $set: { 'gradingError.message': GRADING_STUCK } });
-  })().catch(() => {}).finally(() => pendingGrading.delete(job));
+    await QuizAttempt.updateOne(mine, { $set: { 'gradingError.message': GRADING_STUCK }, $unset: { gradingLease: 1 } });
+    return true;
+  })().catch(async () => {
+    await QuizAttempt.updateOne(mine, { $unset: { gradingLease: 1 } }).catch(() => {}); // let a later resume take over
+    return false;
+  }).finally(() => pendingGrading.delete(job));
   pendingGrading.add(job);
+  return job;
+};
+
+/** Core start: resume every "grading" attempt that still has retries left and no live lease. */
+export const resumePendingGrading = async () => {
+  const open = await QuizAttempt.find({ status: 'grading', gradingRetries: { $lt: MAX_GRADING_RETRIES }, ...leaseFree() })
+    .select('_id userId').lean();
+  for (const a of open) resumeGrading(a._id, a.userId);
+  return open.length;
 };
 
 // Tests: wait for the background grading retries.
@@ -363,6 +397,10 @@ export const createQuiz = guarded('Could not start the quiz', withConsent(async 
 export const getQuiz = guarded('Could not load the quiz', withConsent(async (req, res) => {
   const attempt = await ownAttempt(req);
   if (!attempt) return notFound(res);
+  // A "grading" attempt with retries left and no live background job (e.g. after a restart): start one. The claim is
+  // atomic, so concurrent reads never start two.
+  if (attempt.status === 'grading' && attempt.gradingRetries < MAX_GRADING_RETRIES
+      && !(attempt.gradingLease?.until > new Date())) resumeGrading(attempt._id, attempt.userId);
   return res.json({ success: true, data: view(attempt) });
 }));
 
@@ -411,6 +449,6 @@ export const submitQuiz = guarded('Could not submit the quiz', withConsent(async
     message: `Quiz grading failed (${outcome.code}); retrying in the background`, req });
   const grading = await QuizAttempt.findOneAndUpdate({ _id: attempt._id, status: 'submitted' },
     { $set: { status: 'grading', gradingError: { code: outcome.code, message: GRADING_PENDING } } }, { new: true });
-  scheduleGradingRetry(attempt._id, req.user.userId);
+  resumeGrading(attempt._id, req.user.userId);
   return res.status(202).json({ success: true, data: view(grading || submitted) });
 }));

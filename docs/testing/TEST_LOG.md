@@ -67,6 +67,7 @@ GW = API Gateway Jest, FE node = frontend `node --test`, FE Vitest = frontend Vi
 | Module 7 rejection-log locations | uncommitted on `1bd2628` | 724 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 schema-error paths, live bank reuse | uncommitted on `2f13741` | 725 + 1 skipped | 2 + 2 xfailed | 310 | 82 | 46 | 124 | automatic |
 | Module 7 Part 4a (Core skill verification API, gateway route) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 331 | 89 | 46 | 124 | automatic |
+| Module 7 grading recovery (lease), deletion of learning paths with the account | uncommitted on `bc13de0` | 727 + 1 skipped | 2 + 2 xfailed | 339 | 89 | 46 | 125 | automatic |
 | One AI consent for all features (version 2026-12-03) | uncommitted on `b8313fa` | 727 + 1 skipped | 2 + 2 xfailed | 334 | 89 | 46 | 125 | automatic |
 | Module 7 bare-list wrap (quiz_generate), prompt v2 | uncommitted on `f2e3670` | 727 + 1 skipped | n/r | n/r | n/r | n/r | n/r | recorded |
 
@@ -1252,4 +1253,29 @@ suites).
   cache-deletion retries to a closed port (default delays 0 / 1 / 4 s) past the 5 s hook limit, and the next file then
   met a half-dropped `core_db_test`; the test now sets `LLM_DELETE_RETRY_DELAYS_MS='0,0'` (as `aiAssist.test.js` does).
   A spec edit lost an escaped apostrophe (syntax error); the string now uses double quotes.
+
+## Module 7 — grading recovery after a restart; learning paths deleted with the account (recorded)
+
+**Date:** 2026-12-03 · uncommitted on `bc13de0` · test runs `2026-12-03T133445-bc13de0` (FAIL, see below) and
+`2026-12-03T134032-bc13de0` (PASS, all suites).
+
+- **Change (Core only):** a background grading job now claims its attempt atomically (`gradingLease` {token, until},
+  set by `findOneAndUpdate` only when no live lease exists) and renews the lease before each wait and each try; a job
+  that loses its lease stops. The retry count continues across restarts (max 3). Core start resumes every "grading"
+  attempt with retries left and no live lease (`resumePendingGrading`, called in `server.js`); `GET /quizzes/:id`
+  restarts grading of such an attempt. The final move to "graded" is a conditional update, so only one grader records
+  a result. The admin account deletion now also deletes the user's learning paths (with the quiz attempts).
+- **Automated tests (final run, all passed):** AI 727 passed, 1 skipped, 6 deselected; AI slow 2 passed, 2 xfailed;
+  Core 339 passed; Gateway 89 passed; frontend 171 (46 node + 125 Vitest).
+- **New tests (Core `skillVerification.test.js`, 5):** startup resume (automatic_retry, count continues, lease
+  cleared); a live lease is respected and out-of-retries attempts are not resumed; GET restarts an unowned attempt;
+  concurrent resumes (startup sweep, two jobs, two GETs while the grading call is held) grade once; admin deletion
+  removes the user's quiz attempts and learning paths and keeps other users'.
+- **Problems found by testing, with their fixes:**
+  - the first full run (`133445`) reported Core FAIL with 339 / 339 passed: Jest exited 1 because the new admin-delete
+    test's background AI cache / embedding deletions retried against the closed fake AI after the file ended ("Cannot
+    log after tests are done"). The test now uses zero retry delays, the fake AI answers `/internal/llm/user-data`, and
+    `afterAll` waits for both background jobs; the re-run (`134032`) passed;
+  - the concurrency test first awaited the winning job, which waited for a gate opened only afterwards (test hang);
+    the jobs are now started without awaiting them.
 

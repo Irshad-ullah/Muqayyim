@@ -10,6 +10,8 @@ import './authMocks.js';
 // scoring maths and levels, best verified score kept, practice never changes the level, grading retry, AI errors.
 
 process.env.QUIZ_GRADING_RETRY_DELAYS_MS = '0,0,0';
+process.env.LLM_DELETE_RETRY_DELAYS_MS = '0,0'; // account deletion: AI cache deletion retries without waiting
+process.env.EMBEDDING_SYNC_RETRY_DELAYS_MS = '0';
 
 const { default: app } = await import('../app.js');
 const { default: User } = await import('../backend/models/User.js');
@@ -17,8 +19,11 @@ const { default: Profile } = await import('../backend/models/Profile.js');
 const { default: LearningPath } = await import('../backend/models/LearningPath.js');
 const { default: QuizAttempt } = await import('../backend/models/QuizAttempt.js');
 const { AI_CONSENT_VERSION } = await import('../backend/constants/aiConsent.js');
-const { flushQuizGradingRetries, karachiDayStart, GRACE_MS } = await import('../backend/controllers/skillVerificationController.js');
+const { flushQuizGradingRetries, karachiDayStart, GRACE_MS, resumeGrading, resumePendingGrading } =
+  await import('../backend/controllers/skillVerificationController.js');
 const scoring = await import('../backend/services/quizScoring.js');
+const { flushLlmDeletes } = await import('../backend/services/aiLlmClient.js');
+const { flushEmbeddingSync } = await import('../backend/services/skillEmbeddingSync.js');
 
 // ── the fake AIServices ───────────────────────────────────────────────────────
 const SUBTOPICS = ['Hooks', 'State', 'Rendering', 'Testing'];
@@ -50,7 +55,7 @@ const ai = { calls: [], assemble: null, grade: null, up: true };
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
-  req.on('end', () => {
+  req.on('end', async () => {
     const call = { path: req.url, headers: req.headers, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null };
     ai.calls.push(call);
     if (!ai.up) return req.socket.destroy();
@@ -62,13 +67,14 @@ const server = http.createServer((req, res) => {
       return json(200, { success: true, data });
     }
     if (req.url === '/internal/quiz/grade') {
-      const answer = typeof ai.grade === 'function' ? ai.grade(call.body, ai.calls.filter((c) => c.path === '/internal/quiz/grade').length) : ai.grade;
+      const answer = await (typeof ai.grade === 'function' ? ai.grade(call.body, ai.calls.filter((c) => c.path === '/internal/quiz/grade').length) : ai.grade);
       if (answer) return json(...answer);
       return json(200, { success: true, data: { attempt_id: call.body.attempt_id, prompt_ref: 'quiz_grade@v1',
         items: call.body.items.map((it) => ({ question_id: it.question_id, score: it.answer_text.trim() ? 1 : 0, covered: it.answer_text.trim() ? 3 : 0,
           total: 3, covered_key_points: it.answer_text.trim() ? [0, 1, 2] : [], feedback: 'Good.' })) } });
     }
     if (req.url.startsWith('/internal/embeddings/users/')) return json(200, { success: true });
+    if (req.url === '/internal/llm/user-data') return json(200, { success: true, data: { cache_entries_deleted: 0 } });
     return json(404, { success: false });
   });
 });
@@ -112,6 +118,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await flushQuizGradingRetries();
+  await flushLlmDeletes(); // the admin-delete test's background AIServices calls, before the fake AI closes
+  await flushEmbeddingSync();
   process.env.AI_SERVICE_URL = 'http://127.0.0.1:9';
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
@@ -439,5 +447,90 @@ describe('grading retry', () => {
     expect(res.body.data.message).toMatch(/could not grade your written answers yet/);
     expect(callsTo('grade')).toHaveLength(4); // the submit + 3 retries
     expect((await QuizAttempt.findById(q.id).lean()).gradingRetries).toBe(3);
+  });
+});
+
+// ── recovery after a restart; account deletion ────────────────────────────────
+describe('grading recovery', () => {
+  /** An attempt left "grading" by a stopped Core: answers saved, `retries` used, lease as given. */
+  const leftGrading = async ({ retries = 1, lease } = {}) => {
+    const q = (await start({ skill: 'React', mode: 'full' })).body.data;
+    await save(q.id, { answers: await answersFor(q.id) });
+    await QuizAttempt.updateOne({ _id: q.id }, { $set: { status: 'grading', submittedAt: new Date(), gradingRetries: retries,
+      gradingError: { code: 'LLM_UNAVAILABLE', message: 'x' }, ...(lease ? { gradingLease: lease } : {}) } });
+    return q.id;
+  };
+
+  test('Core start resumes a grading attempt with the same retry rules (automatic_retry, count continues)', async () => {
+    const id = await leftGrading({ retries: 1, lease: { token: 'dead-process', until: new Date(Date.now() - 1000) } });
+    expect(await resumePendingGrading()).toBe(1);
+    await flushQuizGradingRetries();
+    const doc = await QuizAttempt.findById(id).lean();
+    expect(doc.status).toBe('graded');
+    expect(doc.gradingRetries).toBe(2);
+    expect(doc.gradingLease?.token).toBeUndefined();
+    expect(callsTo('grade').map((c) => c.body.automatic_retry)).toEqual([true]);
+  });
+
+  test('a live lease is respected; out-of-retries attempts are not resumed', async () => {
+    const owned = await leftGrading({ lease: { token: 'other-job', until: new Date(Date.now() + 60000) } });
+    expect(await resumePendingGrading()).toBe(0);
+    await getQuiz(owned);
+    await flushQuizGradingRetries();
+    expect((await QuizAttempt.findById(owned).lean()).status).toBe('grading');
+    await QuizAttempt.deleteMany({});
+    const done = await leftGrading({ retries: 3 });
+    expect(await resumePendingGrading()).toBe(0);
+    await getQuiz(done);
+    await flushQuizGradingRetries();
+    expect(callsTo('grade')).toHaveLength(0);
+  });
+
+  test('GET restarts grading when no job owns the attempt', async () => {
+    const id = await leftGrading();
+    const res = await getQuiz(id);
+    expect(res.body.data.status).toBe('grading');
+    await flushQuizGradingRetries();
+    expect((await getQuiz(id)).body.data.status).toBe('graded');
+    expect(callsTo('grade')).toHaveLength(1);
+  });
+
+  test('concurrent resumes (startup, two jobs, two GETs) grade the attempt once', async () => {
+    const id = await leftGrading();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const slow = (body) => gate.then(() => [200, { success: true, data: { attempt_id: body.attempt_id, prompt_ref: 'quiz_grade@v1',
+      items: body.items.map((it) => ({ question_id: it.question_id, score: 1, covered: 3, total: 3, covered_key_points: [0, 1, 2], feedback: 'ok' })) } }]);
+    ai.grade = slow; // the first job's grading call waits while the others try to start
+    // two direct jobs (not awaited: the winner waits for the gate), the startup sweep and two GETs, all at once
+    resumeGrading(id, alice._id);
+    resumeGrading(id, alice._id);
+    await Promise.all([resumePendingGrading(), getQuiz(id), getQuiz(id)]);
+    await new Promise((r) => setTimeout(r, 200)); // let any job that did start reach the AI
+    release();
+    await flushQuizGradingRetries();
+    expect(callsTo('grade')).toHaveLength(1);
+    const doc = await QuizAttempt.findById(id).lean();
+    expect(doc.status).toBe('graded');
+    expect(doc.gradingRetries).toBe(2);
+  });
+});
+
+describe('account deletion', () => {
+  test('deleting a user (admin) also deletes their quiz attempts and learning paths; other users keep theirs', async () => {
+    const admin = await User.create({ name: 'Admin Test', email: 'sv-admin@example.com', password: 'admin1234', role: 'Admin' });
+    const carol = await User.create({ name: 'Carol Test', email: 'sv-carol@example.com', password: 'abcd1234' });
+    await Profile.create({ userId: carol._id, skills: { manual: ['React'] } });
+    await consent(carol);
+    await start({ skill: 'React', mode: 'full' }, carol);
+    await start({ skill: 'React', mode: 'full' }); // alice's
+    await LearningPath.create({ userId: carol._id, professionId: 'curated:frontend-developer', title: 'Frontend', modules: [] });
+    await LearningPath.create({ userId: alice._id, professionId: 'curated:frontend-developer', title: 'Frontend', modules: [] });
+    const res = await as(request(app).delete(`/api/admin/users/${carol._id}`), admin);
+    expect(res.status).toBe(200);
+    expect(await QuizAttempt.countDocuments({ userId: carol._id })).toBe(0);
+    expect(await LearningPath.countDocuments({ userId: carol._id })).toBe(0);
+    expect(await QuizAttempt.countDocuments({ userId: alice._id })).toBe(1);
+    expect(await LearningPath.countDocuments({ userId: alice._id })).toBe(1);
   });
 });
