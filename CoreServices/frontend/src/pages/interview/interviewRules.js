@@ -42,7 +42,7 @@ export const errorMessage = (err) => {
 export const openingLine = (roleTitle, count = 7) => `Hi, I'll be interviewing you for the ${roleTitle} role today. `
   + `We'll go through about ${count} questions — answer as you would in a real interview.`;
 export const CLOSING_LINE = "That's all from me — thanks for your time. Your report is ready.";
-const ASK_KIND = { main: 'question', followup: 'followup', clarify: 'clarify' };
+const ASK_KIND = { main: 'question', followup: 'followup', clarify: 'clarify', scaffold: 'scaffold', rephrase: 'rephrase', offer: 'offer' };
 
 /**
  * The conversation so far as chat bubbles, in order: the interviewer's opening line (when `opening` is given), for
@@ -75,7 +75,7 @@ export const transcript = (questions, current, { opening, finished = false } = {
 export const applyStep = (questions, qIdx, t, answer, step) => questions.map((q) => {
   if (q.idx !== qIdx) return q;
   const turns = q.turns.map((x, i) => (i === t ? { ...x, answer, remainingSec: null } : x));
-  if (step.next === 'followup' || step.next === 'clarify') {
+  if (['followup', 'clarify', 'scaffold', 'rephrase', 'offer'].includes(step.next)) {
     return { ...q, evalStatus: 'done', turns: [...turns, { t: step.turn, kind: step.next, prompt: step.prompt,
       timeLimitSec: null, startedAt: null, remainingSec: null, answer: null }] };
   }

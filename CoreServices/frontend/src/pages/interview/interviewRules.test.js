@@ -29,6 +29,8 @@ test('the transcript shows the conversation up to the current turn, with transit
 test('a clarification is an interviewer turn of its own', () => {
   const qs = applyStep(QS, 2, 0, { text: 'ggjhg' }, { next: 'clarify', prompt: "Sorry, I didn't quite catch that.", qIdx: 2, turn: 1 });
   assert.equal(qs[2].turns[1].kind, 'clarify');
+  const hint = applyStep(QS, 2, 0, { text: "I don't know" }, { next: 'scaffold', prompt: 'No problem — have you…?', qIdx: 2, turn: 1 });
+  assert.equal(transcript(hint, { qIdx: 2, turn: 1 }).at(-1).kind, 'scaffold');
   assert.deepEqual(transcript(qs, { qIdx: 2, turn: 1 }).slice(-3).map((b) => b.kind), ['question', 'answer', 'clarify']);
 });
 

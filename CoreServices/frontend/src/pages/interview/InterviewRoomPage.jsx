@@ -18,7 +18,14 @@ import {
 // drag-drop in the answer box. The interviewer opens with a line built here (role title) and closes after the last
 // answer; a non-answer gets one clarification ("Sorry, I didn't quite catch that…") before the interviewer moves on.
 // Questions are written one at a time on the server (adaptive), so a question appears only when its turn starts.
+// The model may rephrase a question, ask for a real answer, give a scaffold or offer to move on — these appear as plain
+// interviewer bubbles; only probing follow-ups carry the "Follow-up" label. On a per-minute AI limit (429
+// LLM_RATE_LIMITED) the room shows "The interviewer needs a moment…" and retries by itself after Retry-After (at most
+// AUTO_RETRIES times), then offers Retry.
 const REPORT_DELAY_MS = 1500;
+const AUTO_RETRIES = 2;
+const isRateLimit = (err) => err?.code === 'LLM_RATE_LIMITED';
+const waitMs = (err) => Math.max(1, Number(err?.retryAfterSeconds) || 10) * 1000;
 
 export default function InterviewRoomPage() {
   const { id } = useParams();
@@ -93,6 +100,9 @@ function Room({ session, onConsentRequired }) {
   const autoFired = useRef(false);
   const hadTime = useRef(false); // the countdown was above 0 while shown → reaching 0 auto-submits
   const bottom = useRef(null);
+  const autoRetries = useRef(0); // per-minute limit: automatic retries of the current call
+  const lastSkip = useRef(false);
+  const [waiting, setWaiting] = useState(null); // { retry } while the interviewer "needs a moment"
   const input = useRef(null);
 
   textRef.current = text;
@@ -146,7 +156,19 @@ function Room({ session, onConsentRequired }) {
       setTimeUp(left <= 0);
       setPhase('answering');
       input.current?.focus();
-    }).catch((err) => live && fail(err, 'start-error'));
+      autoRetries.current = 0;
+    }).catch((err) => {
+      if (!live) return;
+      if (isRateLimit(err) && autoRetries.current < AUTO_RETRIES) {
+        autoRetries.current += 1;
+        setWaiting({ retry: () => setPhase('starting') });
+        setPhase('waiting');
+        setTimeout(() => { setWaiting(null); setPhase('starting'); }, waitMs(err));
+        return;
+      }
+      autoRetries.current = 0;
+      fail(err, 'start-error');
+    });
     return () => { live = false; };
   }, [phase, current, session.id, fail]);
 
@@ -156,6 +178,7 @@ function Room({ session, onConsentRequired }) {
   const send = useCallback(async ({ skip = false } = {}) => {
     if (sending.current || !current) return;
     sending.current = true;
+    lastSkip.current = skip;
     const answerText = skip ? '' : textRef.current;
     const skipped = skip || !answerText.trim();
     setPhase('evaluating');
@@ -163,6 +186,7 @@ function Room({ session, onConsentRequired }) {
     try {
       const step = await interviewService.answerTurn(session.id, current.qIdx, current.turn,
         { text: answerText, source: 'text', skipped });
+      autoRetries.current = 0;
       setQuestions((qs) => applyStep(qs, current.qIdx, current.turn, { text: skipped ? '' : answerText, skipped }, step));
       setText('');
       if (step.next === 'complete') {
@@ -173,6 +197,15 @@ function Room({ session, onConsentRequired }) {
         setPhase('starting');
       }
     } catch (err) {
+      if (isRateLimit(err) && autoRetries.current < AUTO_RETRIES) {
+        autoRetries.current += 1; // the answer is saved; post it again after the wait
+        setPhase('waiting');
+        setWaiting({});
+        sending.current = false;
+        setTimeout(() => { setWaiting(null); send({ skip: lastSkip.current }); }, waitMs(err));
+        return;
+      }
+      autoRetries.current = 0;
       if (!isConsentError(err) && retryable(err)) {
         setError(err.code && err.code !== 'INTERVIEW_EVALUATION_FAILED' ? errorMessage(err) : '');
         setPhase('failed');
@@ -224,7 +257,7 @@ function Room({ session, onConsentRequired }) {
   const turn = turnAt(questions, current);
   const low = remaining !== null && remaining <= 30;
   const bubbles = transcript(questions, current, { opening: openingLine(session.roleTitle, total), finished });
-  const inTurn = ['answering', 'evaluating', 'failed', 'start-error'].includes(phase) && q;
+  const inTurn = ['answering', 'evaluating', 'waiting', 'failed', 'start-error'].includes(phase) && q;
 
   return (
     <div className="space-y-4" data-testid="interview-room">
@@ -248,7 +281,12 @@ function Room({ session, onConsentRequired }) {
       <section className="card p-4 space-y-3 max-h-[28rem] overflow-y-auto" aria-label="Interview conversation" aria-live="polite"
         data-testid="transcript">
         {bubbles.map((b) => <Bubble key={b.key} {...b} />)}
-        {phase === 'evaluating' && (
+        {phase === 'waiting' && waiting && (
+        <p className="flex items-center gap-2 text-sm text-slate-500" role="status" data-testid="interviewer-moment">
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> The interviewer needs a moment…
+        </p>
+      )}
+      {phase === 'evaluating' && (
           <p className="flex items-center gap-2 text-sm text-slate-500" role="status" data-testid="evaluating">
             <User className="w-4 h-4" aria-hidden="true" />
             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Interviewer is thinking…

@@ -136,7 +136,7 @@ function Report({ session, onUpdated, onConsentRequired }) {
         {session.questions.map((q) => {
           const e = q.evaluation || { skipped: true };
           const turns = q.turns || [];
-          const prompted = e.followUpsAsked || turns.filter((t) => t.kind === 'followup').length;
+          const prompted = e.followUpsAsked ?? turns.filter((t) => t.kind === 'followup').length;
           const late = turns.some((t) => t.answer?.timeExceeded);
           return (
             <article key={q.idx} className="card p-5 space-y-3" data-testid="question-review">
@@ -146,6 +146,7 @@ function Report({ session, onUpdated, onConsentRequired }) {
                 {e.skipped && <Badge variant="not_yet">Skipped</Badge>}
                 {e.noClearAnswer && <Badge variant="not_yet" data-testid="no-clear-answer">No clear answer</Badge>}
                 {e.offTopic && <Badge variant="developing" data-testid="off-topic">Off topic</Badge>}
+                {e.scaffolded && <Badge variant="developing" data-testid="needed-hint">Needed a hint</Badge>}
                 {prompted > 0 && <Badge variant="developing" data-testid="needed-prompting">Needed prompting ({prompted})</Badge>}
                 {late && <Badge variant="developing">Time exceeded</Badge>}
               </div>
@@ -157,7 +158,7 @@ function Report({ session, onUpdated, onConsentRequired }) {
                     {t.kind === 'followup' && (
                       <p className="text-sm text-slate-800"><span className="font-medium text-indigo-700">Follow-up: </span>{t.prompt}</p>
                     )}
-                    {t.kind === 'clarify' && <p className="text-sm italic text-slate-600">Interviewer: {t.prompt}</p>}
+                    {['clarify', 'scaffold', 'rephrase', 'offer'].includes(t.kind) && <p className="text-sm italic text-slate-600">Interviewer: {t.prompt}</p>}
                     {t.answer && !t.answer.skipped && (
                       <div className="border-l-2 border-indigo-200 pl-3">
                         <p className="text-xs font-medium text-slate-500">Your answer</p>
@@ -169,21 +170,30 @@ function Report({ session, onUpdated, onConsentRequired }) {
                   </li>
                 ))}
               </ol>
-              {e.coveredPoints?.length > 0 && (
-                <ul className="space-y-1 text-sm" aria-label="Covered points">
-                  {e.coveredPoints.map((p, i) => (
-                    <li key={i} className="flex gap-2 text-emerald-800"><Check className="w-4 h-4 mt-0.5 shrink-0" aria-label="covered" />{p}</li>
-                  ))}
-                </ul>
+              {(e.coveredPoints?.length > 0 || e.missedPoints?.length > 0) && (
+                // Always visible (a collapsed list made the feedback below look like the points).
+                <div className="text-sm" data-testid="strong-answer">
+                  <p className="font-medium text-slate-700">A strong answer would cover:</p>
+                  <ul className="mt-1 space-y-1">
+                    {(e.coveredPoints || []).map((p, i) => (
+                      <li key={`c${i}`} className="flex gap-2 text-emerald-800" data-testid="point-covered">
+                        <Check className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" /><span className="sr-only">Covered: </span>{p}
+                      </li>
+                    ))}
+                    {(e.missedPoints || []).map((p, i) => (
+                      <li key={`m${i}`} className="flex gap-2 text-slate-600" data-testid="point-missed">
+                        <X className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" aria-hidden="true" /><span className="sr-only">Missed: </span>{p}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
-              {e.missedPoints?.length > 0 && (
-                <ul className="space-y-1 text-sm" aria-label="Missed points">
-                  {e.missedPoints.map((p, i) => (
-                    <li key={i} className="flex gap-2 text-slate-600"><X className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" aria-label="missed" />{p}</li>
-                  ))}
-                </ul>
+              {e.feedback && (
+                <div className="text-sm bg-slate-50 rounded-lg p-3" data-testid="feedback">
+                  <p className="font-medium text-slate-700">Feedback</p>
+                  <p className="text-slate-700">{e.feedback}</p>
+                </div>
               )}
-              {e.feedback && <p className="text-sm text-slate-700 bg-slate-50 rounded-lg p-3">{e.feedback}</p>}
             </article>
           );
         })}

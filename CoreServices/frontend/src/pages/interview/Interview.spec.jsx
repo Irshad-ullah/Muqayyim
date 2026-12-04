@@ -279,6 +279,59 @@ describe('interview room', () => {
     expect(screen.queryByTestId('followup-badge')).toBeNull(); // a clarification is not a follow-up
   });
 
+  test('on a per-minute limit the interviewer "needs a moment" and the answer is posted again automatically', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(NOW);
+    const limited = Object.assign(err(429, 'LLM_RATE_LIMITED'), { retryAfterSeconds: 5 });
+    interviewService.answerTurn.mockRejectedValueOnce(limited).mockRejectedValueOnce(limited);
+    renderAt('/interview/session/s1');
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.change(answerBox(), { target: { value: 'An answer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByTestId('interviewer-moment').textContent).toMatch('The interviewer needs a moment…');
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('interviewer-moment')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(3);
+    expect(interviewService.answerTurn).toHaveBeenLastCalledWith('s1', 0, 0, { text: 'An answer', source: 'text', skipped: false });
+    expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7');
+  });
+
+  test('after two automatic retries the room shows Retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(NOW);
+    const limited = Object.assign(err(429, 'LLM_RATE_LIMITED'), { retryAfterSeconds: 2 });
+    interviewService.answerTurn.mockRejectedValue(limited);
+    renderAt('/interview/session/s1');
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.change(answerBox(), { target: { value: 'An answer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('eval-failed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeTruthy();
+  });
+
+  test('a rephrased question is a plain interviewer bubble without the Follow-up label', async () => {
+    const rephrased = 'Put simply: which project did you enjoy most, and why?';
+    interviewService.answerTurn.mockResolvedValueOnce({ next: 'rephrase', prompt: rephrased, qIdx: 0, turn: 1 });
+    interviewService.startTurn.mockImplementation((_id, idx, t) => (t === 0 ? startedTurn(_id, idx, 0) : Promise.resolve({
+      question: question(idx), turn: { t: 1, kind: 'rephrase', prompt: rephrased, timeLimitSec: 120, startedAt: new Date().toISOString(), remainingSec: 120, answer: null },
+    })));
+    renderAt('/interview/session/s1');
+    await ready();
+    fireEvent.change(answerBox(), { target: { value: 'Sorry, can you rephrase?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    const bubble = await screen.findByTestId('bubble-rephrase');
+    expect(bubble.textContent).toBe(rephrased); // no "Follow-up" label
+    expect(screen.queryByTestId('followup-badge')).toBeNull();
+  });
+
   test('End interview asks first, then abandons', async () => {
     interviewService.abandon.mockResolvedValue(session({ status: 'abandoned' }));
     renderAt('/interview/session/s1');
@@ -306,7 +359,7 @@ describe('interview room', () => {
 
 describe('report page', () => {
   const evaluation = (idx) => ({
-    scores: {}, followUpsAsked: idx === 1 ? 2 : 0, skipped: idx === 4, noClearAnswer: idx === 5, offTopic: idx === 3,
+    scores: {}, followUpsAsked: idx === 1 ? 2 : 0, skipped: idx === 4, noClearAnswer: idx === 5, offTopic: idx === 3, scaffolded: idx === 2,
     coveredPoints: idx === 1 ? ['Mentions DNS'] : [], missedPoints: idx === 1 ? ['No caching'] : [], feedback: `Feedback ${idx + 1}`,
   });
   const turnsFor = (idx) => {
@@ -346,10 +399,18 @@ describe('report page', () => {
     expect(within(reviews[1]).getByText('How exactly does the browser find the server?')).toBeTruthy();
     expect(within(reviews[1]).getByText('Follow-up answer 1')).toBeTruthy();
     expect(within(reviews[1]).getByText('Answer 2')).toBeTruthy();
-    expect(within(reviews[1]).getByText('Mentions DNS')).toBeTruthy();
-    expect(within(reviews[1]).getByText('No caching')).toBeTruthy();
+    const strong = within(reviews[1]).getByTestId('strong-answer');
+    expect(strong.tagName).toBe('DIV'); // always visible
+    expect(within(strong).getByText('A strong answer would cover:')).toBeTruthy();
+    expect(within(strong).queryByText('Feedback 2')).toBeNull(); // the feedback is separate
+    expect(within(reviews[1]).getByTestId('feedback').textContent).toBe('FeedbackFeedback 2');
+    expect(within(strong).getAllByTestId('point-covered').map((li) => li.textContent)).toEqual(['Covered: Mentions DNS']);
+    expect(within(strong).getAllByTestId('point-missed').map((li) => li.textContent)).toEqual(['Missed: No caching']);
+    expect(within(strong).getAllByTestId('point-covered')[0].querySelector('svg')).toBeTruthy(); // ✓ / ✗ icons
+    expect(within(reviews[0]).queryByTestId('strong-answer')).toBeNull(); // no points → no list
     expect(within(reviews[1]).getByText('Feedback 2')).toBeTruthy();
     expect(within(reviews[2]).getByText('Time exceeded')).toBeTruthy();
+    expect(within(reviews[2]).getByTestId('needed-hint').textContent).toBe('Needed a hint');
     expect(within(reviews[4]).getAllByText('Skipped').length).toBeGreaterThan(0);
     expect(within(reviews[5]).getByTestId('no-clear-answer').textContent).toBe('No clear answer');
     expect(within(reviews[5]).getByTestId('turn-clarify').textContent).toMatch("Interviewer: Sorry, I didn't quite catch that.");
@@ -357,6 +418,23 @@ describe('report page', () => {
     expect(within(reviews[0]).queryByTestId('off-topic')).toBeNull();
     expect(within(reviews[6]).getByText('Not reached')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Start another' }).getAttribute('href')).toBe('/interview');
+  });
+
+  test('a question answered well without follow-ups shows its points with ✓ and the feedback separately', async () => {
+    const good = report();
+    good.questions[0] = question(0, { status: 'done', turns: [mainTurn(0, { text: 'A strong answer', skipped: false })],
+      evaluation: { scores: {}, followUpsAsked: 0, coveredPoints: ['Explains the project', 'Names the stack', 'Describes the outcome'],
+        missedPoints: [], feedback: 'Clear and specific answer.' } });
+    interviewService.get.mockResolvedValue(good);
+    renderAt('/interview/report/s1');
+    const review = (await screen.findAllByTestId('question-review'))[0];
+    const strong = within(review).getByTestId('strong-answer');
+    expect(within(strong).getAllByTestId('point-covered').map((li) => li.textContent)).toEqual([
+      'Covered: Explains the project', 'Covered: Names the stack', 'Covered: Describes the outcome']);
+    expect(within(strong).queryByTestId('point-missed')).toBeNull();
+    expect(strong.textContent).not.toMatch('Clear and specific answer.');
+    expect(within(review).getByTestId('feedback').textContent).toMatch('Clear and specific answer.');
+    expect(within(review).queryByTestId('needed-prompting')).toBeNull();
   });
 
   test('a failed report can be retried', async () => {
