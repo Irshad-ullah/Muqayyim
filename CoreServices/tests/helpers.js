@@ -9,6 +9,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET_TEST || 'test-jwt-secret';
 // Never reach a real AIServices from tests (skill-embedding pushes etc.):
 // a closed port, and no retry delays. Tests that need AI start a stub server.
 process.env.AI_SERVICE_URL = 'http://127.0.0.1:9';
+process.env.INTERVIEW_SERVICE_URL = 'http://127.0.0.1:9';
 process.env.EMBEDDING_SYNC_RETRY_DELAYS_MS = '0,0,0';
 
 export const connectTestDb = () =>
