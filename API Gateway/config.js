@@ -52,6 +52,8 @@ export const loadConfig = (env = process.env) => ({
   aiLongTimeoutMs: positiveInt(env.GATEWAY_AI_TIMEOUT_MS, 120000),
   authServiceUrl: env.AUTH_SERVICE_URL || 'http://localhost:3000',
   cvServiceUrl: env.CV_SERVICE_URL || 'http://localhost:8000',
+  // Module 8: InterviewService (mock interview), its own FastAPI service.
+  interviewServiceUrl: env.INTERVIEW_SERVICE_URL || 'http://127.0.0.1:8100',
   // Used to report gateway errors to CoreServices (POST /internal/logs).
   internalApiKey: env.INTERNAL_API_KEY || '',
   spikeThreshold: positiveInt(env.RATE_LIMIT_SPIKE_THRESHOLD, 20),
@@ -68,5 +70,7 @@ export const isTaxonomyUpload = (req) => req.method === 'POST' && pathOf(req).re
 export const pathOf = (req) => (req.originalUrl || req.url || '').split('?')[0];
 
 // Module 7: POST /api/skill-verification/quizzes (build) and POST /api/skill-verification/quizzes/:id/submit (grade).
+// Module 8: POST /api/interview/sessions and everything below it (interview turns call the LLM).
 export const isLongAiRequest = (req) => req.method === 'POST'
-  && /^\/api\/skill-verification\/quizzes(\/[^/]+\/submit)?\/?$/.test(pathOf(req));
+  && (/^\/api\/skill-verification\/quizzes(\/[^/]+\/submit)?\/?$/.test(pathOf(req))
+    || /^\/api\/interview\/sessions(\/.*)?$/.test(pathOf(req)));
