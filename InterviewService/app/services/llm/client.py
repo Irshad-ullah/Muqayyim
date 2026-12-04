@@ -1,4 +1,5 @@
 # Copied from AIServices/backend/app/services/llm/client.py (2026-12-04); keep in sync manually.
+# Local changes: key-missing rule for the single "interview" profile; Module 8 named checks (marked below).
 """
 The one shared LLM client of the project (12). Features call:
 
@@ -62,7 +63,10 @@ NAMED_CHECKS = frozenset({"url_found", "hours_out_of_range", "module_set_mismatc
                           # Module 7 (quizzes)
                           "too_long", "duplicate_subtopic", "correct_option_invalid", "options_not_distinct",
                           "subtopic_unknown", "slot_mismatch", "duplicate_stem",
-                          "grade_ids_mismatch", "key_point_index_invalid"})
+                          "grade_ids_mismatch", "key_point_index_invalid",
+                          # InterviewService additions (Module 8; not in AIServices)
+                          "category_counts", "points_count", "duplicate_question", "points_not_from_expected",
+                          "score_rules"})
 CHECK_HINTS = {  # what the corrective retry tells the model (no content of its answer)
     "not_json": "it was not valid JSON",
     "url_found": "it contained a web address or domain name (write channel and publisher names without .com, .org etc.)",
@@ -77,6 +81,12 @@ CHECK_HINTS = {  # what the corrective retry tells the model (no content of its 
     "duplicate_stem": "two questions had the same question text",
     "grade_ids_mismatch": "it did not grade exactly the questions in QUESTIONS, once each, with the same question_id",
     "key_point_index_invalid": "a covered_key_points entry was not a valid key-point index, or was repeated",
+    # InterviewService additions (Module 8; not in AIServices)
+    "category_counts": "it did not have exactly the number of questions per category in PLAN",
+    "points_count": "a question did not have 3 to 5 expectedPoints",
+    "duplicate_question": "it repeated a question (within the set or from AVOID)",
+    "points_not_from_expected": "coveredPoints / missedPoints must be items of EXPECTED_POINTS, each in only one list",
+    "score_rules": "problemSolving must be a number only for problem_solving questions (else null), and confidence must be null for typed answers and a number for spoken ones",
     "schema": "it did not match the JSON Schema",
 }
 

@@ -1,0 +1,33 @@
+# version: 1
+# Mock interview questions (Module 8). Our code fixes the domain, difficulty and the number of questions per category;
+# only those and the user's earlier question texts in this domain (AVOID, so nothing repeats) are sent — no profile or
+# personal data. The answer is validated in code (counts per category, 3-5 expectedPoints, lengths, no URLs, no
+# duplicates within the set or against AVOID).
+Task: Write interview questions for a practice job interview in the domain and at the difficulty in the INTERVIEW data,
+with exactly the number of questions per category given in PLAN.
+
+Writing realistic interview questions from general, well-known knowledge of the domain is part of this task; it is
+not a fact about a person.
+
+Reply format: exactly ONE JSON object whose only key is "questions", holding the list of questions.
+
+Rules:
+- "category": "technical" (knowledge of tools, concepts, practices), "problem_solving" (a small scenario or problem
+  the candidate must reason through out loud) or "behavioural" (past experience, teamwork, handling situations).
+- Exactly the number of questions per category in PLAN; technical questions first, then problem_solving, then
+  behavioural.
+- "text": one clear question, 20 to 400 characters, answerable in about two minutes of speaking.
+- Difficulty: "easy" = entry level; "medium" = a few years of experience; "hard" = senior level depth and trade-offs.
+- "expectedPoints": 3 to 5 short points (each at most 200 characters) that a strong answer would cover; used only to
+  grade the answer, never shown before answering.
+- Every question must be different from the others and from the questions in AVOID (do not rephrase them either).
+- Never write a URL, web address or domain name.
+
+Interview:
+${interview}
+
+Plan (questions per category):
+${plan}
+
+Questions already asked to this candidate in this domain (do not repeat or rephrase them):
+${avoid}

@@ -15,6 +15,7 @@ from app.config.database import close_mongo_connection, connect_to_mongo
 from app.config.settings import settings
 from app.middleware.auth import register_auth_error_handler
 from app.routes.health import router as health_router
+from app.routes.internal import router as internal_router
 from app.routes.interview import router as interview_router
 from app.services.llm.client import get_llm_client
 
@@ -68,6 +69,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 app.include_router(health_router)
 app.include_router(interview_router)
+app.include_router(internal_router)  # X-Internal-Key; blocked at the gateway
 
 
 if __name__ == "__main__":

@@ -16,10 +16,23 @@ copy .env.example .env      # then fill in INTERNAL_API_KEY, JWT_SECRET (same as
 
 The API Gateway proxies `/api/interview/*` to `INTERVIEW_SERVICE_URL` (default `http://127.0.0.1:8100`).
 
-## Endpoints (phase 1)
+## Endpoints
 
 - `GET /health` — service and database state, whether the interview key is set (never its value).
-- `GET /api/interview/status` — signed in (JWT from CoreServices) **and** the current AI consent; `{ available }`.
+- `/api/interview/*` (JWT from CoreServices **and** the current AI consent) — see `app/routes/interview.py`:
+  `GET /status`, `GET /domains`, `POST /sessions`, `GET /sessions`, `GET|DELETE /sessions/{id}`,
+  `POST /sessions/{id}/questions/{idx}/start`, `POST /sessions/{id}/answers/{idx}`, `POST /sessions/{id}/complete`,
+  `POST /sessions/{id}/abandon`. Answers arrive as text (typed, or transcribed in the browser); there is no audio.
+- Internal (X-Internal-Key; blocked at the gateway): `GET /internal/users/{userId}/interview-summary` (Module 9),
+  `DELETE /internal/users/{userId}/interviews` (account deletion; CoreServices calls it).
+
+## Interview rules
+
+`app/config/interview.py`: 8 domains, easy / medium / hard, 5 questions (2 technical, 2 problem_solving,
+1 behavioural), 120 s per question + 15 s grace, 3 interviews per Asia/Karachi day, one in progress, expired after
+2 hours (lazily). Prompts: `interview_questions@v1`, `interview_answer_eval@v1`, `interview_report@v1`. Scoring in
+`app/services/interview/scoring.py` (pure functions; formulas in its docstring). Expected points are never returned
+by a public route. Logs hold ids, lengths, durations and check names only.
 
 ## Auth and consent
 

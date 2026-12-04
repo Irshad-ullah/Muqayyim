@@ -34,6 +34,9 @@ async def create_indexes(db) -> None:
     from app.services.llm.client import ensure_llm_indexes
 
     await ensure_llm_indexes(db)  # llm_limits / llm_cache / llm_usage
+    from app.services.interview.sessions import ensure_indexes as ensure_session_indexes
+
+    await ensure_session_indexes(db)  # interview_sessions
 
 
 def get_database() -> AsyncIOMotorDatabase | None:
