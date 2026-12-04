@@ -1,0 +1,179 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Check, RotateCcw, X } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import Badge from '../../components/Badge.jsx';
+import { interviewService } from '../../services/interviewService.js';
+import InterviewShell, { isConsentError, useAiConsent } from './InterviewShell.jsx';
+import { CATEGORY_LABELS, SCORE_CARDS, errorMessage, formatDate, scoreText } from './interviewRules.js';
+
+// Module 8 Phase 3: /interview/report/:id — the scores (overall + four categories; confidence is not measured in text
+// mode), the AI summary, strengths and improvements, and every question with the answer and its evaluation. A failed
+// report can be retried (calling complete again only rewrites the report).
+
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+export default function InterviewReportPage() {
+  const { id } = useParams();
+  const { consent, consentChanged, needConsent } = useAiConsent();
+  const [state, setState] = useState({ kind: 'loading' });
+
+  useEffect(() => {
+    if (consent.kind !== 'granted') return;
+    setState({ kind: 'loading' });
+    interviewService.get(id).then((session) => setState({ kind: 'ready', session }))
+      .catch((err) => (isConsentError(err) ? needConsent() : setState({ kind: 'error', message: errorMessage(err) })));
+  }, [id, consent.kind, needConsent]);
+
+  const s = state.session;
+  return (
+    <InterviewShell title="Interview report" back consent={consent} consentChanged={consentChanged}>
+      {state.kind === 'loading' && <p className="text-sm text-slate-500" role="status">Loading the report…</p>}
+      {state.kind === 'error' && <div className="card p-6" role="alert">{state.message}</div>}
+      {s && s.status !== 'completed' && (
+        <div className="card p-6 space-y-2" data-testid="no-report">
+          <p className="text-sm text-slate-700">
+            {s.status === 'in_progress' ? 'This interview is still in progress.' : 'This interview was not completed, so it has no report.'}
+          </p>
+          {s.status === 'in_progress' && <Link to={`/interview/session/${s.id}`} className="btn-primary text-sm inline-block">Resume interview</Link>}
+        </div>
+      )}
+      {s?.status === 'completed' && (
+        <Report session={s} onUpdated={(next) => setState({ kind: 'ready', session: next })} onConsentRequired={needConsent} />
+      )}
+    </InterviewShell>
+  );
+}
+
+function Report({ session, onUpdated, onConsentRequired }) {
+  const [retry, setRetry] = useState({ busy: false, error: '' });
+  const o = session.overall || {};
+  const chart = SCORE_CARDS.filter((c) => Number.isInteger(o[c.key])).map((c) => ({ name: c.label, score: o[c.key] }));
+  const report = session.report || { status: 'failed' };
+  const answers = Object.fromEntries((session.answers || []).map((a) => [a.qIdx, a]));
+
+  const retryReport = async () => {
+    setRetry({ busy: true, error: '' });
+    try {
+      const next = await interviewService.complete(session.id);
+      setRetry({ busy: false, error: next.report?.status === 'done' ? '' : 'The report could not be written yet. Please try again later.' });
+      onUpdated(next);
+    } catch (err) {
+      if (isConsentError(err)) return onConsentRequired();
+      setRetry({ busy: false, error: errorMessage(err) });
+    }
+    return undefined;
+  };
+
+  return (
+    <div className="space-y-5" data-testid="report">
+      <p className="text-sm text-slate-600">
+        {session.domain} · {cap(session.difficulty)} · {cap(session.mode)} mode · {formatDate(session.completedAt || session.createdAt)}
+      </p>
+
+      <section className="card p-6 space-y-4" aria-labelledby="scores-title">
+        <h2 id="scores-title" className="sr-only">Scores</h2>
+        <div className="flex items-baseline gap-2">
+          <span className="text-4xl font-bold text-slate-900" data-testid="overall-total">{Number.isInteger(o.total) ? o.total : '—'}</span>
+          <span className="text-sm text-slate-500">/ 100 overall</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {SCORE_CARDS.map((c) => (
+            <div key={c.key} className="rounded-xl border border-slate-200 p-3" data-testid={`score-${c.key}`}>
+              <p className="text-xs text-slate-500">{c.label}</p>
+              <p className={`font-semibold ${o[c.key] === null || o[c.key] === undefined ? 'text-sm text-slate-400' : 'text-xl text-slate-900'}`}>
+                {scoreText(c.key, o[c.key])}
+              </p>
+            </div>
+          ))}
+        </div>
+        {chart.length > 0 && (
+          <div className="h-56" data-testid="score-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chart} margin={{ top: 8, right: 16, bottom: 0, left: -16 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Bar dataKey="score" name="Score" fill="#4f46e5" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {report.status === 'done' ? (
+        <section className="card p-6 space-y-4" aria-labelledby="summary-title" data-testid="report-text">
+          <h2 id="summary-title" className="font-semibold text-slate-900">Summary</h2>
+          <p className="text-sm text-slate-700">{report.summary}</p>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <h3 className="text-sm font-semibold text-emerald-800 mb-1">Strengths</h3>
+              <ul className="list-disc pl-5 text-sm text-slate-700 space-y-1" data-testid="strengths">
+                {(report.strengths || []).map((x, i) => <li key={i}>{x}</li>)}
+              </ul>
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-amber-800 mb-1">To improve</h3>
+              <ul className="list-disc pl-5 text-sm text-slate-700 space-y-1" data-testid="improvements">
+                {(report.improvements || []).map((x, i) => <li key={i}>{x}</li>)}
+              </ul>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="card p-6 space-y-2" role="alert" data-testid="report-failed">
+          <p className="text-sm text-slate-700">Your scores are saved, but the written report could not be prepared.</p>
+          <button type="button" className="btn-primary text-sm inline-flex items-center gap-1" onClick={retryReport} disabled={retry.busy}>
+            <RotateCcw className="w-4 h-4" aria-hidden="true" /> {retry.busy ? 'Writing the report…' : 'Retry report'}
+          </button>
+          {retry.error && <p className="text-sm text-red-700">{retry.error}</p>}
+        </section>
+      )}
+
+      <section className="space-y-3" aria-labelledby="questions-title">
+        <h2 id="questions-title" className="font-semibold text-slate-900">Your answers</h2>
+        {session.questions.map((q) => {
+          const a = answers[q.idx] || { skipped: true };
+          return (
+            <article key={q.idx} className="card p-5 space-y-3" data-testid="question-review">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span>Question {q.idx + 1}</span>
+                <Badge variant="intermediate">{CATEGORY_LABELS[q.category] || q.category}</Badge>
+                {a.skipped && <Badge variant="not_yet">Skipped</Badge>}
+                {a.timeExceeded && <Badge variant="developing">Time exceeded</Badge>}
+              </div>
+              <h3 className="font-medium text-slate-900">{q.text}</h3>
+              {!a.skipped && (
+                <div>
+                  <p className="text-xs font-medium text-slate-500">Your answer</p>
+                  <p className="text-sm text-slate-700 whitespace-pre-wrap">{a.text}</p>
+                </div>
+              )}
+              {a.coveredPoints?.length > 0 && (
+                <ul className="space-y-1 text-sm" aria-label="Covered points">
+                  {a.coveredPoints.map((p, i) => (
+                    <li key={i} className="flex gap-2 text-emerald-800"><Check className="w-4 h-4 mt-0.5 shrink-0" aria-label="covered" />{p}</li>
+                  ))}
+                </ul>
+              )}
+              {a.missedPoints?.length > 0 && (
+                <ul className="space-y-1 text-sm" aria-label="Missed points">
+                  {a.missedPoints.map((p, i) => (
+                    <li key={i} className="flex gap-2 text-slate-600"><X className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" aria-label="missed" />{p}</li>
+                  ))}
+                </ul>
+              )}
+              {a.feedback && <p className="text-sm text-slate-700 bg-slate-50 rounded-lg p-3">{a.feedback}</p>}
+            </article>
+          );
+        })}
+      </section>
+
+      <div className="flex flex-wrap gap-2">
+        <Link to="/interview" className="btn-secondary text-sm">Back to interviews</Link>
+        <Link to="/interview" className="btn-primary text-sm">Start another</Link>
+      </div>
+    </div>
+  );
+}

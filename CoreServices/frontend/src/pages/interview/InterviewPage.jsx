@@ -1,0 +1,240 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Loader2, Play, Trash2 } from 'lucide-react';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import Badge from '../../components/Badge.jsx';
+import { interviewService } from '../../services/interviewService.js';
+import InterviewShell, { ConfirmDialog, isConsentError, useAiConsent } from './InterviewShell.jsx';
+import { STATUS_LABELS, errorMessage, formatDate, trendPoints } from './interviewRules.js';
+
+// Module 8 Phase 3: /interview — set up a mock interview (domain, difficulty, mode; text only for now) or resume the
+// one in progress, and the history of past interviews (open report, delete) with a trend of the completed totals.
+
+const STATUS_VARIANT = { completed: 'advanced', in_progress: 'intermediate', abandoned: 'neutral', expired: 'developing' };
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+export default function InterviewPage() {
+  const { consent, consentChanged, needConsent } = useAiConsent();
+  return (
+    <InterviewShell title="Mock Interview" consent={consent} consentChanged={consentChanged}
+      intro="Practise a short job interview: answer five questions, then get scores and feedback for each answer.">
+      <InterviewHome onConsentRequired={needConsent} />
+    </InterviewShell>
+  );
+}
+
+function InterviewHome({ onConsentRequired }) {
+  const navigate = useNavigate();
+  const [options, setOptions] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [choice, setChoice] = useState({ domain: '', difficulty: 'medium', mode: 'text' });
+  const [start, setStart] = useState({ busy: false, error: '', resumeId: null });
+
+  const failed = useCallback((err, set) => {
+    if (isConsentError(err)) onConsentRequired();
+    else set(errorMessage(err));
+  }, [onConsentRequired]);
+
+  const loadHistory = useCallback(() => interviewService.list()
+    .then((items) => setHistory(items || []))
+    .catch((err) => failed(err, setLoadError)), [failed]);
+
+  useEffect(() => {
+    interviewService.domains().then((o) => {
+      setOptions(o);
+      setChoice((c) => ({ ...c, domain: c.domain || o.domains?.[0] || '' }));
+    }).catch((err) => failed(err, setLoadError));
+    loadHistory();
+  }, [failed, loadHistory]);
+
+  const running = history?.find((s) => s.status === 'in_progress');
+
+  const begin = async () => {
+    if (start.busy || !choice.domain) return;
+    setStart({ busy: true, error: '', resumeId: null });
+    try {
+      const session = await interviewService.create(choice);
+      navigate(`/interview/session/${session.id}`);
+    } catch (err) {
+      if (isConsentError(err)) return onConsentRequired();
+      setStart({ busy: false, error: errorMessage(err), resumeId: err.code === 'INTERVIEW_IN_PROGRESS' ? err.data?.id : null });
+    }
+    return undefined;
+  };
+
+  if (loadError) return <div className="card p-6" role="alert">{loadError}</div>;
+  if (!options || !history) return <p className="text-sm text-slate-500" role="status">Loading…</p>;
+
+  const minutes = Math.round((options.timeLimitSec || 120) / 60);
+  return (
+    <div className="space-y-6">
+      {running ? (
+        <section className="card p-6 space-y-3" data-testid="resume-card">
+          <h2 className="font-semibold text-slate-900">You have an interview in progress</h2>
+          <p className="text-sm text-slate-600">
+            {running.domain} · {cap(running.difficulty)} · started {formatDate(running.createdAt)}. It expires 2 hours after it started.
+          </p>
+          <Link to={`/interview/session/${running.id}`} className="btn-primary text-sm inline-flex items-center gap-1">
+            <Play className="w-4 h-4" aria-hidden="true" /> Resume interview
+          </Link>
+        </section>
+      ) : (
+        <section className="card p-6 space-y-5" aria-labelledby="setup-title" data-testid="setup">
+          <h2 id="setup-title" className="font-semibold text-slate-900">Start a new interview</h2>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-700">Domain</legend>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {options.domains.map((d) => (
+                <button key={d} type="button" aria-pressed={choice.domain === d} onClick={() => setChoice((c) => ({ ...c, domain: d }))}
+                  className={`rounded-xl border p-3 text-sm text-left ${choice.domain === d
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-800 font-medium' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'}`}>
+                  {d}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-700">Difficulty</legend>
+            <div className="flex flex-wrap gap-2">
+              {options.difficulties.map((d) => (
+                <label key={d} className={`rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${choice.difficulty === d
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-700'}`}>
+                  <input type="radio" name="difficulty" value={d} checked={choice.difficulty === d} className="sr-only"
+                    onChange={() => setChoice((c) => ({ ...c, difficulty: d }))} />
+                  {cap(d)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-700">Mode</legend>
+            <div className="flex flex-wrap gap-2">
+              <label className={`rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${choice.mode === 'text'
+                ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-700'}`}>
+                <input type="radio" name="mode" value="text" checked={choice.mode === 'text'} className="sr-only"
+                  onChange={() => setChoice((c) => ({ ...c, mode: 'text' }))} />
+                Text
+              </label>
+              <label className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-400 cursor-not-allowed">
+                <input type="radio" name="mode" value="video" disabled className="sr-only" />
+                Video (coming soon)
+              </label>
+            </div>
+          </fieldset>
+
+          <p className="text-sm text-slate-600" data-testid="setup-notice">
+            {options.questionCount || 5} questions · about {minutes} minutes each · answers are evaluated by AI
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className="btn-primary text-sm" onClick={begin} disabled={start.busy || !choice.domain}>
+              {start.busy ? 'Preparing…' : 'Start interview'}
+            </button>
+            {start.busy && (
+              <span className="text-sm text-slate-600 flex items-center gap-2" role="status">
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Preparing your questions… this can take up to a minute
+              </span>
+            )}
+          </div>
+          {start.error && (
+            <div className="text-sm text-red-700 space-y-1" role="alert" data-testid="start-error">
+              <p>{start.error}</p>
+              {start.resumeId && <Link to={`/interview/session/${start.resumeId}`} className="underline">Resume interview</Link>}
+            </div>
+          )}
+        </section>
+      )}
+
+      <History history={history} onChanged={loadHistory} onConsentRequired={onConsentRequired} />
+    </div>
+  );
+}
+
+function History({ history, onChanged, onConsentRequired }) {
+  const [deleting, setDeleting] = useState(null);
+  const [state, setState] = useState({ busy: false, error: '' });
+  const trend = trendPoints(history);
+
+  const confirmDelete = async () => {
+    setState({ busy: true, error: '' });
+    try {
+      await interviewService.remove(deleting.id);
+      setDeleting(null);
+      setState({ busy: false, error: '' });
+      onChanged();
+    } catch (err) {
+      setDeleting(null);
+      if (isConsentError(err)) return onConsentRequired();
+      setState({ busy: false, error: errorMessage(err) });
+    }
+    return undefined;
+  };
+
+  return (
+    <section className="card p-6 space-y-4" aria-labelledby="history-title" data-testid="history">
+      <h2 id="history-title" className="font-semibold text-slate-900">Your interviews</h2>
+      {trend.length >= 2 && (
+        <div className="h-48" data-testid="trend-chart" aria-label="Total scores of your completed interviews">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={trend} margin={{ top: 8, right: 16, bottom: 0, left: -16 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+              <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Line type="monotone" dataKey="total" name="Total" stroke="#4f46e5" strokeWidth={2} dot />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+      {state.error && <p className="text-sm text-red-700" role="alert">{state.error}</p>}
+      {history.length === 0 ? (
+        <p className="text-sm text-slate-500">No interviews yet.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-slate-500 border-b border-slate-200">
+                <th className="py-2 pr-3 font-medium">Date</th>
+                <th className="py-2 pr-3 font-medium">Domain</th>
+                <th className="py-2 pr-3 font-medium">Difficulty</th>
+                <th className="py-2 pr-3 font-medium">Mode</th>
+                <th className="py-2 pr-3 font-medium">Status</th>
+                <th className="py-2 pr-3 font-medium">Total</th>
+                <th className="py-2 font-medium"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((s) => (
+                <tr key={s.id} className="border-b border-slate-100" data-testid="history-row">
+                  <td className="py-2 pr-3 text-slate-700">{formatDate(s.createdAt)}</td>
+                  <td className="py-2 pr-3 text-slate-900">{s.domain}</td>
+                  <td className="py-2 pr-3 text-slate-700">{cap(s.difficulty)}</td>
+                  <td className="py-2 pr-3 text-slate-700">{cap(s.mode)}</td>
+                  <td className="py-2 pr-3"><Badge variant={STATUS_VARIANT[s.status]}>{STATUS_LABELS[s.status] || s.status}</Badge></td>
+                  <td className="py-2 pr-3 font-medium text-slate-900">{Number.isInteger(s.overall?.total) ? s.overall.total : '—'}</td>
+                  <td className="py-2 text-right whitespace-nowrap space-x-2">
+                    {s.status === 'completed' && <Link to={`/interview/report/${s.id}`} className="text-indigo-700 hover:underline">Open report</Link>}
+                    {s.status === 'in_progress' && <Link to={`/interview/session/${s.id}`} className="text-indigo-700 hover:underline">Resume</Link>}
+                    <button type="button" className="text-slate-500 hover:text-red-700 align-middle" onClick={() => setDeleting(s)}
+                      aria-label={`Delete the ${s.domain} interview of ${formatDate(s.createdAt)}`}>
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {deleting && (
+        <ConfirmDialog title="Delete this interview?" confirmLabel={state.busy ? 'Deleting…' : 'Delete'} busy={state.busy}
+          onConfirm={confirmDelete} onCancel={() => setDeleting(null)} testId="delete-confirm">
+          The {deleting.domain} interview of {formatDate(deleting.createdAt)}, its answers and its report will be deleted. This cannot be undone.
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}
