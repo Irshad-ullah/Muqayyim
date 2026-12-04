@@ -13,15 +13,22 @@ CATEGORIES = ["technical", "problem_solving", "behavioural"]
 # solving, a behavioural close.
 STRUCTURE = ["behavioural", "technical", "technical", "technical", "problem_solving", "problem_solving", "behavioural"]
 QUESTION_COUNT = len(STRUCTURE)
-# Adaptive follow-ups: at most this many probing follow-ups per question, by category (enforced in code even when the
-# model asks for more).
-MAX_FOLLOWUPS = {"technical": 2, "problem_solving": 2, "behavioural": 1}
+# Follow-ups: the MODEL decides when to stop probing (answer sufficient, the candidate can't go further, the next probe
+# would repeat one, the topic time is used). Code only enforces the topic time budget (the candidate's answer time on
+# the question, rephrase requests not counted) and a hidden safety cap — neither is shown to the candidate.
+TOPIC_TIME_BUDGET_SEC = {"behavioural": 240, "technical": 360, "problem_solving": 360}
+FOLLOWUP_SAFETY_CAP = 5  # follow-ups per question, never shown
+# Prompting penalty: the technical / problem-solving score of a question loses this much per probing follow-up that
+# was needed (partial / off-topic answers; not rephrases, clarifications, scaffolds or curiosity follow-ups).
+PROMPTING_PENALTY_PER_PROBE = 5
+PROMPTING_PENALTY_MAX = 15
+MAX_REPHRASES = 2  # "could you rephrase?" → the same question in simpler words, twice; then the interviewer offers to move on
 
 TIME_LIMIT_SEC = 120  # per main question
 FOLLOWUP_TIME_LIMIT_SEC = 90  # per follow-up
 MAX_TIME_LIMIT_SEC = 180
 GRACE_SEC = 15  # accepted after the limit without being marked late
-MAX_INTERVIEWS_PER_DAY = 3  # per user, Asia/Karachi day; a failed generation is not counted
+MAX_INTERVIEWS_PER_DAY = 3  # per user, Asia/Karachi day; a failed generation is not counted (only with INTERVIEW_LIMITS_ENABLED)
 TIMEZONE_OFFSET_HOURS = 5  # Asia/Karachi (UTC+5, no daylight saving)
 EXPIRY_HOURS = 2  # an in_progress interview older than this is expired (lazily, on the next read / create)
 

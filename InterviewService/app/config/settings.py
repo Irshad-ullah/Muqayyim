@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # Per-user daily LLM calls for mock interviews (Pacific day, like AIServices).
     # 7 questions with up to 9 follow-ups → up to ~18 calls per interview, 3 interviews a day.
     INTERVIEW_USER_DAILY_QUOTA: int = int(os.getenv("INTERVIEW_USER_DAILY_QUOTA", "60"))
+    # Module 8: the daily limits (MAX_INTERVIEWS_PER_DAY and the per-user daily AI quota for interview calls). Off for
+    # now; the one-in-progress rule and the per-minute / per-key limiter always apply.
+    INTERVIEW_LIMITS_ENABLED: bool = os.getenv("INTERVIEW_LIMITS_ENABLED", "false").strip().lower() in ("1", "true", "yes")
     # Module 8: block paste / drag-drop in the interview answer box (the frontend reads it from the API).
     INTERVIEW_BLOCK_PASTE: bool = os.getenv("INTERVIEW_BLOCK_PASTE", "false").strip().lower() in ("1", "true", "yes")
 

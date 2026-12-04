@@ -1,31 +1,39 @@
 """
 The LLM calls of the mock interview (Module 8), through the copied LLM client (interview key profile):
 
-- plan(role, difficulty, avoid, user_id)          interview_questions@v4: the 7-slot plan (category + topic) and only
+- plan(role, difficulty, avoid, user_id)          interview_questions@v6: the 7-slot plan (category + topic) and only
                                                   question 1 in full; no cache, temperature 0.6
-- evaluate(ictx, question, answer_text, source, followups_left, user_id)
-                                                  interview_answer_eval@v3: scores, answerType, followUp, transition,
-                                                  note, nextQuestion; no cache, temperature 0.2
-- evaluate_followup(ictx, question, answers, followups_asked, source, followups_left, user_id)
-                                                  interview_followup_eval@v2: ONE combined evaluation of all the real
+- evaluate(ictx, question, answer_text, source, state, user_id)
+                                                  interview_answer_eval@v7: answerType (good / partial / off_topic /
+                                                  dont_know / clarify_request / non_answer), scores, the next
+                                                  interviewer move (followUp + basedOn), transition, note,
+                                                  nextQuestion; no cache, temperature 0.2
+- evaluate_followup(ictx, question, answers, followups_asked, source, state, user_id)
+                                                  interview_followup_eval@v6: ONE combined evaluation of all the real
                                                   answers to the question (same fields)
-- next_question(ictx, previous, user_id)          interview_next_question@v1: the next slot's question when the
+
+state (the conversation on this question): {followUpsAsked, rephrasesSoFar, clarificationAsked, scaffoldAsked,
+curiosityAsked, topicTimeLeftSec, alreadyAddressed (points the candidate already covered), askedOnThisQuestion (the
+follow-ups / rephrasings already asked — a repeat is rejected: followup_repeated)} — the model decides when to stop probing; code enforces the time budget and a hidden
+safety cap. Every call counts toward the per-user daily quota only with INTERVIEW_LIMITS_ENABLED.
+- next_question(ictx, previous, user_id)          interview_next_question@v3: the next slot's question when the
                                                   evaluation gave none (or none was made); temperature 0.5
-- report(session, user_id)                        interview_report@v3 (answer types, follow-up counts, notes)
+- report(session, user_id)                        interview_report@v5 (an interviewer's debrief)
 
 ictx (the interview context, built by sessions): {role: {title, requirements}, difficulty, plan: [{category, topic}],
-next_slot: {slot, category, topic} | None, notes: [{question, note}], asked: [question texts]} — notes, never the
-candidate's earlier answers. All user text goes through prompts.data_block (minimised, delimited).
+next_slot: {slot, category, topic} | None, notes: [{question, note}], asked: [question texts], used_transitions, used_scaffolds} —
+notes, never the candidate's earlier answers. All user text goes through prompts.data_block (minimised, delimited).
 
-Evaluations are validated with TurnEvaluation (validation context: category, source, expected points, the question
-text and the candidate's answers for the follow-up checks); after the corrective retry a follow-up that is still not
-acceptable is dropped (salvage LooseTurnEvaluation → partial=True; the caller moves on). An answer that stays invalid
+Evaluations are validated with TurnEvaluation (validation context: category, source, expected points, the
+candidate's answers for the basedOn quote check, the transitions already used); after the corrective retry a
+follow-up / transition that is still not acceptable is dropped / blanked (salvage LooseTurnEvaluation → partial=True). An answer that stays invalid
 otherwise raises GenerationFailed (503, a code per call). Other LLM errors pass through as LLMError.
 """
 
 from typing import List, Optional
 
 from app.config import interview as cfg
+from app.config.settings import settings
 from app.services.llm.client import get_llm_client
 from app.services.llm.errors import LLMError, LLMInvalidOutput
 from app.services.llm.prompts import data_block
@@ -66,6 +74,16 @@ def _avoid_keys(ictx: dict) -> List[str]:
     return [schemas.norm(t) for t in list(ictx.get("asked") or []) + list(ictx.get("avoid") or [])]
 
 
+def _question_context(ictx: dict) -> dict:
+    """Validation context of a next question: not a duplicate of an asked or avoided question."""
+    return {"avoid_keys": _avoid_keys(ictx)}
+
+
+def _quota() -> bool:
+    """Count the call toward the per-user daily AI quota only when the daily limits are on."""
+    return settings.INTERVIEW_LIMITS_ENABLED
+
+
 async def plan(role: dict, difficulty: str, avoid: List[str], user_id: str):
     """→ (plan [{category, topic}] in STRUCTURE order, question 1 (NextQuestion), prompt_ref)"""
     values = {
@@ -78,53 +96,58 @@ async def plan(role: dict, difficulty: str, avoid: List[str], user_id: str):
     try:
         result = await get_llm_client().generate_json(
             "interview_questions", "interview_questions", schemas.InterviewPlan, user_id=user_id, values=values,
-            max_output_tokens=2048, temperature=0.6, validation_context=context, use_cache=False)
+            max_output_tokens=2048, temperature=0.6, validation_context=context, count_user_quota=_quota(),
+            use_cache=False)
     except LLMInvalidOutput:
         raise GenerationFailed("INTERVIEW_GENERATION_FAILED",
                                "We could not prepare your interview questions right now. Please try again.")
     return [s.model_dump() for s in result.data.plan], result.data.question, result.prompt_ref
 
 
-async def _evaluate(prompt: str, values: dict, question: dict, source: str, answers_text: str, user_id: str):
+async def _evaluate(prompt: str, values: dict, question: dict, source: str, answers_text: str, ictx: dict, state: dict,
+                    user_id: str):
     context = {"category": question["category"], "source": source, "expected": question["expectedPoints"],
-               "question_text": question["text"], "answers_text": answers_text}
+               "asked_on_question": list(state.get("askedOnThisQuestion") or []),
+               "answers_text": answers_text, "used_transitions": [schemas.norm(t) for t in ictx.get("used_transitions") or []],
+               "used_scaffolds": [schemas.norm(t) for t in ictx.get("used_scaffolds") or []]}
     try:
         result = await get_llm_client().generate_json(
             prompt, prompt, schemas.TurnEvaluation, user_id=user_id, values=values, max_output_tokens=1536,
-            temperature=0.2, validation_context=context, salvage=schemas.LooseTurnEvaluation, use_cache=False)
+            temperature=0.2, validation_context=context, salvage=schemas.LooseTurnEvaluation,
+            count_user_quota=_quota(), use_cache=False)
     except LLMInvalidOutput:
         raise GenerationFailed("INTERVIEW_EVALUATION_FAILED", "We could not evaluate this answer right now. Please try again.")
-    ev = result.data
-    if result.partial:  # the follow-up stayed unacceptable after the corrective retry: drop it and move on
-        ev.followUp = None
-    return ev, result.prompt_ref, result.partial
+    # result.partial: after the corrective retry the loose schema dropped an unacceptable follow-up / transition
+    return result.data, result.prompt_ref, result.partial
 
 
-def _question_values(ictx: dict, question: dict, source: str, followups_left: int) -> dict:
+def _question_values(ictx: dict, question: dict, source: str, state: dict) -> dict:
     return {
         **_context_values(ictx),
         "source_rule": SOURCE_RULES[source],
         "question": data_block("question", {"text": question["text"], "category": question["category"]}),
         "expected": data_block("expected_points", list(question["expectedPoints"])),
-        "followups_left": str(max(0, int(followups_left))),
+        "state": data_block("state", state),
+        "used_transitions": data_block("used_transitions", list(ictx.get("used_transitions") or [])),
+        "used_scaffolds": data_block("used_scaffolds", list(ictx.get("used_scaffolds") or [])),
     }
 
 
-async def evaluate(ictx: dict, question: dict, answer_text: str, source: str, followups_left: int, user_id: str):
-    """The main answer → (TurnEvaluation, prompt_ref, follow_up_dropped)."""
-    values = {**_question_values(ictx, question, source, followups_left), "answer": data_block("answer", {"text": answer_text})}
-    return await _evaluate("interview_answer_eval", values, question, source, answer_text, user_id)
+async def evaluate(ictx: dict, question: dict, answer_text: str, source: str, state: dict, user_id: str):
+    """The main answer → (TurnEvaluation, prompt_ref, salvaged)."""
+    values = {**_question_values(ictx, question, source, state), "answer": data_block("answer", {"text": answer_text})}
+    return await _evaluate("interview_answer_eval", values, question, source, answer_text, ictx, state, user_id)
 
 
 async def evaluate_followup(ictx: dict, question: dict, answers: List[str], followups_asked: List[str], source: str,
-                            followups_left: int, user_id: str):
-    """All real answers so far (main + follow-ups) → ONE combined (TurnEvaluation, prompt_ref, follow_up_dropped)."""
+                            state: dict, user_id: str):
+    """All answers so far (main + follow-ups) → ONE combined (TurnEvaluation, prompt_ref, salvaged)."""
     values = {
-        **_question_values(ictx, question, source, followups_left),
+        **_question_values(ictx, question, source, state),
         "followups_asked": data_block("followups_asked", list(followups_asked)),
         "answers": "\n".join(data_block(f"answer_{i + 1}", {"text": a}) for i, a in enumerate(answers)),
     }
-    return await _evaluate("interview_followup_eval", values, question, source, " ".join(answers), user_id)
+    return await _evaluate("interview_followup_eval", values, question, source, " ".join(answers), ictx, state, user_id)
 
 
 def valid_next(raw, ictx: dict) -> Optional[schemas.NextQuestion]:
@@ -132,7 +155,7 @@ def valid_next(raw, ictx: dict) -> Optional[schemas.NextQuestion]:
     if not isinstance(raw, dict):
         return None
     try:
-        return schemas.NextQuestion.model_validate(raw, context={"avoid_keys": _avoid_keys(ictx)})
+        return schemas.NextQuestion.model_validate(raw, context=_question_context(ictx))
     except Exception:  # noqa: BLE001 — any invalid shape → the separate next-question call
         return None
 
@@ -143,8 +166,8 @@ async def next_question(ictx: dict, previous: dict, user_id: str):
     try:
         result = await get_llm_client().generate_json(
             "interview_next_question", "interview_next_question", schemas.NextQuestion, user_id=user_id, values=values,
-            max_output_tokens=1024, temperature=0.5, validation_context={"avoid_keys": _avoid_keys(ictx)},
-            use_cache=False)
+            max_output_tokens=1024, temperature=0.5, validation_context=_question_context(ictx),
+            count_user_quota=_quota(), use_cache=False)
     except LLMInvalidOutput:
         raise GenerationFailed("INTERVIEW_GENERATION_FAILED", "We could not prepare the next question right now. Please try again.")
     return result.data, result.prompt_ref
@@ -167,7 +190,7 @@ async def report(session: dict, user_id: str):
     try:
         result = await get_llm_client().generate_json(
             "interview_report", "interview_report", schemas.InterviewReport, user_id=user_id, values=values,
-            max_output_tokens=1024, temperature=0.3)
+            max_output_tokens=1024, temperature=0.3, count_user_quota=_quota())
     except LLMInvalidOutput:
         raise GenerationFailed("INTERVIEW_REPORT_FAILED", "We could not write your interview report right now. Please try again.")
     return result.data, result.prompt_ref

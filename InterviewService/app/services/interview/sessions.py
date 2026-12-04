@@ -11,19 +11,28 @@ evaluation (skipped / no clear answer) the next question is written when it is s
 (facts the candidate stated, from each evaluation) and the expected points never leave this module.
 
 Conversation: each question holds turns
-  [{t, kind: "main" | "followup" | "clarify", prompt, timeLimitSec, startedAt, answer: {text, source, durationSec,
-    skipped, timeExceeded, nonAnswer} | None}]
+  [{t, kind: "main" | "followup" | "rephrase" | "offer" | "clarify" | "scaffold", prompt, timeLimitSec, startedAt,
+    answer: {text, source, durationSec, skipped, timeExceeded, nonAnswer, dontKnow, clarifyRequest} | None}]
 and ONE evaluation (the latest combined one: scores, coveredPoints, missedPoints, feedback, answerType,
-followUpsAsked, skipped, noClearAnswer, wpm, fillerCount). After an answer:
-- a non-answer (code: schemas.is_non_answer, no AI call; or the model's answerType "nonsense"): the first one on a
-  question → a clarification turn (CLARIFY_PROMPT; not a follow-up); the second → move on with MOVE_ON_TRANSITION
-  (scored 0 when there is no real answer to the question, else the latest evaluation stands);
-- answerType "partial" / "off_topic" → a grounded follow-up / a redirect (only while the category's cfg.MAX_FOLLOWUPS
-  is not reached — enforced here even if the model asks for more; an unacceptable follow-up is dropped after one
-  corrective retry); "good" → move on with a neutral transition.
-Skipping a follow-up ends the question and keeps the latest evaluation; skipping a main question scores it 0 without
-an LLM call. The answer response says what comes next: {next: "followup" | "clarify", prompt} |
-{next: "question", transition} | {next: "complete", transition}. No scores leave this module before completion.
+followUpsAsked, skipped, noClearAnswer, dontKnow, scaffolded, wpm, fillerCount).
+
+Understanding the candidate is the MODEL's job, inside the one evaluation call per answer: its answerType decides the
+next move —
+- clarify_request → the same question in simpler words (a "rephrase" turn; not scored, not a follow-up, no topic
+  time); after MAX_REPHRASES the interviewer offers to move on ("offer" turn); asked again → move on;
+- non_answer → ask once for a real answer ("clarify" turn), the second time move on (0 when nothing real was said);
+- dont_know → one simpler scaffold question (first time, nothing real said yet), then move on kindly; an answer that
+  needed a scaffold earns at most SCAFFOLD_SCORE_CAP on technical / problem-solving;
+- partial / off_topic → the model's probe / redirect; good → move on, or ONE curiosity follow-up.
+The model decides when to stop probing; code only stops follow-ups when the topic time budget
+(cfg.TOPIC_TIME_BUDGET_SEC, the candidate's answer time, clarification requests not counted) is used or the hidden
+safety cap (cfg.FOLLOWUP_SAFETY_CAP) is reached. The one input rule in code: an answer without any letters is treated
+as empty — no AI call, the "clarify" path. Skipping a follow-up ends the question and keeps the latest evaluation;
+skipping a main question scores it 0 without an AI call. Transitions are never repeated within an interview (a
+neutral line from NEUTRAL_TRANSITIONS replaces a reused / unacceptable one). The answer response says what comes next:
+{next: "followup" | "rephrase" | "offer" | "clarify" | "scaffold", prompt} | {next: "question", transition} |
+{next: "complete", transition}. No scores leave this module before completion. Daily limits (interviews per day and
+the per-user AI quota) apply only with INTERVIEW_LIMITS_ENABLED.
 
 Datetimes: always timezone-aware UTC (the Mongo client is tz_aware), so the API sends them with "+00:00". The room
 counts down from remainingSec (computed here, per turn), never from startedAt on the browser's clock.
@@ -54,6 +63,12 @@ SESSIONS = "interview_sessions"
 DEFAULT_TRANSITION = "Thank you. Let's move on to the next question."
 CLARIFY_PROMPT = "Sorry, I didn't quite catch that. Could you answer in a sentence or two?"
 MOVE_ON_TRANSITION = "No problem, let's move on."
+SCAFFOLD_SCORE_CAP = 50
+OFFER_PROMPT = "No worries — we can skip this one if you like. Give it a try in your own words, or press Skip to move on."
+DONT_KNOW_TRANSITION = "No problem — let's look at something else."
+NEUTRAL_TRANSITIONS = (DEFAULT_TRANSITION, "Okay, let's move on.", "Thanks — on to the next one.", "Alright, next question.",
+                       "Got it. Let's keep going.", "Thanks for that. Let's continue.", "Okay, here's the next one.",
+                       "Thanks. Moving on.")
 
 class InterviewError(Exception):
     """A clean, user-facing error: HTTP status, code, message (+ optional data / Retry-After)."""
@@ -132,12 +147,13 @@ def public_turn(turn: dict) -> dict:
     a = turn.get("answer")
     return {"t": turn["t"], "kind": turn["kind"], "prompt": turn["prompt"], "timeLimitSec": turn["timeLimitSec"],
             "startedAt": _aware(turn.get("startedAt")), "remainingSec": None if a else remaining_sec(turn),
-            "answer": ({k: a.get(k) for k in ("text", "source", "skipped", "durationSec", "timeExceeded", "nonAnswer")}
+            "answer": ({k: a.get(k) for k in ("text", "source", "skipped", "durationSec", "timeExceeded", "nonAnswer",
+                                              "dontKnow", "clarifyRequest")}
                        if a else None)}
 
 
 EVALUATION_KEYS = ("scores", "coveredPoints", "missedPoints", "feedback", "answerType", "followUpsAsked", "skipped",
-                   "noClearAnswer", "wpm", "fillerCount")
+                   "noClearAnswer", "dontKnow", "scaffolded", "promptingPenalty", "wpm", "fillerCount")
 
 
 def public_question(q: dict, completed: bool = False) -> dict:
@@ -174,7 +190,7 @@ def public_view(doc: dict) -> dict:
         "current": current_turn(doc) if doc["status"] == "in_progress" else None,
         "overall": doc.get("overall"), "report": doc.get("report"),
         "limits": {"timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
-                   "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS, "maxFollowUps": cfg.MAX_FOLLOWUPS},
+                   "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS},
         "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE},
         "serverTime": now(),
     }
@@ -222,10 +238,11 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
     if running:
         raise InterviewError(409, "INTERVIEW_IN_PROGRESS", "You already have an interview in progress. Finish or abandon it first.",
                              data={"id": str(running["_id"])})
-    today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": {"$gte": karachi_day_start(now())}})
-    if today >= cfg.MAX_INTERVIEWS_PER_DAY:
-        raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
-                             f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. Try again tomorrow.")
+    if settings.INTERVIEW_LIMITS_ENABLED:  # the daily limit is off for now (testing)
+        today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": {"$gte": karachi_day_start(now())}})
+        if today >= cfg.MAX_INTERVIEWS_PER_DAY:
+            raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
+                                 f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. Try again tomorrow.")
     role = await allowed_role(user_id, role_id)  # nothing sent to the AI for a career that is not selected
     avoid: List[str] = []
     async for d in db[SESSIONS].find({"userId": user_id, "roleId": role_id}, {"questions.text": 1}).sort("createdAt", -1):
@@ -277,7 +294,8 @@ def _empty_question(idx: int, category: str) -> dict:
     """A plan slot whose question is not written yet (text None, no turns)."""
     return {"idx": idx, "category": category, "text": None, "expectedPoints": [],
             "timeLimitSec": min(cfg.TIME_LIMIT_SEC, cfg.MAX_TIME_LIMIT_SEC), "status": "open", "evalStatus": None,
-            "evaluation": None, "transition": None, "turns": [], "note": None, "clarified": False, "offTopic": False}
+            "evaluation": None, "transition": None, "turns": [], "note": None, "clarified": False, "offTopic": False,
+            "scaffolded": False, "curiosityAsked": False, "rephrases": 0, "offered": False}
 
 
 def _fill(q: dict, nq, prompt_ref: str) -> None:
@@ -294,7 +312,9 @@ def interview_context(doc: dict, next_idx: Optional[int]) -> dict:
     return {"role": {"title": doc.get("roleTitle") or "", "requirements": doc.get("roleSkills") or []},
             "difficulty": doc["difficulty"], "plan": plan, "next_slot": slot,
             "notes": [{"question": q["idx"] + 1, "note": q["note"]} for q in doc["questions"] if q.get("note")],
-            "asked": [q["text"] for q in doc["questions"] if q.get("text")], "avoid": doc.get("avoidTexts") or []}
+            "asked": [q["text"] for q in doc["questions"] if q.get("text")], "avoid": doc.get("avoidTexts") or [],
+            "used_transitions": _used_transitions(doc),
+            "used_scaffolds": [t["prompt"] for q in doc["questions"] for t in q.get("turns", []) if t["kind"] == "scaffold"]}
 
 
 async def _write_question(doc: dict, idx: int, previous: dict, user_id: str) -> None:
@@ -340,25 +360,35 @@ async def start_turn(db, user_id: str, session_id: str, idx: int, t: int) -> dic
     return {"question": public_question(q), "turn": public_turn(turn), "serverTime": now()}
 
 
-def _zero_evaluation(q: dict, source: str, no_clear_answer: bool = False) -> dict:
+ZERO_FEEDBACK = {
+    "skipped": "This question was skipped.",
+    "no_clear_answer": "No clear answer was given.",
+    "dont_know": "You said you didn't know this one. Next time, talk through how you'd find out — that still earns credit.",
+}
+
+
+def _zero_evaluation(q: dict, source: str, no_clear_answer: bool = False, dont_know: bool = False) -> dict:
+    reason = "dont_know" if dont_know else "no_clear_answer" if no_clear_answer else "skipped"
     return {"scores": {"technical": 0, "problemSolving": 0 if q["category"] == "problem_solving" else None,
                        "clarity": 0, "confidence": 0 if source == "speech" else None},
-            "coveredPoints": [], "missedPoints": list(q["expectedPoints"]),
-            "feedback": "No clear answer was given." if no_clear_answer else "This question was skipped.",
-            "answerType": "nonsense" if no_clear_answer else None, "followUpsAsked": 0,
-            "skipped": not no_clear_answer, "noClearAnswer": no_clear_answer, "wpm": None, "fillerCount": None}
+            "coveredPoints": [], "missedPoints": list(q["expectedPoints"]), "feedback": ZERO_FEEDBACK[reason],
+            "answerType": {"dont_know": "dont_know", "no_clear_answer": "non_answer"}.get(reason), "followUpsAsked": 0,
+            "skipped": reason == "skipped", "noClearAnswer": reason == "no_clear_answer", "dontKnow": reason == "dont_know",
+            "scaffolded": bool(q.get("scaffolded")), "wpm": None, "fillerCount": None}
+
+
+def _real(answer: Optional[dict]) -> bool:
+    return bool(answer) and not answer["skipped"] and not any(answer.get(k) for k in ("nonAnswer", "dontKnow", "clarifyRequest"))
 
 
 def _real_answers(q: dict) -> List[str]:
-    """The candidate's real answers to the question (no skips, no non-answers), in order."""
-    return [t["answer"]["text"] for t in q["turns"]
-            if t.get("answer") and not t["answer"]["skipped"] and not t["answer"].get("nonAnswer")]
+    """The candidate's real answers to the question (no skips, non-answers, "I don't know" or clarification requests)."""
+    return [t["answer"]["text"] for t in q["turns"] if _real(t.get("answer"))]
 
 
 def _spoken(q: dict) -> tuple:
     """(joined text, total seconds, any) of the question's spoken real answers (wpm / fillers over all turns)."""
-    spoken = [t["answer"] for t in q["turns"] if t.get("answer") and not t["answer"]["skipped"]
-              and not t["answer"].get("nonAnswer") and t["answer"]["source"] == "speech"]
+    spoken = [t["answer"] for t in q["turns"] if _real(t.get("answer")) and t["answer"]["source"] == "speech"]
     return " ".join(a["text"] for a in spoken), sum(a.get("durationSec") or 0 for a in spoken), bool(spoken)
 
 
@@ -366,43 +396,116 @@ def _followups(q: dict) -> int:
     return sum(1 for t in q["turns"] if t["kind"] == "followup")
 
 
+def topic_time_left(q: dict) -> int:
+    """Seconds of the question's topic time budget left: the candidate's answer time, clarification requests excluded."""
+    used = sum(t["answer"].get("durationSec") or 0 for t in q["turns"]
+               if t.get("answer") and not t["answer"].get("clarifyRequest"))
+    return int(round(cfg.TOPIC_TIME_BUDGET_SEC.get(q["category"], 360) - used))
+
+
+def _state(q: dict) -> dict:
+    """What the model knows about the conversation on this question (it decides when to stop probing): counters, the
+    points the candidate already addressed (never re-ask them) and the follow-ups / rephrasings already asked."""
+    return {"followUpsAsked": _followups(q), "rephrasesSoFar": int(q.get("rephrases") or 0),
+            "clarificationAsked": bool(q.get("clarified")), "scaffoldAsked": bool(q.get("scaffolded")),
+            "curiosityAsked": bool(q.get("curiosityAsked")), "topicTimeLeftSec": max(0, topic_time_left(q)),
+            "alreadyAddressed": list((q.get("evaluation") or {}).get("coveredPoints") or []),
+            "askedOnThisQuestion": [t["prompt"] for t in q["turns"] if t["kind"] != "main"]}
+
+
+def _used_transitions(doc: dict) -> List[str]:
+    return [q["transition"] for q in doc["questions"] if q.get("transition")]
+
+
+def pick_transition(doc: dict, preferred: Optional[str]) -> str:
+    """The preferred line unless it was already used in this interview; else the first unused neutral line."""
+    used = {schemas.norm(t) for t in _used_transitions(doc)}
+    for line in ((preferred,) if preferred else ()) + NEUTRAL_TRANSITIONS:
+        if schemas.norm(line) not in used:
+            return line
+    return preferred or DEFAULT_TRANSITION
+
+
 def _evaluation(q: dict, ev, prompt_ref: str) -> dict:
     """The stored evaluation of the whole question from the model's latest combined evaluation (capped scores)."""
     words = scoring.word_count(" ".join(_real_answers(q)))
     expected = len(q["expectedPoints"])
     text, seconds, spoken = _spoken(q)
-    return {"scores": {"technical": scoring.capped(ev.technicalAccuracy, len(ev.coveredPoints), expected, words),
-                       "problemSolving": scoring.capped(ev.problemSolving, len(ev.coveredPoints), expected, words),
+    cap = SCAFFOLD_SCORE_CAP if q.get("scaffolded") else 100  # an answer that needed a scaffold earns at most 50
+
+    def capped(value):
+        value = scoring.capped(value, len(ev.coveredPoints), expected, words)
+        return None if value is None else min(value, cap)
+    return {"scores": {"technical": capped(ev.technicalAccuracy), "problemSolving": capped(ev.problemSolving),
                        "clarity": ev.clarity, "confidence": ev.confidence},
             "coveredPoints": ev.coveredPoints, "missedPoints": ev.missedPoints, "feedback": ev.feedback,
             "answerType": ev.answerType, "followUpsAsked": _followups(q), "skipped": False, "noClearAnswer": False,
+            "dontKnow": False, "scaffolded": bool(q.get("scaffolded")),
             "wpm": scoring.wpm(text, seconds) if spoken else None,
             "fillerCount": scoring.filler_count(text) if spoken else None, "promptRef": prompt_ref}
 
 
-def _end(q: dict, transition: str) -> None:
-    q.update({"status": "done", "evalStatus": "done", "transition": transition or DEFAULT_TRANSITION})
+def _end(doc: dict, q: dict, transition: Optional[str]) -> None:
+    q.update({"status": "done", "evalStatus": "done", "transition": pick_transition(doc, transition)})
     if q.get("evaluation"):
         q["evaluation"]["followUpsAsked"] = _followups(q)
 
 
-def _non_answer(q: dict, turn: dict, source: str) -> None:
-    """First non-answer on a question → a clarification turn; the second → move on (0 if nothing real was said)."""
+def _ask(q: dict, kind: str, prompt: str, limit: int) -> None:
+    """Adds an interviewer turn that keeps the question open."""
+    q["evalStatus"] = "done" if q.get("evaluation") else None
+    q["turns"].append(_new_turn(len(q["turns"]), kind, prompt, limit))
+
+
+def _non_answer(doc: dict, q: dict, turn: dict, source: str) -> None:
+    """First non-answer on a question → ask once for a real answer; the second → move on (0 if nothing real was said)."""
     turn["answer"]["nonAnswer"] = True
     if not q.get("clarified"):
         q["clarified"] = True
-        q["evalStatus"] = "done" if q.get("evaluation") else None
-        q["turns"].append(_new_turn(len(q["turns"]), "clarify", CLARIFY_PROMPT, turn["timeLimitSec"]))
+        _ask(q, "clarify", CLARIFY_PROMPT, turn["timeLimitSec"])
         return
     if not q.get("evaluation"):
         q["evaluation"] = _zero_evaluation(q, source, no_clear_answer=True)
-    _end(q, MOVE_ON_TRANSITION)
+    _end(doc, q, MOVE_ON_TRANSITION)
+
+
+def _rephrase(doc: dict, q: dict, turn: dict, source: str, rephrased: Optional[str]) -> None:
+    """A request to rephrase: the same question in simpler words (not scored, no topic time), MAX_REPHRASES times;
+    then the interviewer offers to move on; asked again → move on."""
+    turn["answer"]["clarifyRequest"] = True
+    if int(q.get("rephrases") or 0) < cfg.MAX_REPHRASES:
+        q["rephrases"] = int(q.get("rephrases") or 0) + 1
+        _ask(q, "rephrase", rephrased or f"Let me put it another way: {q['text']}", q["timeLimitSec"])
+    elif not q.get("offered"):
+        q["offered"] = True
+        _ask(q, "offer", OFFER_PROMPT, q["timeLimitSec"])
+    else:
+        if not q.get("evaluation"):
+            q["evaluation"] = _zero_evaluation(q, source)
+        _end(doc, q, MOVE_ON_TRANSITION)
+
+
+def _dont_know(doc: dict, q: dict, turn: dict, source: str, scaffold: Optional[str], transition: Optional[str]) -> None:
+    """First "I don't know" with nothing real said yet → the model's scaffold question (on the question's own topic,
+    never one used before — else it was dropped after the corrective retry); no acceptable scaffold, or not the first
+    time → move on kindly with a neutral line."""
+    turn["answer"]["dontKnow"] = True
+    if scaffold and not q.get("scaffolded") and not _real_answers(q):
+        q["scaffolded"] = True
+        _ask(q, "scaffold", scaffold, cfg.FOLLOWUP_TIME_LIMIT_SEC)
+        return
+    if not q.get("evaluation"):
+        q["evaluation"] = _zero_evaluation(q, source, dont_know=True)
+    _end(doc, q, transition or DONT_KNOW_TRANSITION)
+
+
+ASK_KINDS = ("rephrase", "offer", "clarify", "scaffold")
 
 
 def _next_step(doc: dict, q: dict) -> dict:
     if q["status"] != "done":
         turn = q["turns"][-1]
-        return {"next": "clarify" if turn["kind"] == "clarify" else "followup", "prompt": turn["prompt"],
+        return {"next": turn["kind"] if turn["kind"] in ASK_KINDS else "followup", "prompt": turn["prompt"],
                 "qIdx": q["idx"], "turn": turn["t"]}
     if q["idx"] + 1 < len(doc["questions"]):
         return {"next": "question", "transition": q["transition"], "qIdx": q["idx"] + 1, "turn": 0}
@@ -411,9 +514,9 @@ def _next_step(doc: dict, q: dict) -> dict:
 
 async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text: str, source: str,
                       duration_sec: Optional[float] = None, skipped: bool = False) -> dict:
-    """Answers the current turn → {next: "followup" | "clarify", prompt} | {next: "question", transition} |
-    {next: "complete", transition}. An LLM failure stores the answer with evalStatus "failed" and raises (503 …):
-    post the same turn again."""
+    """Answers the current turn → {next: "followup" | "rephrase" | "offer" | "clarify" | "scaffold", prompt} |
+    {next: "question", transition} | {next: "complete", transition}. An LLM failure stores the answer with evalStatus
+    "failed" and raises (503 …): post the same turn again."""
     doc = await _own(db, user_id, session_id)
     _open(doc)
     q, turn = _turn(doc, idx, t)
@@ -433,10 +536,10 @@ async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text:
     if skipped:  # no LLM call; the next question is written when it is started
         if not q.get("evaluation"):
             q["evaluation"] = _zero_evaluation(q, source)
-        _end(q, q.get("lastTransition") if q.get("evaluation", {}).get("answerType") else DEFAULT_TRANSITION)
-    elif schemas.is_non_answer(text):  # no LLM call
-        kind = "non_answer"
-        _non_answer(q, turn, source)
+        _end(doc, q, q.get("lastTransition") if q["evaluation"].get("answerType") else DEFAULT_TRANSITION)
+    elif not schemas.has_letters(text):  # no letters at all → treated as empty: no LLM call
+        kind = "no_letters"
+        _non_answer(doc, q, turn, source)
     else:
         kind = "eval"
         before = copy.deepcopy(q)
@@ -454,38 +557,52 @@ async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text:
     logger.info("interview answer session=%s q=%d turn=%d kind=%s source=%s len=%d duration=%.1f late=%s path=%s eval=%s "
                 "type=%s followups=%d", doc["_id"], idx, t, turn["kind"], source, len(text), duration,
                 turn["answer"]["timeExceeded"], kind, f"failed:{error.code}" if error else q.get("evalStatus"),
-                (q.get("evaluation") or {}).get("answerType"), _followups(q))
+                q.get("lastType"), _followups(q))
     if error:
         raise _llm_error(error)
     return _next_step(doc, q)
 
 
 async def _evaluate(doc: dict, q: dict, turn: dict, source: str, next_idx: Optional[int], user_id: str) -> None:
-    """One evaluation of all real answers so far; then a follow-up, a clarification or the end of the question (with
-    the next question from the evaluation, else one interview_next_question call). Raises LLMError."""
+    """ONE evaluation call: the model classifies the latest reply and proposes the next move; code applies it (time
+    budget, hidden cap, one curiosity follow-up, one scaffold) and ends the question with the next question from the
+    evaluation, else one interview_next_question call. Raises LLMError."""
     answers = _real_answers(q)
-    left = max(0, cfg.MAX_FOLLOWUPS.get(q["category"], 0) - _followups(q))
     ictx = interview_context(doc, next_idx)
-    if len(answers) == 1:
-        ev, ref, dropped = await generation.evaluate(ictx, q, answers[0], source, left, user_id)
+    state = _state(q)
+    probes = [t["prompt"] for t in q["turns"] if t["kind"] in ("followup", "scaffold")]
+    if len(answers) == 1 and not probes:
+        ev, ref, salvaged = await generation.evaluate(ictx, q, answers[0], source, state, user_id)
     else:
-        ev, ref, dropped = await generation.evaluate_followup(
-            ictx, q, answers, [t["prompt"] for t in q["turns"] if t["kind"] == "followup"], source, left, user_id)
-    if ev.answerType == "nonsense":
-        _non_answer(q, turn, source)
+        ev, ref, salvaged = await generation.evaluate_followup(ictx, q, answers, probes, source, state, user_id)
+    q["lastType"] = ev.answerType
+    if salvaged:
+        logger.info("interview evaluation salvaged session=%s q=%d", doc["_id"], q["idx"])
+    if ev.answerType == "clarify_request":
+        _rephrase(doc, q, turn, source, ev.followUp)
+        return
+    if ev.answerType == "non_answer":
+        _non_answer(doc, q, turn, source)
+        return
+    if ev.answerType == "dont_know":
+        _dont_know(doc, q, turn, source, None if q.get("scaffolded") else ev.followUp, ev.transition)
         return
     q["evaluation"] = _evaluation(q, ev, ref)  # the latest combined evaluation replaces the earlier one
     q["evalStatus"] = "done"
     q["note"] = ev.note or q.get("note")
     q["offTopic"] = bool(q.get("offTopic")) or ev.answerType == "off_topic"
-    q["lastTransition"] = ev.transition or DEFAULT_TRANSITION
-    if dropped:
-        logger.info("interview follow-up dropped session=%s q=%d", doc["_id"], q["idx"])
-    if ev.followUp and left > 0 and ev.answerType in ("partial", "off_topic"):
+    q["lastTransition"] = ev.transition or None
+    may_follow = (ev.followUp and not q.get("scaffolded") and _followups(q) < cfg.FOLLOWUP_SAFETY_CAP
+                  and topic_time_left(q) > 0)
+    curiosity = ev.answerType == "good" and not q.get("curiosityAsked")
+    if may_follow and (ev.answerType in ("partial", "off_topic") or curiosity):
+        q["curiosityAsked"] = bool(q.get("curiosityAsked")) or curiosity
+        if ev.answerType in ("partial", "off_topic"):  # a probe that was needed (the prompting penalty)
+            q["probesNeeded"] = int(q.get("probesNeeded") or 0) + 1
         q["turns"].append(_new_turn(len(q["turns"]), "followup", ev.followUp, cfg.FOLLOWUP_TIME_LIMIT_SEC))
         q["evaluation"]["followUpsAsked"] = _followups(q)
         return
-    _end(q, q["lastTransition"])
+    _end(doc, q, ev.transition)
     if next_idx is not None and not doc["questions"][next_idx].get("text"):
         nq = generation.valid_next(ev.nextQuestion, ictx)
         if nq is not None:
@@ -531,8 +648,13 @@ async def complete(db, user_id: str, session_id: str) -> dict:
     for q in doc["questions"]:  # never answered / never written → skipped (0); an open follow-up → the latest stands
         if not q.get("evaluation"):
             q["evaluation"] = _zero_evaluation(q, source)
+        penalty = scoring.prompting_penalty(q.get("probesNeeded"), cfg.PROMPTING_PENALTY_PER_PROBE, cfg.PROMPTING_PENALTY_MAX)
+        if penalty and not q["evaluation"].get("skipped"):
+            q["evaluation"]["scores"] = scoring.penalised(q["evaluation"]["scores"], penalty)
+        q["evaluation"]["promptingPenalty"] = penalty if not q["evaluation"].get("skipped") else 0
         q["status"] = "done"
-        q["transition"] = q.get("transition") or q.get("lastTransition") or DEFAULT_TRANSITION
+        if not q.get("transition"):
+            q["transition"] = pick_transition(doc, q.get("lastTransition"))
     totals = scoring.overall(doc["questions"], [_scoring_entry(q) for q in doc["questions"]], doc["mode"])
     done = await db[SESSIONS].find_one_and_update(
         {"_id": doc["_id"], "status": "in_progress"},

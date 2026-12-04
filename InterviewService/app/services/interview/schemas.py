@@ -1,12 +1,14 @@
 """
 LLM output schemas of the mock interview (Module 8), validated in code; failed checks are reported by NAME only
 (client.NAMED_CHECKS): url_found, too_long, plan_mismatch, points_count, duplicate_question, points_not_from_expected,
-score_rules, followup_reveals_points, followup_not_grounded, followup_generic. The client gives one corrective retry,
-then LLMInvalidOutput — or, with salvage=LooseTurnEvaluation, the evaluation without its follow-up checks (the caller
-then drops the follow-up and moves on).
+score_rules, reveals_points, followup_not_grounded, transition_reused, scaffold_reused, followup_repeated. The client gives one corrective retry, then
+LLMInvalidOutput — or, for evaluations, salvage=LooseTurnEvaluation: an unacceptable follow-up is dropped (the
+interview moves on) and an unacceptable transition becomes "" (the caller uses a neutral line).
 
-Also the code-only answer checks: is_non_answer (gibberish / punctuation / too short — no AI call) and content_words
-(the grounding check of follow-ups).
+Understanding the candidate is the MODEL's job (answerType, follow-ups, rephrasing). Code only enforces hard output
+guarantees: the schema, no URLs, length limits, expected points never quoted in a follow-up or transition, the
+follow-up's "basedOn" quote really appears in the candidate's answers, and no transition used twice in an interview.
+The one input rule in code: an answer with no letters at all (has_letters) is treated as empty (no AI call).
 """
 
 import re
@@ -22,23 +24,9 @@ POINT_MAX, MIN_POINTS, MAX_POINTS = 200, 3, 5
 FEEDBACK_MAX = 600
 SUMMARY_MAX, ITEM_MAX, MIN_ITEMS, MAX_ITEMS = 800, 200, 3, 5
 FOLLOWUP_MAX, TRANSITION_MAX, NOTE_MAX, TOPIC_MAX = 300, 120, 200, 80
-ANSWER_TYPES = ("nonsense", "off_topic", "partial", "good")
-GENERIC_OVERLAP = 0.7  # a follow-up whose content words are mostly the main question's is "the question reworded"
-BANNED_OPENERS = (
-    "can you walk me through your approach", "walk me through your approach", "can you elaborate on your answer",
-    "can you elaborate further", "tell me more about your answer", "can you explain your answer in more detail",
-    "could you expand on your answer", "can you give more details",
-)
-STOPWORDS = frozenset("""
-about above after again against also because been before being below between both could does doing down during each
-even ever every from further have having here hers herself himself into itself just like make many more most much
-must myself only other ours ourselves over same should some such than that their theirs them themselves then there
-these they this those through under until very want were what when where which while whom will with would your yours
-yourself yourselves answer answers question questions said thing things think really maybe kind sort well know
-""".split())
-
-_WORD = re.compile(r"[A-Za-z]+")
-_VOWEL = re.compile(r"[aeiouyAEIOUY]")
+QUOTE_MIN_WORDS, QUOTE_MAX_WORDS = 2, 12
+ANSWER_TYPES = ("good", "partial", "off_topic", "dont_know", "clarify_request", "non_answer")
+GROUNDED_TYPES = ("partial", "good")  # a probe / a curiosity follow-up refers to what the candidate said
 
 
 def norm(text: str) -> str:
@@ -46,24 +34,37 @@ def norm(text: str) -> str:
     return text_checks.key(text)
 
 
-# ── code-only answer checks ───────────────────────────────────────────────────
-def real_words(text: Optional[str]) -> List[str]:
-    """Words of letters, at least 2 long, containing a vowel (so "ggjhg" counts, "mmm" and "dg" do not)."""
-    return [w for w in _WORD.findall(text or "") if len(w) >= 2 and _VOWEL.search(w)]
+def has_letters(text: Optional[str]) -> bool:
+    """False for input without a single letter (".......", ",", ";.;.;.") — treated as empty, no AI call."""
+    return any(c.isalpha() for c in (text or ""))
 
 
-def is_non_answer(text: Optional[str]) -> bool:
-    """A non-answer: fewer than 4 real words, or less than 50 % of the characters are letters or spaces."""
-    t = (text or "").strip()
-    if not t:
-        return True
-    letters = sum(1 for c in t if c.isalpha() or c.isspace())
-    return len(real_words(t)) < 4 or letters / len(t) < 0.5
+def _squash(text: Optional[str]) -> str:
+    """Case- and whitespace-insensitive form for the quote check (curly apostrophes as straight ones)."""
+    return " ".join((text or "").lower().replace("\u2019", "'").split())
 
 
-def content_words(text: Optional[str]) -> set:
-    """Lower-case words of at least 4 letters that are not stopwords."""
-    return {w for w in (x.lower() for x in _WORD.findall(text or "")) if len(w) >= 4 and w not in STOPWORDS}
+def quote_found(quote: Optional[str], answers_text: Optional[str]) -> bool:
+    """The follow-up's basedOn: 2-12 words that appear exactly (case / whitespace aside) in the candidate's answers."""
+    q = _squash(quote).strip(" .,;:!?\"'")
+    return QUOTE_MIN_WORDS <= len(q.split()) <= QUOTE_MAX_WORDS and q in _squash(answers_text)
+
+
+_ACK = re.compile(r"^(?:(?:got it|okay|ok|sure|alright|all right|right|thanks|thank you|i see|understood|no problem|"
+                  r"no worries|fair enough|great|good)\b[\s,.;:!—–-]*)+")
+
+
+def prompt_key(text: Optional[str]) -> str:
+    """A follow-up's comparison form: lower-case, punctuation removed, a leading acknowledgement ("Got it —") removed."""
+    low = re.sub(r"[^\w\s]", " ", (text or "").lower().replace("\u2019", "'").replace("'", ""))
+    low = " ".join(low.split())
+    return _ACK.sub("", low).strip()
+
+
+def reveals_points(text: Optional[str], expected) -> bool:
+    """An expected point quoted verbatim (case / punctuation aside) in an interviewer line."""
+    line = norm(text or "")
+    return any(norm(p) and norm(p) in line for p in expected or [])
 
 
 class _Strict(BaseModel):
@@ -118,7 +119,7 @@ class PlanSlot(_Strict):
 
 
 class InterviewPlan(_Strict):
-    """interview_questions@v4: the plan of all slots (category + short topic, in ORDER) and question 1 in full."""
+    """interview_questions: the plan of all slots (category + short topic, in ORDER) and question 1 in full."""
     plan: List[PlanSlot]
     question: NextQuestion
 
@@ -173,32 +174,39 @@ class AnswerEvaluation(_Strict):
         return self
 
 
-def follow_up_problem(follow_up: str, answer_type: str, ctx: dict) -> Optional[str]:
-    """The named check a follow-up fails, or None. Never names an expected point; no banned generic opener; after a
-    partial answer it builds on the candidate's own words (a shared content word) and is not the main question
-    reworded. An off-topic redirect may name what was asked."""
-    probe = norm(follow_up)
-    if any(norm(p) and norm(p) in probe for p in ctx.get("expected") or []):
-        return "followup_reveals_points"
-    if any(opener in probe for opener in BANNED_OPENERS):
-        return "followup_generic"
-    if answer_type == "partial":
-        words = content_words(follow_up)
-        asked = content_words(ctx.get("question_text"))
-        if words and len(words & asked) / len(words) >= GENERIC_OVERLAP:
-            return "followup_generic"
-        if not words & content_words(ctx.get("answers_text")):
-            return "followup_not_grounded"
+def follow_up_problem(follow_up: str, based_on: Optional[str], answer_type: str, ctx: dict) -> Optional[str]:
+    """The named check an interviewer follow-up fails, or None: it never quotes an expected point; a probe or a
+    curiosity follow-up (partial / good) gives basedOn, a 2-12 word quote that appears in the candidate's answers
+    (any other follow-up that gives basedOn must quote correctly too)."""
+    if reveals_points(follow_up, ctx.get("expected")):
+        return "reveals_points"
+    if (answer_type in GROUNDED_TYPES or based_on) and not quote_found(based_on, ctx.get("answers_text")):
+        return "followup_not_grounded"
+    if answer_type == "dont_know" and norm(follow_up) in set(ctx.get("used_scaffolds") or ()):
+        return "scaffold_reused"
+    if prompt_key(follow_up) in {prompt_key(p) for p in ctx.get("asked_on_question") or ()}:
+        return "followup_repeated"
+    return None
+
+
+def transition_problem(transition: Optional[str], ctx: dict) -> Optional[str]:
+    if not transition:
+        return None
+    if reveals_points(transition, ctx.get("expected")):
+        return "reveals_points"
+    if norm(transition) in set(ctx.get("used_transitions") or ()):
+        return "transition_reused"
     return None
 
 
 class TurnEvaluation(AnswerEvaluation):
-    """The evaluation of a whole question so far (all real answers to it), with what the interviewer does next:
-    answerType (nonsense / off_topic / partial / good), followUp (a probing question or null), a short neutral
-    transition, a private note (facts the candidate stated) and nextQuestion (the next slot's question when the
-    question ends; validated separately by the caller). good / nonsense never keep a follow-up."""
-    answerType: Literal["nonsense", "off_topic", "partial", "good"]
+    """The evaluation of a whole question so far (all real answers to it) with the interviewer's next move:
+    answerType (good / partial / off_topic / dont_know / clarify_request / non_answer), followUp (a probe, a redirect,
+    a curiosity follow-up, a scaffold, a rephrased question — or null), basedOn (the quote a probe / curiosity
+    follow-up builds on), a short transition, a private note and nextQuestion (validated separately by the caller)."""
+    answerType: Literal["good", "partial", "off_topic", "dont_know", "clarify_request", "non_answer"]
     followUp: Optional[str] = None
+    basedOn: Optional[str] = None
     transition: str = ""
     note: Optional[str] = None
     nextQuestion: Optional[Any] = None
@@ -209,6 +217,11 @@ class TurnEvaluation(AnswerEvaluation):
         if value is None:
             return None
         return text_checks.check_text(value, FOLLOWUP_MAX, "the follow-up question") or None
+
+    @field_validator("basedOn")
+    @classmethod
+    def _based_on(cls, value: Optional[str]) -> Optional[str]:
+        return text_checks.clean(value) or None if isinstance(value, str) else None
 
     @field_validator("transition")
     @classmethod
@@ -225,23 +238,45 @@ class TurnEvaluation(AnswerEvaluation):
         return None if text_checks.has_url(value) else value
 
     @model_validator(mode="after")
-    def _follow_up_quality(self, info: ValidationInfo):
-        if self.answerType in ("good", "nonsense"):
+    def _interviewer_lines(self, info: ValidationInfo):
+        ctx = info.context or {}
+        if self.answerType == "non_answer":
             self.followUp = None
         if self.followUp:
-            problem = follow_up_problem(self.followUp, self.answerType, info.context or {})
+            problem = follow_up_problem(self.followUp, self.basedOn, self.answerType, ctx)
             if problem:
                 raise PydanticCustomError(problem, "the follow-up question is not acceptable")
+        problem = transition_problem(self.transition, ctx)
+        if problem:
+            raise PydanticCustomError(problem, "the transition is not acceptable")
         return self
 
 
 class LooseTurnEvaluation(TurnEvaluation):
-    """Salvage: the same evaluation without the follow-up checks — the caller drops the follow-up."""
+    """Salvage (after the corrective retry): an unacceptable follow-up is dropped (the interview moves on), an
+    unacceptable transition becomes "" (the caller uses a neutral line); every other rule still applies."""
+
+    @field_validator("followUp")
+    @classmethod
+    def _follow_up(cls, value: Optional[str]) -> Optional[str]:
+        if not isinstance(value, str) or text_checks.has_url(value) or len(value) > FOLLOWUP_MAX:
+            return None
+        return text_checks.clean(value) or None
+
+    @field_validator("transition")
+    @classmethod
+    def _transition(cls, value: str) -> str:
+        value = text_checks.clean(value or "")
+        return "" if text_checks.has_url(value) or len(value) > TRANSITION_MAX else value
 
     @model_validator(mode="after")
-    def _follow_up_quality(self, info: ValidationInfo):
-        if self.answerType in ("good", "nonsense"):
+    def _interviewer_lines(self, info: ValidationInfo):
+        ctx = info.context or {}
+        if self.answerType == "non_answer" or (self.followUp and follow_up_problem(self.followUp, self.basedOn,
+                                                                                    self.answerType, ctx)):
             self.followUp = None
+        if transition_problem(self.transition, ctx):
+            self.transition = ""
         return self
 
 

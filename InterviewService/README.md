@@ -31,14 +31,15 @@ The API Gateway proxies `/api/interview/*` to `INTERVIEW_SERVICE_URL` (default `
 Interviews are for the user's selected careers that are still in their matches (CoreServices
 `GET /internal/users/{userId}/interview-roles`: roleId, title, up to 10 requirement skills; otherwise 403
 `ROLE_NOT_SELECTED`). `app/config/interview.py`: easy / medium / hard; 7 main questions in interview order
-(behavioural warm-up, 3 technical of increasing depth, 2 problem_solving, behavioural close); adaptive follow-ups
-(at most technical 2 / problem_solving 2 / behavioural 1, enforced in code; 90 s each); 120 s per main question + 15 s
-grace, 3 interviews per Asia/Karachi day, one in progress, expired after 2 hours (lazily).
-`INTERVIEW_USER_DAILY_QUOTA` (default 60 LLM calls) and `INTERVIEW_BLOCK_PASTE` (default false) in `.env`. Prompts:
-`interview_questions@v4` (a 7-slot plan + question 1 only), `interview_answer_eval@v3` / `interview_followup_eval@v2`
-(answerType, scores, a grounded follow-up or null, transition, private note, the next question),
-`interview_next_question@v1` (fallback), `interview_report@v3` (answer types, follow-ups, notes). Non-answers are
-detected in code (one clarification, then move on with 0). Scoring in
+(behavioural warm-up, 3 technical of increasing depth, 2 problem_solving, behavioural close), written one at a time
+from the previous answer. The model classifies every reply (good / partial / off_topic / dont_know / clarify_request /
+non_answer) and decides the next move (probe with a quoted `basedOn`, redirect, one curiosity follow-up, scaffold,
+rephrase); code only enforces output guarantees (schema, no URLs, lengths, no expected point quoted, the quote is
+real, no transition reused), a topic time budget (4 / 6 min) and a hidden cap of 5 follow-ups. Input without letters
+is treated as empty (no AI call). 120 s per main question + 15 s grace, one in progress, expired after 2 hours.
+`INTERVIEW_LIMITS_ENABLED` (default false) turns on 3 interviews per Asia/Karachi day and the per-user daily AI quota
+(`INTERVIEW_USER_DAILY_QUOTA`); `INTERVIEW_BLOCK_PASTE` (default false). Prompts: `interview_questions@v5`,
+`interview_answer_eval@v5` / `interview_followup_eval@v4`, `interview_next_question@v2`, `interview_report@v4`. Scoring in
 `app/services/interview/scoring.py` (pure functions; formulas in its docstring). Expected points are never returned
 by a public route. All API datetimes are timezone-aware UTC (`+00:00`; tz_aware Mongo client); each started,
 unanswered question carries `remainingSec`, which the room counts down from. Logs hold ids, lengths, durations and check names only.

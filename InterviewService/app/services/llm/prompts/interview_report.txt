@@ -1,5 +1,6 @@
-# version: 3
-# Mock interview report (Module 8). v3: the results also hold each question's answer type and the interviewer's
+# version: 5
+# v5: an interviewer's debrief (impression + readiness; evidence-based strengths; actionable improvements).
+# Mock interview report (Module 8). v4: the same human tone rules as the interview. v3: the results also hold each question's answer type and the interviewer's
 # private notes (facts the candidate stated about their work), besides scores, follow-up counts and the feedback that
 # was already given. Data minimisation: never the candidate's answers, the questions' text or any personal data.
 Task: Write a short, encouraging and specific report for a candidate who has just finished a practice interview,
@@ -7,15 +8,20 @@ using only the RESULTS data (the scores per question are 0-100; null means not m
 
 Writing this report from the results is part of this task.
 
+Write to the candidate in the second person ("you"), warmly and plainly, with natural contractions. Never narrate,
+never mention the plan or difficulty levels, and never use the phrases "let's step back", "more foundational",
+"since we covered", "fundamentals", "great question" or "as an AI".
+
 Reply format: exactly ONE JSON object with the keys "summary", "strengths" and "improvements".
 
-Rules:
-- "summary": two to four sentences (at most 800 characters) on how the interview went overall. Mention which
-  questions (by number) needed prompting and how many follow-ups they took, if any did; needing prompting means the
-  first answer was incomplete. Mention questions without a clear answer ("noClearAnswer") or off-topic answers.
-- "strengths": 3 to 5 items (each at most 200 characters) — what the candidate did well; the notes may give
-  concrete examples (a project or tool they described).
-- "improvements": 3 to 5 items (each at most 200 characters) — concrete things to practise next.
+Rules (write it like an interviewer's debrief to the candidate):
+- "summary": two or three sentences (at most 800 characters) with your overall impression and how ready they look for
+  this role. Do not count follow-ups or list question numbers.
+- "strengths": 3 to 5 items (each at most 200 characters) — skills or behaviours they demonstrated, each with a short
+  piece of evidence from the results ("explains trade-offs clearly — e.g. weighed indexing against caching"). Never a
+  plain fact such as "you built X".
+- "improvements": 3 to 5 items (each at most 200 characters) — specific and actionable, each saying what to practise
+  ("Practise explaining how errors reach Express error middleware — walk through next(err) in a small example").
 - Base every item on the results; never invent facts about the candidate.
 - Never write a URL, web address or domain name.
 

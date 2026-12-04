@@ -66,8 +66,8 @@ NAMED_CHECKS = frozenset({"url_found", "hours_out_of_range", "module_set_mismatc
                           "grade_ids_mismatch", "key_point_index_invalid",
                           # InterviewService additions (Module 8; not in AIServices)
                           "category_counts", "points_count", "duplicate_question", "points_not_from_expected",
-                          "score_rules", "followup_reveals_points", "followup_not_grounded", "followup_generic",
-                          "plan_mismatch"})
+                          "score_rules", "reveals_points", "followup_not_grounded", "plan_mismatch", "transition_reused",
+                          "scaffold_reused", "followup_repeated"})
 CHECK_HINTS = {  # what the corrective retry tells the model (no content of its answer)
     "not_json": "it was not valid JSON",
     "url_found": "it contained a web address or domain name (write channel and publisher names without .com, .org etc.)",
@@ -88,10 +88,12 @@ CHECK_HINTS = {  # what the corrective retry tells the model (no content of its 
     "duplicate_question": "it repeated a question (within the set or from AVOID)",
     "points_not_from_expected": "coveredPoints / missedPoints must be items of EXPECTED_POINTS, each in only one list",
     "score_rules": "problemSolving must be a number only for problem_solving questions (else null), and confidence must be null for typed answers and a number for spoken ones",
-    "followup_reveals_points": "the followUp named or repeated an expected point; ask the candidate to go deeper without saying what is missing",
-    "followup_not_grounded": "the followUp did not build on anything the candidate actually said; refer to their own words",
-    "followup_generic": "the followUp was generic or restated the main question; ask about a specific thing the candidate said",
+    "reveals_points": "a follow-up or transition named or repeated an expected point; never say what a strong answer should contain",
+    "followup_not_grounded": "a follow-up about the candidate's answer needs basedOn: an exact quote of 2 to 12 words copied from their answers",
     "plan_mismatch": "the plan did not have exactly the categories in ORDER, in that order, each with a different topic",
+    "transition_reused": "the transition repeated one already used in this interview; write a different one",
+    "followup_repeated": "the follow-up repeated one already asked on this question; probe something new the candidate has not addressed, or move on (followUp null)",
+    "scaffold_reused": "the scaffold question repeated one already used in this interview; ask a different, simpler question about this question's own topic",
     "schema": "it did not match the JSON Schema",
 }
 

@@ -100,7 +100,7 @@ async def roles(user: dict = Depends(require_ai_consent)):
         return _error(InterviewError(503, exc.code, "Career matching is temporarily unavailable. Please try again shortly."))
     return {"success": True, "data": {"roles": selected, "difficulties": cfg.DIFFICULTIES, "modes": cfg.MODES,
                                       "questionCount": cfg.QUESTION_COUNT, "plan": cfg.category_plan(),
-                                      "structure": cfg.STRUCTURE, "maxFollowUps": cfg.MAX_FOLLOWUPS,
+                                      "structure": cfg.STRUCTURE, "limitsEnabled": settings.INTERVIEW_LIMITS_ENABLED,
                                       "timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
                                       "graceSec": cfg.GRACE_SEC, "maxPerDay": cfg.MAX_INTERVIEWS_PER_DAY,
                                       "maxAnswerChars": cfg.MAX_ANSWER_CHARS,

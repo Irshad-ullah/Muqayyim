@@ -15,6 +15,9 @@ Categories
 - Confidence (speech / video mode only; None in text mode): 70 % the LLM's confidence (average over the spoken
   answers) + 30 % fluency, fluency = 100 − filler penalty (over all spoken words) − 100 × skipped share.
 - Overall total = average of the available categories. Everything rounded to integers.
+
+Prompting penalty (per question, at completion): technical and problem-solving lose
+PROMPTING_PENALTY_PER_PROBE per probing follow-up that was needed, at most PROMPTING_PENALTY_MAX (never below 0).
 """
 
 import re
@@ -83,6 +86,20 @@ def _avg(values: Iterable[Optional[float]]) -> Optional[float]:
 
 def _round(value: Optional[float]) -> Optional[int]:
     return None if value is None else int(round(value))
+
+
+def prompting_penalty(probes: int, per: int = 5, cap: int = 15) -> int:
+    """Points taken off a question's technical / problem-solving score for the probing follow-ups it needed."""
+    return min(cap, per * max(0, int(probes or 0)))
+
+
+def penalised(scores: dict, penalty: int) -> dict:
+    """The scores with the penalty applied to technical and problemSolving (None stays None, never below 0)."""
+    out = dict(scores or {})
+    for key in ("technical", "problemSolving"):
+        if out.get(key) is not None:
+            out[key] = max(0, out[key] - penalty)
+    return out
 
 
 def answer_communication(answer: dict) -> float:
