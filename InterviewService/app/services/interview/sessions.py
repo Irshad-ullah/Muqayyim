@@ -148,7 +148,7 @@ def public_turn(turn: dict) -> dict:
     return {"t": turn["t"], "kind": turn["kind"], "prompt": turn["prompt"], "timeLimitSec": turn["timeLimitSec"],
             "startedAt": _aware(turn.get("startedAt")), "remainingSec": None if a else remaining_sec(turn),
             "answer": ({k: a.get(k) for k in ("text", "source", "skipped", "durationSec", "timeExceeded", "nonAnswer",
-                                              "dontKnow", "clarifyRequest")}
+                                              "dontKnow", "clarifyRequest", "wpm", "fillerCount")}
                        if a else None)}
 
 
@@ -188,7 +188,7 @@ def public_view(doc: dict) -> dict:
         "status": doc["status"], "createdAt": _aware(doc["createdAt"]), "completedAt": _aware(doc.get("completedAt")),
         "questions": [public_question(q, completed) for q in doc["questions"]],
         "current": current_turn(doc) if doc["status"] == "in_progress" else None,
-        "overall": doc.get("overall"), "report": doc.get("report"),
+        "overall": doc.get("overall"), "speech": doc.get("speech") if completed else None, "report": doc.get("report"),
         "limits": {"timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
                    "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS},
         "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE},
@@ -338,11 +338,8 @@ def _turn(doc: dict, idx: int, t: int) -> tuple:
     return q, q["turns"][t]
 
 
-async def start_turn(db, user_id: str, session_id: str, idx: int, t: int) -> dict:
-    """Starts the turn's clock (once) → {question, turn (with remainingSec), serverTime}. A question that is not
-    written yet (the one before ended without an evaluation) is written first (interview_next_question)."""
-    doc = await _own(db, user_id, session_id)
-    _open(doc)
+async def _ensure_written(db, doc: dict, idx: int, t: int, user_id: str) -> None:
+    """A question that is not written yet (the one before ended without an evaluation) is written first."""
     if 0 <= idx < len(doc["questions"]) and current_turn(doc) == {"qIdx": idx, "turn": t} and t == 0 \
             and not doc["questions"][idx].get("text"):
         try:
@@ -351,6 +348,23 @@ async def start_turn(db, user_id: str, session_id: str, idx: int, t: int) -> dic
             logger.warning("interview next question failed session=%s q=%d code=%s", doc["_id"], idx, exc.code)
             raise _llm_error(exc)
         await db[SESSIONS].update_one({"_id": doc["_id"]}, {"$set": {f"questions.{idx}": doc["questions"][idx]}})
+
+
+async def prepare_turn(db, user_id: str, session_id: str, idx: int, t: int) -> dict:
+    """The current turn WITHOUT starting its clock (video mode: the interviewer speaks it first) → {question, turn}."""
+    doc = await _own(db, user_id, session_id)
+    _open(doc)
+    await _ensure_written(db, doc, idx, t, user_id)
+    q, turn = _turn(doc, idx, t)
+    return {"question": public_question(q), "turn": public_turn(turn), "serverTime": now()}
+
+
+async def start_turn(db, user_id: str, session_id: str, idx: int, t: int) -> dict:
+    """Starts the turn's clock (once) → {question, turn (with remainingSec), serverTime}. A question that is not
+    written yet (the one before ended without an evaluation) is written first (interview_next_question)."""
+    doc = await _own(db, user_id, session_id)
+    _open(doc)
+    await _ensure_written(db, doc, idx, t, user_id)
     q, turn = _turn(doc, idx, t)
     if not turn.get("startedAt"):
         await db[SESSIONS].update_one({"_id": doc["_id"], f"questions.{idx}.turns.{t}.startedAt": None},
@@ -411,6 +425,11 @@ def _state(q: dict) -> dict:
             "curiosityAsked": bool(q.get("curiosityAsked")), "topicTimeLeftSec": max(0, topic_time_left(q)),
             "alreadyAddressed": list((q.get("evaluation") or {}).get("coveredPoints") or []),
             "askedOnThisQuestion": [t["prompt"] for t in q["turns"] if t["kind"] != "main"]}
+
+
+def recent_transitions(doc: dict, n: int = 3) -> List[str]:
+    """The interview's last n transitions (the model varies how it starts the next one)."""
+    return _used_transitions(doc)[-n:]
 
 
 def _used_transitions(doc: dict) -> List[str]:
@@ -531,6 +550,8 @@ async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text:
     skipped = bool(skipped) or not text
     turn["answer"] = {"text": "" if skipped else text, "source": source, "skipped": skipped,
                       "durationSec": round(duration, 1), "timeExceeded": elapsed > turn["timeLimitSec"] + cfg.GRACE_SEC}
+    if source == "speech" and not skipped:  # delivery metrics of this spoken answer
+        turn["answer"].update({"wpm": scoring.wpm(text, duration), "fillerCount": scoring.filler_count(text)})
     next_idx = idx + 1 if idx + 1 < len(doc["questions"]) else None
     error, kind = None, "skip"
     if skipped:  # no LLM call; the next question is written when it is started
@@ -569,7 +590,7 @@ async def _evaluate(doc: dict, q: dict, turn: dict, source: str, next_idx: Optio
     evaluation, else one interview_next_question call. Raises LLMError."""
     answers = _real_answers(q)
     ictx = interview_context(doc, next_idx)
-    state = _state(q)
+    state = {**_state(q), "recentTransitions": recent_transitions(doc)}
     probes = [t["prompt"] for t in q["turns"] if t["kind"] in ("followup", "scaffold")]
     if len(answers) == 1 and not probes:
         ev, ref, salvaged = await generation.evaluate(ictx, q, answers[0], source, state, user_id)
@@ -656,9 +677,13 @@ async def complete(db, user_id: str, session_id: str) -> dict:
         if not q.get("transition"):
             q["transition"] = pick_transition(doc, q.get("lastTransition"))
     totals = scoring.overall(doc["questions"], [_scoring_entry(q) for q in doc["questions"]], doc["mode"])
+    spoken = [t["answer"] for q in doc["questions"] for t in q["turns"]
+              if _real(t.get("answer")) and t["answer"]["source"] == "speech"]
+    doc["speech"] = scoring.pace(spoken)  # the overall pace over every spoken answer (None without speech)
     done = await db[SESSIONS].find_one_and_update(
         {"_id": doc["_id"], "status": "in_progress"},
-        {"$set": {"questions": doc["questions"], "overall": totals, "status": "completed", "completedAt": now()}},
+        {"$set": {"questions": doc["questions"], "overall": totals, "speech": doc["speech"], "status": "completed",
+                  "completedAt": now()}},
         return_document=True)
     if not done:
         raise InterviewError(409, "INTERVIEW_COMPLETED", "This interview is already completed.")

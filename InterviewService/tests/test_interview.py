@@ -459,7 +459,8 @@ async def test_full_text_flow_good_answers_move_on_with_distinct_transitions(env
     assert data_section(prompt, "used_transitions") == transitions[:6]
     assert data_section(prompt, "state") == {"followUpsAsked": 0, "rephrasesSoFar": 0, "clarificationAsked": False,
                                              "scaffoldAsked": False, "curiosityAsked": False, "topicTimeLeftSec": 180,
-                                             "alreadyAddressed": [], "askedOnThisQuestion": []}
+                                             "alreadyAddressed": [], "askedOnThisQuestion": [],
+                                             "recentTransitions": transitions[3:6]}  # the last 3: vary how to start
     env.provider.push(smart)
     done = (await env.call("POST", f"/api/interview/sessions/{sid}/complete")).json()["data"]
     assert done["overall"] == {"technical": 60, "communication": 80, "problemSolving": 60, "confidence": None, "total": 67}
@@ -1035,3 +1036,61 @@ def test_prompt_rules_notes_only_stricter_coverage_and_debrief():
     report = prompts.load("interview_report")
     assert report.version == "5" and "interviewer's debrief" in report.template
     assert "Do not count follow-ups" in report.template and "what to practise" in report.template
+
+
+# ── video mode: speech answers, prepare (the interviewer speaks first), transition variety ─────────────
+async def test_prepare_returns_the_turn_without_starting_its_clock_and_writes_a_question_lazily(env):
+    data = await new_interview(env, mode="video")
+    sid = data["id"]
+    prepared = (await env.call("POST", f"/api/interview/sessions/{sid}/questions/0/turns/0/prepare")).json()["data"]
+    assert prepared["turn"]["startedAt"] is None and prepared["turn"]["remainingSec"] is None
+    assert prepared["question"]["text"] == data["questions"][0]["text"]
+    env.now.advance(20)  # the interviewer speaks; the clock has not started
+    started = (await start(env, sid, 0)).json()["data"]["turn"]
+    assert started["remainingSec"] == 120
+    await answer(env, sid, 0, "", skipped=True)  # → question 2 is written when it is prepared
+    env.provider.push(smart)
+    nxt = (await env.call("POST", f"/api/interview/sessions/{sid}/questions/1/turns/0/prepare")).json()["data"]
+    assert nxt["question"]["text"] and nxt["turn"]["startedAt"] is None
+    wrong = await env.call("POST", f"/api/interview/sessions/{sid}/questions/3/turns/0/prepare")
+    assert wrong.status_code in (404, 409)
+
+
+async def test_speech_answers_get_delivery_metrics_and_the_speech_scoring_path(env):
+    data = await new_interview(env, mode="video")
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.now.advance(60)
+    env.provider.push(smart)
+    spoken = "um so I built the cache " + "word " * 114  # 120 words incl. 2 fillers in 60 s
+    await answer(env, sid, 0, spoken, source="speech", durationSec=60)
+    turn = (await env.call("GET", f"/api/interview/sessions/{sid}")).json()["data"]["questions"][0]["turns"][0]["answer"]
+    assert (turn["source"], turn["wpm"], turn["fillerCount"]) == ("speech", 120, 2)
+    await start(env, sid, 1)
+    env.now.advance(30)
+    env.provider.push(smart)  # typed in a video interview: scored as text (confidence must be null for it)
+    await answer(env, sid, 1, source="text")
+    assert "The answers were typed" in env.provider.requests[-1].prompt
+    typed_turn = (await env.call("GET", f"/api/interview/sessions/{sid}")).json()["data"]["questions"][1]["turns"][0]["answer"]
+    assert typed_turn["wpm"] is None and typed_turn["fillerCount"] is None
+    env.provider.push(smart)
+    done = (await env.call("POST", f"/api/interview/sessions/{sid}/complete")).json()["data"]
+    assert done["speech"] == {"wpm": 120, "words": 120, "seconds": 60.0, "fillerCount": 2}
+    q0 = done["questions"][0]["evaluation"]
+    assert q0["wpm"] == 120 and q0["scores"]["confidence"] == 70  # the speech path (confidence from the model)
+    assert done["overall"]["confidence"] is not None  # 70 % model confidence + 30 % fluency
+    assert done["questions"][1]["evaluation"]["scores"]["confidence"] is None
+
+
+def test_a_video_interview_without_any_spoken_answer_has_no_confidence():
+    qs = [{"idx": 0, "category": "technical"}]
+    typed = [{"qIdx": 0, "source": "text", "text": "a " * 30, "skipped": False, "scores": {"technical": 70, "clarity": 60}}]
+    assert scoring.overall(qs, typed, "video")["confidence"] is None
+    assert scoring.pace([]) is None
+    assert scoring.pace([{"text": "um one two three", "durationSec": 2}]) == {"wpm": 120, "words": 4, "seconds": 2, "fillerCount": 1}
+
+
+def test_transition_variety_rule_in_the_evaluation_prompts():
+    for name, version in (("interview_answer_eval", "8"), ("interview_followup_eval", "7")):
+        p = prompts.load(name)
+        assert p.version == version and "STATE.recentTransitions" in p.template and '"Okay." / "Thanks." / "Right."' in p.template

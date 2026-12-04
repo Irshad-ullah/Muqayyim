@@ -4,12 +4,12 @@ The LLM calls of the mock interview (Module 8), through the copied LLM client (i
 - plan(role, difficulty, avoid, user_id)          interview_questions@v6: the 7-slot plan (category + topic) and only
                                                   question 1 in full; no cache, temperature 0.6
 - evaluate(ictx, question, answer_text, source, state, user_id)
-                                                  interview_answer_eval@v7: answerType (good / partial / off_topic /
+                                                  interview_answer_eval@v8: answerType (good / partial / off_topic /
                                                   dont_know / clarify_request / non_answer), scores, the next
                                                   interviewer move (followUp + basedOn), transition, note,
                                                   nextQuestion; no cache, temperature 0.2
 - evaluate_followup(ictx, question, answers, followups_asked, source, state, user_id)
-                                                  interview_followup_eval@v6: ONE combined evaluation of all the real
+                                                  interview_followup_eval@v7: ONE combined evaluation of all the real
                                                   answers to the question (same fields)
 
 state (the conversation on this question): {followUpsAsked, rephrasesSoFar, clarificationAsked, scaffoldAsked,

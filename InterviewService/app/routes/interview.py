@@ -13,6 +13,9 @@
   GET    /sessions                               history (newest first)
   GET    /sessions/{id}                          one interview (owner only)
   DELETE /sessions/{id}
+  POST   /sessions/{id}/questions/{idx}/turns/{t}/prepare
+                                                 the CURRENT turn without starting its clock (video mode: the
+                                                 interviewer speaks it first; a not yet written question is written)
   POST   /sessions/{id}/questions/{idx}/turns/{t}/start
                                                  starts the CURRENT turn's clock (once) → { question, turn
                                                  (remainingSec), serverTime }; turn 0 = the main question, then the
@@ -128,6 +131,11 @@ async def delete_session(session_id: str, user: dict = Depends(require_ai_consen
         await sessions.delete(db, user["user_id"], session_id)
         return {"deleted": True}
     return await _run(go)
+
+
+@router.post("/sessions/{session_id}/questions/{idx}/turns/{t}/prepare")
+async def prepare_turn(session_id: str, idx: int, t: int, user: dict = Depends(require_ai_consent)):
+    return await _run(lambda db: sessions.prepare_turn(db, user["user_id"], session_id, idx, t))
 
 
 @router.post("/sessions/{session_id}/questions/{idx}/turns/{t}/start")

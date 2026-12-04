@@ -88,6 +88,16 @@ def _round(value: Optional[float]) -> Optional[int]:
     return None if value is None else int(round(value))
 
 
+def pace(answers: List[dict]) -> Optional[dict]:
+    """The overall speaking pace over spoken answers [{text, durationSec}]: {wpm, fillerCount, words, seconds}."""
+    words = sum(word_count(a.get("text")) for a in answers)
+    seconds = sum(a.get("durationSec") or 0 for a in answers)
+    if not answers or not words:
+        return None
+    return {"wpm": wpm(" ".join(a.get("text") or "" for a in answers), seconds), "words": words,
+            "seconds": round(seconds, 1), "fillerCount": sum(filler_count(a.get("text")) for a in answers)}
+
+
 def prompting_penalty(probes: int, per: int = 5, cap: int = 15) -> int:
     """Points taken off a question's technical / problem-solving score for the probing follow-ups it needed."""
     return min(cap, per * max(0, int(probes or 0)))
@@ -135,7 +145,8 @@ def overall(questions: List[dict], answers: List[dict], mode: str) -> dict:
         fillers = sum(a.get("fillerCount") or 0 for a in spoken)
         skipped = sum(1 for q in questions if (by_idx.get(q["idx"]) or {"skipped": True}).get("skipped"))
         fluency = max(0.0, 100 - filler_penalty(fillers, words) - 100 * skipped / max(1, len(questions)))
-        confidence = 0.7 * (llm_conf or 0) + 0.3 * fluency if spoken else 0.3 * fluency
+        # no spoken answer at all (every answer typed in a video interview) → confidence is not measured
+        confidence = 0.7 * (llm_conf or 0) + 0.3 * fluency if spoken else None
 
     result = {
         "technical": _round(_avg(tech)),
