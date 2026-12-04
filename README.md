@@ -138,9 +138,10 @@ are the reference for every variable (each one is commented):
 
 | File | Key values to set |
 |---|---|
-| `CoreServices/.env` | `MONGODB_URL`, `CORE_DB_NAME=core_db`, `JWT_SECRET` (must match AIServices), `INTERNAL_API_KEY` (must match AIServices), `EMAIL_USER`, `EMAIL_PASSWORD`, optional `GITHUB_TOKEN` |
+| `CoreServices/.env` | `MONGODB_URL`, `CORE_DB_NAME=core_db`, `JWT_SECRET` (must match AIServices), `INTERNAL_API_KEY` (must match AIServices), `EMAIL_USER`, `EMAIL_PASSWORD`, optional `GITHUB_TOKEN`, `INTERVIEW_SERVICE_URL=http://127.0.0.1:8100` |
 | `AIServices/backend/.env` | `MONGODB_URL`, `AI_DB_NAME=ai_db`, `JWT_SECRET`, `INTERNAL_API_KEY`, `CORE_SERVICE_URL=http://localhost:3000`, `AUTH_CACHE_TTL_SECONDS` |
-| `API Gateway/.env` | `AUTH_SERVICE_URL=http://localhost:3000`, `CV_SERVICE_URL=http://localhost:8000`, `FRONTEND_URL=http://localhost:5174`, rate-limit / size / timeout settings (defaults are fine) |
+| `API Gateway/.env` | `AUTH_SERVICE_URL=http://localhost:3000`, `CV_SERVICE_URL=http://localhost:8000`, `INTERVIEW_SERVICE_URL=http://127.0.0.1:8100`, `FRONTEND_URL=http://localhost:5174`, rate-limit / size / timeout settings (defaults are fine) |
+| `InterviewService/.env` | `MONGODB_URL`, `INTERVIEW_DB_NAME=interview_db`, `JWT_SECRET` (same as CoreServices), `INTERNAL_API_KEY` (same as CoreServices), `CORE_URL=http://localhost:3000`, `GEMINI_API_KEY_INTERVIEW` (a key from a separate Google project), `LLM_RPM` |
 | `CoreServices/frontend/.env` | `VITE_API_BASE_URL=http://localhost:8080` (the frontend talks only to the gateway) |
 
 Generate secrets with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
@@ -157,11 +158,21 @@ pip install -r requirements.txt
 python -m spacy download en_core_web_sm
 ```
 
+**InterviewService** (FastAPI, port 8100, database `interview_db`; the Mock Interview module). It uses its own venv's
+python explicitly, so no venv needs to be activated:
+
+```powershell
+cd InterviewService
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+copy .env.example .env
+```
+
 ---
 
 ## Running the Project
 
-Four terminals are needed.
+Five terminals are needed.
 
 **Terminal 1 — CoreServices backend**
 ```powershell
@@ -179,7 +190,15 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 # INFO: Uvicorn running on http://0.0.0.0:8000
 ```
 
-**Terminal 3 — API Gateway**
+**Terminal 3 — InterviewService (Mock Interview)**
+```powershell
+cd InterviewService
+.\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
+# Health check: http://127.0.0.1:8100/health
+# Tests: .\venv\Scripts\python.exe -m pytest   (live Gemini test: .\venv\Scripts\python.exe -m pytest -m llm_live)
+```
+
+**Terminal 4 — API Gateway**
 ```powershell
 cd "API Gateway"
 npm install
@@ -187,7 +206,7 @@ npm start
 # 🌐  MUQAYYIM API Gateway  →  http://localhost:8080
 ```
 
-**Terminal 4 — Unified Frontend**
+**Terminal 5 — Unified Frontend**
 ```powershell
 cd CoreServices\frontend
 npm install
@@ -208,6 +227,7 @@ Open **http://localhost:5174** in your browser.
 | CoreServices API | http://localhost:3000 |
 | AIServices API | http://localhost:8000 |
 | AIServices API Docs | http://localhost:8000/docs |
+| InterviewService API | http://127.0.0.1:8100 (health: http://127.0.0.1:8100/health) |
 
 ---
 
