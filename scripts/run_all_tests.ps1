@@ -1,5 +1,5 @@
 # Run every Muqayyim test suite and record the run (docs/testing/).
-# Usage (repo root):  .\scripts\run_all_tests.ps1            all suites
+# Usage (repo root):  .\scripts\run_all_tests.ps1            all suites (ai, ai-slow, interview, core, gateway, frontend)
 #                     .\scripts\run_all_tests.ps1 -Only ai,core
 # Exit code: 0 when every suite passed (expected xfails are not failures), else 1.
 param([string]$Only = "")

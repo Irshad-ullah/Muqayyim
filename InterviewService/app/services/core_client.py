@@ -68,3 +68,28 @@ async def get_interview_roles(user_id: str, role_id: str | None = None) -> list:
         logger.warning("Interview-roles lookup at CoreServices failed: HTTP %s code=%s", response.status_code, code)
         raise CoreUnavailable(f"HTTP {response.status_code}", code=code)
     return list(response.json().get("data") or [])
+
+
+# Copied from AIServices/backend/app/services/core_client.py send_alert (2026-12-04); local change: service "interview".
+async def send_alert(entry: dict) -> bool:
+    """Ask CoreServices to email admins about a critical error. Never raises;
+    failures go to the console only (no error-log entry, to avoid loops)."""
+    url = f"{settings.CORE_URL.rstrip('/')}/internal/alerts"
+    payload = {
+        "service": "interview",
+        "module": entry.get("module"),
+        "errorType": entry.get("errorType"),
+        "message": entry.get("message"),
+        "requestId": entry.get("requestId"),
+        "timestamp": entry["timestamp"].isoformat() if hasattr(entry.get("timestamp"), "isoformat") else None,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0)) as client:
+            response = await client.post(url, json=payload, headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
+        if response.status_code >= 400:
+            logger.error("CoreServices rejected critical alert (%s): HTTP %s", entry.get("errorType"), response.status_code)
+            return False
+        return True
+    except httpx.HTTPError as exc:
+        logger.error("Could not send critical alert to CoreServices (%s): %s", entry.get("errorType"), type(exc).__name__)
+        return False

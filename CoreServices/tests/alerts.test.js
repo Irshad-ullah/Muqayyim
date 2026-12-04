@@ -97,4 +97,10 @@ describe('POST /internal/alerts (from AIServices)', () => {
     expect(mail.sendEmailRaw).toHaveBeenCalledTimes(1);
     expect(mail.sendEmailRaw.mock.calls[0][2]).not.toContain('tok999secret');
   });
+
+  test('InterviewService (Module 8) may send alerts too', async () => {
+    const res = await send({ service: 'interview', module: 'unhandled', errorType: 'ServerSelectionTimeoutError', message: 'db down' });
+    expect([res.status, res.body.result]).toEqual([202, 'sent']);
+    expect(mail.sendEmailRaw.mock.calls.at(-1)[1]).toMatch('Critical error in interview');
+  });
 });

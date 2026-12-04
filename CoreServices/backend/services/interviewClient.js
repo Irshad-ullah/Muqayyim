@@ -26,3 +26,38 @@ export const deleteUserInterviews = (userId) => {
 export const flushInterviewDeletes = async () => {
   while (pending.size) await Promise.allSettled([...pending]);
 };
+
+// ── Error-log endpoints (Module 10 admin log view; Module 8 Phase 6) ──────────
+// InterviewService keeps its own error_logs (service "interview"); same contract as AIServices' /internal/logs.
+// Each returns { ok: true, data } or { ok: false } when InterviewService is unreachable.
+const logsClient = axios.create({ timeout: 5000 });
+const internalHeaders = () => ({ 'X-Internal-Key': process.env.INTERNAL_API_KEY || '' });
+
+const logsCall = async (operation, request, req) => {
+  try {
+    const { data } = await request();
+    return { ok: true, data };
+  } catch (error) {
+    if (error.response?.status === 404) return { ok: true, data: null, notFound: true };
+    logError({ level: 'warning', module: 'internal-client',
+      errorType: error.response ? `INTERVIEW_HTTP_${error.response.status}` : error.code || 'INTERVIEW_UNAVAILABLE',
+      message: `InterviewService ${operation} failed: ${error.response?.status || error.code || 'unreachable'}`, req });
+    return { ok: false };
+  }
+};
+
+export const listInterviewErrorLogs = (params, req) =>
+  logsCall('error-log list', () => logsClient.get(`${baseURL()}/internal/logs/errors`, { params, headers: internalHeaders() }), req);
+
+export const getInterviewErrorLog = (id, req) =>
+  logsCall('error-log detail', () => logsClient.get(`${baseURL()}/internal/logs/errors/${encodeURIComponent(id)}`,
+    { headers: internalHeaders() }), req);
+
+export const acknowledgeInterviewErrorLog = (id, acknowledgedBy, req) =>
+  logsCall('error-log acknowledge', () => logsClient.patch(
+    `${baseURL()}/internal/logs/errors/${encodeURIComponent(id)}/acknowledge`, { acknowledgedBy }, { headers: internalHeaders() },
+  ), req);
+
+export const getInterviewLogSummary = (since, req) =>
+  logsCall('error-log summary', () => logsClient.get(`${baseURL()}/internal/logs/summary`,
+    { params: { since }, headers: internalHeaders() }), req);

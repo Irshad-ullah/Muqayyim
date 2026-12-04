@@ -3,6 +3,7 @@
 import logging
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo import ASCENDING, DESCENDING
 
 from app.config.settings import settings
 
@@ -39,6 +40,35 @@ async def create_indexes(db) -> None:
     from app.services.interview.sessions import ensure_indexes as ensure_session_indexes
 
     await ensure_session_indexes(db)  # interview_sessions
+    await ensure_log_indexes(db)  # error_logs (Module 10 admin view)
+
+
+# Copied from AIServices/backend/app/config/database.py (ensure_ttl_index, ensure_log_indexes; 2026-12-04).
+TTL_INDEX = "timestamp_ttl"
+
+
+async def ensure_ttl_index(db, collection: str, days: int | None = None) -> int:
+    """Create (or update in place via collMod) the TTL index for log retention."""
+    seconds = int(days if days is not None else settings.LOG_RETENTION_DAYS) * 24 * 60 * 60
+    if collection not in await db.list_collection_names():
+        await db.create_collection(collection)
+    indexes = await db[collection].index_information()
+    current = indexes.get(TTL_INDEX)
+    if current is None:
+        await db[collection].create_index([("timestamp", ASCENDING)], name=TTL_INDEX, expireAfterSeconds=seconds)
+    elif current.get("expireAfterSeconds") != seconds:
+        await db.command({"collMod": collection, "index": {"name": TTL_INDEX, "expireAfterSeconds": seconds}})
+    return seconds
+
+
+async def ensure_log_indexes(db) -> None:
+    logs = db["error_logs"]
+    await logs.create_index([("timestamp", DESCENDING)], name="timestamp_-1")
+    await logs.create_index(
+        [("service", ASCENDING), ("level", ASCENDING), ("timestamp", DESCENDING)],
+        name="service_1_level_1_timestamp_-1",
+    )
+    await ensure_ttl_index(db, "error_logs")
 
 
 def get_database() -> AsyncIOMotorDatabase | None:

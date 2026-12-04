@@ -37,7 +37,7 @@ non_answer) and decides the next move (probe with a quoted `basedOn`, redirect, 
 rephrase); code only enforces output guarantees (schema, no URLs, lengths, no expected point quoted, the quote is
 real, no transition reused), a topic time budget (4 / 6 min) and a hidden cap of 5 follow-ups. Input without letters
 is treated as empty (no AI call). 120 s per main question + 15 s grace, one in progress, expired after 2 hours.
-`INTERVIEW_LIMITS_ENABLED` (default false) turns on 3 interviews per Asia/Karachi day and the per-user daily AI quota
+`INTERVIEW_LIMITS_ENABLED` (default true) turns on 3 interviews per Asia/Karachi day and the per-user daily AI quota
 (`INTERVIEW_USER_DAILY_QUOTA`); `INTERVIEW_BLOCK_PASTE` (default false). Prompts: `interview_questions@v5`,
 `interview_answer_eval@v5` / `interview_followup_eval@v4`, `interview_next_question@v2`, `interview_report@v4`. Scoring in
 `app/services/interview/scoring.py` (pure functions; formulas in its docstring). Expected points are never returned
@@ -76,7 +76,7 @@ CoreServices down with no cache → 503 `AUTH_UNAVAILABLE`). `require_ai_consent
 
 `app/services/llm/` is copied from `AIServices/backend/app/services/llm/` (each file says so in its first line; keep in
 sync manually). One key profile, `interview`; a missing key → 503 `INTERVIEW_KEY_MISSING`. `llm_limits`, `llm_cache`
-and `llm_usage` live in `interview_db`. Per-user daily quota: `INTERVIEW_USER_DAILY_QUOTA` (25).
+and `llm_usage` live in `interview_db`. Per-user daily quota: `INTERVIEW_USER_DAILY_QUOTA` (276 = 3 × 92, the worst case of one interview).
 
 ## Tests
 

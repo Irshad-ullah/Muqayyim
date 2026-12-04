@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run every Muqayyim test suite and record the run (docs/testing/).
-# Usage (repo root, Git Bash):  scripts/run_all_tests.sh            all suites
+# Usage (repo root, Git Bash):  scripts/run_all_tests.sh            all suites (ai, ai-slow, interview, core, gateway, frontend)
 #                               scripts/run_all_tests.sh --only ai,core
 # Exit code: 0 when every suite passed (expected xfails are not failures), else 1.
 set -u

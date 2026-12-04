@@ -13,7 +13,7 @@ The one input rule in code: an answer with no letters at all (has_letters) is tr
 """
 
 import re
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Literal, LiteralString, Optional, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -265,10 +265,11 @@ class TurnEvaluation(AnswerEvaluation):
         if self.followUp:
             problem = follow_up_problem(self.followUp, self.basedOn, self.answerType, ctx)
             if problem:
-                raise PydanticCustomError(problem, "the follow-up question is not acceptable")
+                # the check name is one of the fixed names in follow_up_problem (cast for the type checker only)
+                raise PydanticCustomError(cast(LiteralString, problem), "the follow-up question is not acceptable")
         problem = transition_problem(self.transition, ctx)
         if problem:
-            raise PydanticCustomError(problem, "the transition is not acceptable")
+            raise PydanticCustomError(cast(LiteralString, problem), "the transition is not acceptable")
         return self
 
 

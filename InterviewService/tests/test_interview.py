@@ -254,7 +254,7 @@ async def test_roles_lists_the_selected_careers_from_core(env, monkeypatch):
     assert res.status_code == 200
     data = res.json()["data"]
     assert [r["roleId"] for r in data["roles"]] == [WEB, CLOUD] and data["roles"][0]["requirements"] == ["JavaScript", "React", "SQL"]
-    assert data["questionCount"] == 7 and "maxFollowUps" not in data and data["limitsEnabled"] is False
+    assert data["questionCount"] == 7 and "maxFollowUps" not in data and data["limitsEnabled"] is settings.INTERVIEW_LIMITS_ENABLED
     assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": False}
     monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", True)
     assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": True}
@@ -310,6 +310,20 @@ async def test_with_limits_on_the_daily_limit_and_user_quota_apply(env, monkeypa
     env.now.advance(14 * 3600)  # past midnight in Karachi
     assert (await new_interview(env, role=CLOUD))["status"] == "in_progress"
 
+
+
+def test_limits_are_on_by_default_and_the_user_quota_is_3_times_the_worst_case_interview():
+    from pathlib import Path as _Path
+    from app.config import settings as settings_module
+    assert cfg.MAX_INTERVIEWS_PER_DAY == 3 and cfg.TIMEZONE_OFFSET_HOURS == 5  # Asia/Karachi day
+    assert cfg.worst_case_llm_calls() == 1 + 7 * (1 + 5 + 2 + 1 + 1 + 2) + 6 + 1 == 92
+    assert settings_module.DEFAULT_USER_DAILY_QUOTA == 3 * 92 == 276
+    source = _Path(settings_module.__file__).read_text(encoding="utf8")
+    assert 'os.getenv("INTERVIEW_LIMITS_ENABLED", "true")' in source  # the code default (a local .env may override)
+    assert 'os.getenv("INTERVIEW_USER_DAILY_QUOTA", str(DEFAULT_USER_DAILY_QUOTA))' in source
+    example = (_Path(settings_module.__file__).parents[2] / ".env.example").read_text(encoding="utf8")
+    lines = example.splitlines()
+    assert "INTERVIEW_LIMITS_ENABLED=true" in lines and "INTERVIEW_USER_DAILY_QUOTA=276" in lines
 
 # ── datetimes / remaining time ────────────────────────────────────────────────
 async def test_api_datetimes_are_timezone_aware_and_remaining_sec_is_computed_on_the_server(env):
@@ -1293,6 +1307,60 @@ async def test_a_candidate_question_gets_a_brief_reply_then_the_question_again_a
     entry = sessions._scoring_entry(q)
     assert len(entry["deliveryTurns"]) == 1  # questions to the interviewer are not part of Delivery / Language
 
+
+
+async def _three_candidate_questions(env):
+    data = await new_interview(env)
+    sid, text = data["id"], data["questions"][0]["text"]
+    for t, reply in enumerate(("Reply one.", "Reply two.", "Reply three.")):
+        await start(env, sid, 0, turn=t)
+        env.provider.push(typed("candidate_question", follow=reply, covered=0))
+        step = (await answer(env, sid, 0, f"Could you explain part {t}?", turn=t)).json()["data"]
+    return sid, text, step
+
+
+async def test_the_third_candidate_question_gets_stay_with_the_question_without_an_ai_reply(env):
+    sid, text, step = await _three_candidate_questions(env)
+    assert step == {"next": "reply", "prompt": f"{sessions.STAY_WITH_QUESTION} {text}", "qIdx": 0, "turn": 3}
+    assert "Reply three." not in step["prompt"]  # no AI explanation
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    assert q["candidateQuestions"] == 3 and q["stayed"] is True
+
+
+async def test_a_fourth_candidate_question_in_a_row_moves_on_kindly(env):
+    sid, text, _ = await _three_candidate_questions(env)
+    await start(env, sid, 0, turn=3)
+    env.provider.push(typed("candidate_question", follow="Reply four.", covered=0))
+    step = (await answer(env, sid, 0, "And one more question?", turn=3)).json()["data"]
+    assert step["next"] == "question" and step["transition"] == sessions.STAY_MOVE_ON and step["qIdx"] == 1
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    assert q["status"] == "done" and q["evaluation"]["noClearAnswer"] is True and q["evaluation"]["scores"]["technical"] == 0
+
+
+async def test_a_non_answer_after_stay_with_the_question_moves_on_at_once(env):
+    sid, text, _ = await _three_candidate_questions(env)
+    await start(env, sid, 0, turn=3)
+    env.provider.push(typed("non_answer", covered=0))
+    step = (await answer(env, sid, 0, "hmm okay sure", turn=3)).json()["data"]
+    assert step["next"] == "question" and step["transition"] == sessions.STAY_MOVE_ON  # no "could you answer" first
+
+
+async def test_no_letters_after_stay_with_the_question_moves_on_without_an_llm_call(env):
+    sid, text, _ = await _three_candidate_questions(env)
+    await start(env, sid, 0, turn=3)
+    calls = len(env.provider.requests)
+    step = (await answer(env, sid, 0, "...", turn=3)).json()["data"]
+    assert step["next"] == "question" and step["transition"] == sessions.STAY_MOVE_ON
+    assert len(env.provider.requests) == calls
+
+
+async def test_a_real_answer_after_stay_with_the_question_is_evaluated_normally(env):
+    sid, text, _ = await _three_candidate_questions(env)
+    await start(env, sid, 0, turn=3)
+    env.provider.push(smart)
+    await answer(env, sid, 0, SECRET_ANSWER * 2, turn=3)
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    assert q["evaluation"]["noClearAnswer"] is False and "stayed" not in q
 
 async def test_a_mixed_answer_is_answered_and_evaluated_and_replies_never_leak_points(env):
     data = await new_interview(env)

@@ -16,7 +16,9 @@ from app.config.settings import settings
 from app.middleware.auth import register_auth_error_handler
 from app.routes.health import router as health_router
 from app.routes.internal import router as internal_router
+from app.routes.internal_logs import router as internal_logs_router
 from app.routes.interview import router as interview_router
+from app.services.error_logger import is_db_connection_error, log_error, set_request_context
 from app.services.llm.client import get_llm_client
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -49,6 +51,7 @@ async def request_id_middleware(request: Request, call_next):
     incoming = request.headers.get("x-request-id")
     request_id = incoming if incoming and _VALID_REQUEST_ID.match(incoming) else str(uuid.uuid4())
     request.state.request_id = request_id
+    set_request_context(request_id=request_id, method=request.method, path=request.url.path)  # for error-log entries
     response = await call_next(request)
     response.headers["X-Request-Id"] = request_id
     return response
@@ -57,11 +60,17 @@ async def request_id_middleware(request: Request, call_next):
 register_auth_error_handler(app)
 
 
-# Global exception handler: log the type only, then a clean 500 with a reference request id.
+# Global exception handler: log the type only, then a clean 500 with a reference request id. The Admin Panel error log
+# (Module 10) gets the type, the stack frames and the request id/method/path — never the exception text, the body or
+# the user (an exception message could quote an answer).
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
     logger.error("Unhandled exception (%s) rid=%s", type(exc).__name__, request_id)
+    task = log_error(level="critical" if is_db_connection_error(exc) else "error", module="unhandled", exc=exc,
+                     message=f"Unhandled exception ({type(exc).__name__})", status_code=500, request_id=request_id,
+                     method=request.method, path=request.url.path)
+    del task  # fire-and-forget
     return JSONResponse(status_code=500, headers={"X-Request-Id": request_id},
                         content={"success": False, "code": "INTERNAL_ERROR",
                                  "message": f"Something went wrong. Reference: {request_id}", "requestId": request_id})
@@ -70,6 +79,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(health_router)
 app.include_router(interview_router)
 app.include_router(internal_router)  # X-Internal-Key; blocked at the gateway
+app.include_router(internal_logs_router)  # /internal/logs for the Core admin log view (X-Internal-Key)
 
 
 if __name__ == "__main__":

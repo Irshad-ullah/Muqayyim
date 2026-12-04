@@ -1533,3 +1533,56 @@ backend change (every field needed was already returned).
   `RoleAssessment.spec.jsx` (the new preparing text; "Take skill quiz" → full quiz, "Practice this skill" → practice
   with `fromAttemptId`), `quizRules.test.js` (`practiceStart`).
 
+## Module 8 — AI mock interview: InterviewService, text and video modes, scoring, wrap-up (recorded)
+
+**Date:** 2026-12-04 (commit dates) · branch `feature/module8-interviewservice`, commits `b609a8e`, `271e494`,
+`27fd544`, `784a5d9`, `3ab6aa3`, `6d1801a`, `701ac13`, `2972d58`, `e6068ec`, `13a4589`, `6ce367a`, `67864ba`,
+`999ff28`, `feb8397`, `58b0489` + uncommitted Phase 6 changes on `58b0489` · test run `2026-12-04T220453-58b0489`
+(all suites).
+
+- **Change (summary; details in `docs/modules/module8_interview.md`):** new InterviewService (FastAPI :8100,
+  `interview_db`, own Gemini key, auth via Core auth-state + `aiConsent`); Core `GET /internal/users/:id/interview-roles`
+  (selected careers only), `aiConsent` in auth-state, interviews deleted with the account; gateway `/api/interview`
+  (120 s for long POSTs); frontend text and video modes (spoken interviewer, browser speech-to-text, self-view,
+  on-device MediaPipe), report page. Conversational adaptive interviewer (answer types, grounded follow-ups, rephrase,
+  scaffold, candidate questions, topic time budget, time-up lines); scoring (Technical / Problem-Solving caps and
+  prompting penalty, Communication, Delivery, Presence, Language, Confidence from answered questions only); busy
+  handling (turn budget, `INTERVIEWER_BUSY`, answer saved first, fallback model, 60 s client timeout). Phase 6: errors to
+  the admin error log (service `interview`), daily limits on by default (3 per Asia/Karachi day; per-user quota 276 =
+  3 × 92 worst-case calls), candidate-question cap (3rd → "Let's stay with the question:", 4th in a row or a non-answer
+  → move on), `interview` suite in `scripts/run_all_tests` with its own venv.
+- **Automated tests (all passed):** AI 747 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; **Interview
+  111 passed, 2 deselected** (the `llm_live` tests); Core 365; Gateway 97; frontend 299 (69 node + 230 Vitest).
+- **New test files:**
+  - Interview `tests/test_skeleton.py` — health, request id, auth and live user state, consent, copied LLM client, own key.
+  - Interview `tests/test_interview.py` — plan, roles, limits, conversation and answer types, scoring, Confidence,
+    busy handling, internal routes, privacy of logs.
+  - Interview `tests/test_error_logging.py` — admin error-log entries (unhandled, busy, LLM failures), `/internal/logs`, masking.
+  - Interview `tests/test_interview_live.py` — real Gemini end-to-end and answer-type accuracy (`-m llm_live`, opt-in).
+  - Interview `tests/conftest.py`, `tests/db_fixtures.py` — throwaway `interview_db_test`; no real provider in tests.
+  - Core `interviewRoles.test.js` — selected careers for InterviewService (internal key, filtering, 503 reasons).
+  - GW `interviewRoute.test.js` — proxy, long timeout for session POSTs, `/internal/*` blocked, 502 when down.
+  - FE `pages/interview/Interview.spec.jsx` — setup, room, busy countdown / retries / Save & exit, report.
+  - FE `pages/interview/InterviewVoice.spec.jsx` — video mode: voice, speech answers, self-view, calibration, visual numbers.
+  - FE `pages/interview/InterviewRoomTimezone.spec.jsx` — remaining time from server time across time zones.
+  - FE `pages/interview/interviewRules.test.js`, `pauses.test.js`, `visual/metrics.test.js` — pure rules, pause and visual metrics.
+  - FE `services/interviewService.timeout.spec.js` — 60 s `CLIENT_TIMEOUT`, retry delay from the body.
+- **Changed tests:** Core `internalRoutes.test.js` (`aiConsent` in auth-state), `skillVerification.test.js` (account
+  deletion asks InterviewService; InterviewService down still deletes, failure logged without details),
+  `adminLogs.test.js` (fake InterviewService: merged list, filters forwarded, detail / acknowledge, partial notice, summary
+  counts), `alerts.test.js` (alerts from `interview`); FE `components/embeddings/SkillEmbeddingsCard.spec.jsx` (fake timers
+  instead of real waits, run 5 times: 5/5 passed).
+- **Live tests (`llm_live`, real Gemini, interview key, dedicated test user, `interview_db_test`):** run several times
+  during development; several runs failed with provider overload (503) and timeouts, not with test assertions. The
+  per-run counts and the latest result were not recorded.
+- **Manual checks:** real text and video interviews in the browser (Chrome) during development; individual results not
+  recorded except one: a video interview on 2026-12-04 recomputed from the stored numbers gave Confidence 60 from 3
+  answered questions (per question 59 / 53 / 68) and an overall total of 27, matching the report.
+- **Problems found by testing, with their fixes:** naive datetimes shown 5 hours old in Karachi (Motor `tz_aware`, the
+  timezone spec); attention always 0 % (gaze rule and fragile baseline replaced by per-blendshape change from a
+  calibrated median); an unmapped `LLM_UNAVAILABLE`, an uncapped retry wait and no client timeout caused an endless
+  spinner (busy mapping, turn budget, 60 s timeout); a 200 with an unreadable provider body became a 500 (now a
+  retryable provider error); repeated probe texts in test fixtures were rejected by the new repeat check (unique
+  probes); `mockImplementationOnce` queues leaked between specs (`mockReset`); pytest run at the same time as the live
+  tests wiped the shared `interview_db_test` (never run them together); edit scripts lost escapes (`\n`) and CRLF
+  (re-applied with exact edits).

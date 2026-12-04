@@ -25,8 +25,9 @@ next move —
   needed a scaffold earns at most SCAFFOLD_SCORE_CAP on technical / problem-solving;
 - candidate_question (the candidate asks what a term means / whether that is what is asked) → the model's brief
   reply (≤ 2 sentences, no answer, no expected points) and the question again ("reply" turn; not scored, not a
-  follow-up, at most cfg.MAX_CANDIDATE_QUESTIONS per question); a mixed reply (part answer + question) is also
-  evaluated;
+  follow-up, at most cfg.MAX_CANDIDATE_QUESTIONS per question); a further one gets STAY_WITH_QUESTION + the question
+  again (no reply); right after that, another candidate_question or a non-answer moves on (STAY_MOVE_ON); a mixed
+  reply (part answer + question) is also evaluated;
 - partial / off_topic → the model's probe / redirect; good → move on, or ONE curiosity follow-up.
 Moving on BECAUSE of time (the topic time budget is used up, or the answer timer ran out) uses a polite time-up line
 from TIME_UP_TRANSITIONS (never twice in one interview; after a candidate's question: the reply first).
@@ -62,6 +63,7 @@ from pymongo import ASCENDING, DESCENDING
 from app.config import interview as cfg
 from app.config.settings import settings
 from app.services import core_client
+from app.services.error_logger import log_error
 from app.services.interview import generation, schemas, scoring
 from app.services.llm.errors import LLMError
 
@@ -84,6 +86,7 @@ TIME_UP_TRANSITIONS = (
     "We'll stop here for time and go to the next one.",
 )
 STAY_WITH_QUESTION = "Let's stay with the question:"
+STAY_MOVE_ON = "That's alright — let's move on to the next one."  # after "stay with the question" was not taken up
 NEUTRAL_TRANSITIONS = (DEFAULT_TRANSITION, "Okay, let's move on.", "Thanks — on to the next one.", "Alright, next question.",
                        "Got it. Let's keep going.", "Thanks for that. Let's continue.", "Okay, here's the next one.",
                        "Thanks. Moving on.")
@@ -156,14 +159,33 @@ def busy(retry_after: Optional[int] = None) -> InterviewError:
     return InterviewError(503, "INTERVIEWER_BUSY", BUSY_MESSAGE, retry_after=int(retry_after or 10))
 
 
+# Phase 6: INTERVIEWER_BUSY events in the Admin Panel error log — the cause code and a count only (no session, user or
+# answer). At most one entry per cause per BUSY_LOG_WINDOW_S; it carries the number of events since the last entry.
+BUSY_LOG_WINDOW_S = 60.0
+_busy_counts: dict = {}
+
+
+def report_busy(cause: str) -> None:
+    _busy_counts[cause] = _busy_counts.get(cause, 0) + 1
+    count = _busy_counts[cause]
+    task = log_error(dedupe_key=f"interviewer-busy:{cause}", dedupe_seconds=BUSY_LOG_WINDOW_S, level="warning",
+                     module="interview", error_type="INTERVIEWER_BUSY", status_code=503, stack="",
+                     message=f"Interviewer busy: cause={cause} count={count} (since the last entry)")
+    if task is not None:
+        _busy_counts[cause] = 0
+
+
 def _llm_error(exc: Exception) -> InterviewError:
     """An AI failure as a clean API error — never an unhandled 500: overloaded / rate limited / too slow / over the
     turn budget → 503 INTERVIEWER_BUSY with a retry delay; other LLM errors keep their own code."""
     if isinstance(exc, TimeoutError):
+        report_busy("TURN_BUDGET")
         return busy(5)
     if not isinstance(exc, LLMError):
+        report_busy(f"UNEXPECTED_{type(exc).__name__}"[:60])
         return busy(10)
     if exc.code in BUSY_CODES and (exc.retry_after or 0) <= BUSY_MAX_RETRY_S:
+        report_busy(exc.code)
         return busy(exc.retry_after or (5 if exc.code == "LLM_TIMEOUT" else 10))
     return InterviewError(getattr(exc, "status", 503), exc.code, exc.safe_message, retry_after=exc.retry_after)
 
@@ -534,9 +556,15 @@ def _ask(q: dict, kind: str, prompt: str, limit: int) -> None:
     q["turns"].append(_new_turn(len(q["turns"]), kind, prompt, limit))
 
 
-def _non_answer(doc: dict, q: dict, turn: dict, source: str) -> None:
-    """First non-answer on a question → ask once for a real answer; the second → move on (0 if nothing real was said)."""
+def _non_answer(doc: dict, q: dict, turn: dict, source: str, stayed: Optional[bool] = None) -> None:
+    """First non-answer on a question → ask once for a real answer; the second → move on (0 if nothing real was said).
+    Right after "Let's stay with the question:" → move on kindly at once."""
     turn["answer"]["nonAnswer"] = True
+    if q.pop("stayed", False) if stayed is None else stayed:
+        if not q.get("evaluation"):
+            q["evaluation"] = _zero_evaluation(q, source, no_clear_answer=True)
+        _end(doc, q, STAY_MOVE_ON)
+        return
     if not q.get("clarified"):
         q["clarified"] = True
         _ask(q, "clarify", CLARIFY_PROMPT, turn["timeLimitSec"])
@@ -712,11 +740,12 @@ async def _evaluate(doc: dict, q: dict, turn: dict, source: str, next_idx: Optio
     if ev.answerType == "clarify_request":
         _rephrase(doc, q, turn, source, ev.followUp)
         return
+    stayed = bool(q.pop("stayed", False))  # the last interviewer turn was "Let's stay with the question:"
     if ev.answerType == "candidate_question":
-        await _candidate_question(doc, q, turn, ev, ref, next_idx, ictx, timed_out, user_id)
+        await _candidate_question(doc, q, turn, ev, ref, next_idx, ictx, timed_out, user_id, stayed)
         return
     if ev.answerType == "non_answer":
-        _non_answer(doc, q, turn, source)
+        _non_answer(doc, q, turn, source, stayed)
         return
     if ev.answerType == "dont_know":
         _dont_know(doc, q, turn, source, None if q.get("scaffolded") else ev.followUp, ev.transition)
@@ -737,13 +766,21 @@ async def _evaluate(doc: dict, q: dict, turn: dict, source: str, next_idx: Optio
 
 
 async def _candidate_question(doc: dict, q: dict, turn: dict, ev, ref: str, next_idx: Optional[int], ictx: dict,
-                              timed_out: bool, user_id: str) -> None:
+                              timed_out: bool, user_id: str, stayed: bool = False) -> None:
     """The candidate asked the interviewer: the brief reply, then the question again (a "reply" turn) — or, out of time,
-    the reply followed by a time-up line. A mixed reply (part answer + question) is evaluated too."""
+    the reply followed by a time-up line. After MAX_CANDIDATE_QUESTIONS replies: "Let's stay with the question:" + the
+    question again (no reply); one more right after that moves on. A mixed reply (part answer + question) is evaluated
+    too."""
     if ev.containsAnswer:
         _store(q, ev, ref)
     else:
         turn["answer"]["candidateQuestion"] = True  # not scored: no Language / Delivery from it
+    if stayed:  # a 4th question in a row instead of an answer → move on kindly (no reply)
+        q["candidateQuestions"] = int(q.get("candidateQuestions") or 0) + 1
+        if not q.get("evaluation"):
+            q["evaluation"] = _zero_evaluation(q, turn["answer"]["source"], no_clear_answer=True)
+        await _close(doc, q, ev, ref, next_idx, ictx, STAY_MOVE_ON, user_id)
+        return
     reply = ev.followUp
     if timed_out or topic_time_left(q) <= 0:
         await _close(doc, q, ev, ref, next_idx, ictx, " ".join(x for x in (reply, time_up_line(doc)) if x), user_id)
@@ -751,8 +788,11 @@ async def _candidate_question(doc: dict, q: dict, turn: dict, ev, ref: str, next
     asked = int(q.get("candidateQuestions") or 0)
     q["candidateQuestions"] = asked + 1
     reask = _reask_prompt(q)
-    prompt = f"{reply} {reask}" if reply and asked < cfg.MAX_CANDIDATE_QUESTIONS else f"{STAY_WITH_QUESTION} {reask}"
-    _ask(q, "reply", prompt, _reask_limit(q))
+    if reply and asked < cfg.MAX_CANDIDATE_QUESTIONS:
+        _ask(q, "reply", f"{reply} {reask}", _reask_limit(q))
+        return
+    _ask(q, "reply", f"{STAY_WITH_QUESTION} {reask}", _reask_limit(q))  # no AI explanation
+    q["stayed"] = asked >= cfg.MAX_CANDIDATE_QUESTIONS
 
 
 # ── complete / abandon ──────────────────────────────────────────────────────

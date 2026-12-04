@@ -522,3 +522,19 @@ Result: **PASS** · total time 462 s
 | Frontend node --test + Vitest | ✅ 221 passed (51 node + 170 Vitest), 0 failed | 17.5 s | `node --test: pass 51, fail 0 (0.3s) \| Vitest: 170 passed (170) (17.2s)` |
 
 Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-04 22:04 Pakistan Standard Time · `58b0489` (feature/module8-interviewservice, 28 uncommitted change(s))
+
+Commit: fix(interview): per-turn AI time budget, INTERVIEWER_BUSY handling, answers saved first, fallback model, no endless spinner  
+Result: **PASS** · total time 517 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 747 passed, 0 failed, 1 skipped, 7 deselected | 234.3 s | `747 passed, 1 skipped, 7 deselected in 234.30s (0:03:54)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 751 deselected | 68.6 s | `2 passed, 751 deselected, 2 xfailed in 68.61s (0:01:08)` |
+| InterviewService pytest | ✅ 111 passed, 0 failed, 2 deselected | 36.5 s | `111 passed, 2 deselected in 36.54s` |
+| CoreServices Jest | ✅ 365 passed, 0 failed | 113.4 s | `Tests: 365 passed, 365 total \| Test Suites: 27 passed, 27 total` |
+| API Gateway Jest | ✅ 97 passed, 0 failed | 6.3 s | `Tests: 97 passed, 97 total \| Test Suites: 12 passed, 12 total` |
+| Frontend node --test + Vitest | ✅ 299 passed (69 node + 230 Vitest), 0 failed | 34.8 s | `node --test: pass 69, fail 0 (0.5s) \| Vitest: 230 passed (230) (34.4s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

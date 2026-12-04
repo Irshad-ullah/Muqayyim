@@ -6,7 +6,7 @@ Suites (each in its own process; the suites create and drop their own test
 databases, ai_db_test / core_db_test / interview_db_test, so every run starts fresh):
   ai        AIServices pytest (normal; slow tests deselected by pytest.ini)
   ai-slow   AIServices pytest -m slow (real embedding model; known xfails expected)
-  interview InterviewService pytest (Module 8; its own venv, or the AIServices venv — same pinned stack)
+  interview InterviewService pytest (Module 8; its own venv InterviewService/venv; live LLM tests deselected)
   core      CoreServices Jest
   gateway   API Gateway Jest
   frontend  CoreServices/frontend: node --test, then Vitest
@@ -39,9 +39,8 @@ ROOT = Path(__file__).resolve().parents[1]
 AI = ROOT / "AIServices" / "backend"
 PY = AI / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 INTERVIEW = ROOT / "InterviewService"
-_INTERVIEW_PY = INTERVIEW / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-# InterviewService pins the same package versions as the AIServices venv; use its own venv when it exists.
-INTERVIEW_PY = _INTERVIEW_PY if _INTERVIEW_PY.exists() else PY
+# InterviewService runs with its OWN venv (like AIServices); a missing venv fails the suite (never another venv).
+INTERVIEW_PY = INTERVIEW / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 TESTING = ROOT / "docs" / "testing"
 RUNS = TESTING / "runs"
 LOG_MD = TESTING / "test-runs.md"
@@ -286,10 +285,15 @@ def main() -> int:
         suite = SUITES[name]
         print(f"→ {suite['label']} …", flush=True)
         t = time.perf_counter()
+        python = Path(suite["cmd"][0])
         try:
+            if suite["kind"] == "pytest" and not python.exists():  # its own venv is missing: a failure, no fallback
+                raise FileNotFoundError(str(python.relative_to(ROOT)))
             proc = run(suite["cmd"], suite["cwd"], timeout=60 * 60)
             text = ANSI.sub("", (proc.stdout or "") + "\n" + (proc.stderr or ""))
             code = proc.returncode
+        except FileNotFoundError as missing:
+            text, code = f"venv not found: {missing} (create it first: see the service's README)", -1
         except subprocess.TimeoutExpired:
             text, code = "TIMEOUT after 60 minutes", -1
         wall = time.perf_counter() - t

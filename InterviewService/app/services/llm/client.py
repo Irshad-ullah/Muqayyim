@@ -1,5 +1,6 @@
 # Copied from AIServices/backend/app/services/llm/client.py (2026-12-04); keep in sync manually.
-# Local changes: key-missing rule for the single "interview" profile; Module 8 named checks (marked below).
+# Local changes: key-missing rule for the single "interview" profile; Module 8 named checks (marked below);
+# Phase 6: failures go to the Admin Panel error log (code, provider status, check names only — report_failure).
 """
 The one shared LLM client of the project (12). Features call:
 
@@ -192,6 +193,31 @@ def build_fallback() -> Optional[Provider]:
     return None
 
 
+# Module 8 Phase 6: LLM failures in the Admin Panel error log. Only the feature, prompt version, error code, the
+# provider's HTTP status, attempts and the NAMES of failed checks — never the prompt, the answer or the user.
+FAILURE_LEVEL = {"LLM_INVALID_OUTPUT": "warning", "LLM_RATE_LIMITED": "warning", "LLM_QUOTA_EXCEEDED": "warning",
+                 "LLM_TIMEOUT": "warning", "LLM_UNAVAILABLE": "warning"}
+
+
+def report_failure(feature: str, prompt_ref: str, exc: LLMError, state: dict) -> None:
+    if exc.code == "LLM_DISABLED":
+        return
+    from app.services.error_logger import log_error
+
+    parts = [f"feature={feature}", f"prompt={prompt_ref}", f"code={exc.code}"]
+    if state.get("provider_status"):
+        parts.append(f"providerStatus={state['provider_status']}")
+    if state.get("attempts"):
+        parts.append(f"attempts={state['attempts']}")
+    if state.get("rejected"):
+        parts.append("checks=" + ",".join(state["rejected"]))
+    if state.get("fell_back"):
+        parts.append("fallback=used")
+    log_error(level=FAILURE_LEVEL.get(exc.code, "error"), module="llm", error_type=exc.code,
+              message="LLM call failed: " + " ".join(parts), status_code=getattr(exc, "status", None),
+              stack="")  # no stack: the failure is described by the fields above
+
+
 class LLMClient:
     def __init__(self, provider: Optional[Provider] = None, db=None,
                  sleep: Callable[[float], Any] = asyncio.sleep, jitter: Callable[[], float] = random.random,
@@ -289,6 +315,7 @@ class LLMClient:
             except ProviderTimeout:
                 raise LLMTimeout()
             except ProviderError as exc:
+                state["provider_status"] = exc.status
                 if exc.status == 429:
                     raise LLMRateLimited(retry_after=int(exc.retry_after or 60))
                 raise LLMUnavailable()
@@ -305,6 +332,7 @@ class LLMClient:
             except ProviderTimeout:
                 raise LLMTimeout()
             except ProviderError as exc:
+                state["provider_status"] = exc.status
                 last = attempt == settings.LLM_MAX_RETRIES
                 if not exc.retryable or last:
                     if exc.status == 429:
@@ -329,6 +357,7 @@ class LLMClient:
         except LLMKeyMissing:
             logger.error("llm key missing feature=%s profile=%s variable=%s", feature, profile,
                          key_profiles.key_setting(profile))  # the variable NAME only
+            report_failure(feature, template.ref, LLMKeyMissing(profile), {})
             await self._record(feature, user, template.ref, "key_missing", profile=profile)
             raise
         except LLMDisabled:
@@ -395,6 +424,7 @@ class LLMClient:
             await self._record(feature, user, template.ref, status, state["attempts"], tokens_in, tokens_out,
                                round((time.perf_counter() - started) * 1000), state["rejected"] or None,
                                provider_obj=state.get("provider", provider), profile=profile)
+            report_failure(feature, template.ref, exc, state)
             raise
         latency = round((time.perf_counter() - started) * 1000)
         if state["taken"]:

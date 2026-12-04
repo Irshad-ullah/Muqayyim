@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 
 // jsdom has no layout: give the chart a fixed size.
 vi.mock('recharts', async (importOriginal) => {
@@ -42,7 +42,14 @@ const MAP = {
 };
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+// The retry tests run on fake timers (setTimeout + Date): deterministic, no real waiting.
+const useFakeClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+const advance = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe('Skill embeddings card', () => {
   test('ready: status, count, model, scatter with labels and the closest pairs', async () => {
@@ -86,10 +93,16 @@ describe('Skill embeddings card', () => {
       .mockResolvedValueOnce({ ...READY, status: 'pending' })
       .mockResolvedValue(READY);
     embeddingService.getMySkillMap.mockRejectedValueOnce(err(503, 'EMBEDDINGS_PENDING')).mockResolvedValue(MAP);
+    useFakeClock();
     render(<SkillEmbeddingsCard retryMs={20} />);
-    expect((await screen.findByTestId('embedding-status')).textContent).toBe('Processing');
-    expect((await screen.findByTestId('map-pending')).textContent).toMatch(/being created/);
-    expect(await screen.findByTestId('closest-pairs')).toBeTruthy();
+    await advance(0);
+    expect(screen.getByTestId('embedding-status').textContent).toBe('Processing');
+    expect(screen.getByTestId('map-pending').textContent).toMatch(/being created/);
+    expect(embeddingService.getMySkillMap).toHaveBeenCalledTimes(1);
+    await advance(19);
+    expect(embeddingService.getMySkillMap).toHaveBeenCalledTimes(1); // not before retryMs
+    await advance(1);
+    expect(screen.getByTestId('closest-pairs')).toBeTruthy();
     expect(screen.getByTestId('embedding-status').textContent).toBe('Ready');
     expect(embeddingService.getMySkillMap).toHaveBeenCalledTimes(2);
   });
@@ -97,13 +110,16 @@ describe('Skill embeddings card', () => {
   test('model loading: friendly message; retries stop after the time limit', async () => {
     embeddingService.getMyEmbeddings.mockResolvedValue({ ...READY, status: 'pending' });
     embeddingService.getMySkillMap.mockRejectedValue(err(503, 'MODEL_LOADING'));
+    useFakeClock();
     render(<SkillEmbeddingsCard retryMs={10} maxRetryMs={50} />);
-    expect((await screen.findByTestId('map-pending')).textContent).toMatch(/still starting up/);
-    await new Promise((r) => setTimeout(r, 200));
+    await advance(0);
+    expect(screen.getByTestId('map-pending').textContent).toMatch(/still starting up/);
+    for (let i = 0; i < 20; i += 1) await advance(10); // 200 ms in 10 ms steps
     const calls = embeddingService.getMySkillMap.mock.calls.length;
-    await new Promise((r) => setTimeout(r, 100));
+    await advance(1000);
     expect(embeddingService.getMySkillMap.mock.calls.length).toBe(calls); // stopped
     expect(calls).toBeGreaterThan(1);
+    expect(calls).toBeLessThanOrEqual(7); // about maxRetryMs / retryMs + the first try
   });
 });
 

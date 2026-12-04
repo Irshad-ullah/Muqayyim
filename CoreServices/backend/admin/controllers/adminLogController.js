@@ -4,15 +4,35 @@ import SecurityEvent from '../../models/SecurityEvent.js';
 import { auditLog } from '../utils/auditLog.js';
 import { handleServerError } from '../../utils/serverError.js';
 import { listAiErrorLogs, getAiErrorLog, acknowledgeAiErrorLog, getAiLogSummary } from '../../services/aiServiceClient.js';
+import {
+  listInterviewErrorLogs, getInterviewErrorLog, acknowledgeInterviewErrorLog, getInterviewLogSummary,
+} from '../../services/interviewClient.js';
 
 // Admin views over the error logs of all services (Core and Gateway entries
-// live in core_db; AI entries are fetched from AIServices) and the security
-// events. Stacks are only returned by the detail endpoint.
+// live in core_db; AI and Interview entries are fetched from AIServices and
+// InterviewService over /internal/logs) and the security events. Stacks are
+// only returned by the detail endpoint.
 
 const MAX_LIMIT = 100;
 const MAX_MERGE_DEPTH = 1000; // newest N entries per service considered when merging
-const SERVICES = ['core', 'ai', 'gateway'];
-const AI_UNAVAILABLE_NOTICE = 'AIServices logs are unavailable right now; showing Core and Gateway entries only.';
+const SERVICES = ['core', 'ai', 'gateway', 'interview'];
+const AI_UNAVAILABLE_NOTICE = "AIServices logs are unavailable right now; showing the other services' entries only.";
+const isCoreService = (s) => s === 'core' || s === 'gateway';
+
+// Services whose logs live in their own database (same /internal/logs contract).
+const REMOTES = {
+  ai: {
+    list: listAiErrorLogs, get: getAiErrorLog, acknowledge: acknowledgeAiErrorLog, summary: getAiLogSummary,
+    code: 'AI_LOGS_UNAVAILABLE', notice: AI_UNAVAILABLE_NOTICE,
+  },
+  interview: {
+    list: listInterviewErrorLogs, get: getInterviewErrorLog, acknowledge: acknowledgeInterviewErrorLog,
+    summary: getInterviewLogSummary, code: 'INTERVIEW_LOGS_UNAVAILABLE',
+    notice: "InterviewService logs are unavailable right now; showing the other services' entries only.",
+  },
+};
+const REMOTE_NAMES = Object.keys(REMOTES);
+const noticeFor = (down) => down.map((name) => REMOTES[name].notice).join(' ');
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const toInt = (v, d) => {
@@ -56,8 +76,8 @@ const toRow = (doc) => {
   return { id: String(_id), ...rest };
 };
 
-// Params forwarded to AIServices (same filters, AI paginates itself).
-const aiParams = (f, page, limit) => {
+// Params forwarded to a remote service (same filters, it paginates itself).
+const remoteParams = (f, page, limit) => {
   const p = { page, limit };
   for (const k of ['level', 'module', 'search']) if (f[k]) p[k] = f[k];
   if (f.from) p.from = f.from.toISOString();
@@ -70,13 +90,13 @@ const aiParams = (f, page, limit) => {
 export const listErrorLogs = async (req, res) => {
   try {
     const f = readFilters(req.query);
-    const includeCore = f.service !== 'ai';
-    const includeAi = !f.service || f.service === 'ai';
-    const merging = includeCore && includeAi;
+    const includeCore = !f.service || isCoreService(f.service);
+    const remotes = REMOTE_NAMES.filter((name) => !f.service || f.service === name);
+    const merging = (includeCore ? 1 : 0) + remotes.length > 1;
     const depth = Math.min(f.page * f.limit, MAX_MERGE_DEPTH);
     const skip = (f.page - 1) * f.limit;
 
-    const [core, ai] = await Promise.all([
+    const [core, ...remote] = await Promise.all([
       includeCore
         ? (async () => {
             const q = coreQuery(f);
@@ -87,35 +107,34 @@ export const listErrorLogs = async (req, res) => {
             return { rows: docs.map(toRow), total };
           })()
         : { rows: [], total: 0 },
-      includeAi
-        ? listAiErrorLogs(merging ? aiParams(f, 1, depth) : aiParams(f, f.page, f.limit), req)
-        : { ok: true, data: { data: [], total: 0 } },
+      ...remotes.map((name) =>
+        REMOTES[name].list(merging ? remoteParams(f, 1, depth) : remoteParams(f, f.page, f.limit), req)),
     ]);
 
-    const partial = includeAi && !ai.ok;
-    const aiRows = ai.ok ? (ai.data?.data || []).map((r) => ({ ...r, service: 'ai' })) : [];
-    const aiTotal = ai.ok ? ai.data?.total || 0 : 0;
-
-    let rows = merging || !includeCore ? [...core.rows, ...aiRows] : core.rows;
+    const down = remotes.filter((_, i) => !remote[i].ok);
+    let rows = [...core.rows];
+    let total = core.total;
+    remotes.forEach((name, i) => {
+      if (!remote[i].ok) return;
+      rows.push(...(remote[i].data?.data || []).map((r) => ({ ...r, service: name })));
+      total += remote[i].data?.total || 0;
+    });
     if (merging) {
       rows.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
       rows = rows.slice(skip, skip + f.limit);
     }
-    const total = core.total + aiTotal;
 
     return res.json({
       success: true,
       data: rows,
       pagination: { total, page: f.page, limit: f.limit, pages: Math.max(1, Math.ceil(total / f.limit)) },
-      partial,
-      ...(partial ? { notice: AI_UNAVAILABLE_NOTICE } : {}),
+      partial: down.length > 0,
+      ...(down.length ? { notice: noticeFor(down) } : {}),
     });
   } catch (error) {
     return handleServerError(res, req, error, { module: 'admin', message: 'Failed to fetch error logs' });
   }
 };
-
-const isCoreService = (s) => s === 'core' || s === 'gateway';
 
 // @route   GET /api/admin/logs/errors/:service/:id   (includes the stack)
 export const getErrorLog = async (req, res) => {
@@ -131,10 +150,11 @@ export const getErrorLog = async (req, res) => {
       return res.json({ success: true, data: { id: String(_id), ...rest } });
     }
 
-    const ai = await getAiErrorLog(id, req);
-    if (!ai.ok) return res.status(503).json({ success: false, code: 'AI_LOGS_UNAVAILABLE', message: AI_UNAVAILABLE_NOTICE });
-    if (ai.notFound || !ai.data?.data) return res.status(404).json({ success: false, message: 'Log entry not found' });
-    return res.json({ success: true, data: { ...ai.data.data, service: 'ai' } });
+    const remote = REMOTES[service];
+    const found = await remote.get(id, req);
+    if (!found.ok) return res.status(503).json({ success: false, code: remote.code, message: remote.notice });
+    if (found.notFound || !found.data?.data) return res.status(404).json({ success: false, message: 'Log entry not found' });
+    return res.json({ success: true, data: { ...found.data.data, service } });
   } catch (error) {
     return handleServerError(res, req, error, { module: 'admin', message: 'Failed to fetch log entry' });
   }
@@ -158,10 +178,11 @@ export const acknowledgeErrorLog = async (req, res) => {
       if (!doc) return res.status(404).json({ success: false, message: 'Log entry not found' });
       data = toRow(doc);
     } else {
-      const ai = await acknowledgeAiErrorLog(id, acknowledgedBy, req);
-      if (!ai.ok) return res.status(503).json({ success: false, code: 'AI_LOGS_UNAVAILABLE', message: AI_UNAVAILABLE_NOTICE });
-      if (ai.notFound || !ai.data?.data) return res.status(404).json({ success: false, message: 'Log entry not found' });
-      data = { ...ai.data.data, service: 'ai' };
+      const remote = REMOTES[service];
+      const acked = await remote.acknowledge(id, acknowledgedBy, req);
+      if (!acked.ok) return res.status(503).json({ success: false, code: remote.code, message: remote.notice });
+      if (acked.notFound || !acked.data?.data) return res.status(404).json({ success: false, message: 'Log entry not found' });
+      data = { ...acked.data.data, service };
     }
 
     await auditLog(req.user.userId, 'ACK_ERROR_LOG', 'ErrorLog', id, { service }, req);
@@ -209,21 +230,23 @@ const emptyCounts = () => ({ warning: 0, error: 0, critical: 0 });
 export const getLogSummary = async (req, res) => {
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const [grouped, ai] = await Promise.all([
+    const [grouped, ...remote] = await Promise.all([
       ErrorLog.aggregate([
-        { $match: { timestamp: { $gte: since } } },
+        { $match: { timestamp: { $gte: since }, service: { $in: ['core', 'gateway'] } } },
         { $group: { _id: { service: '$service', level: '$level' }, count: { $sum: 1 } } },
       ]),
-      getAiLogSummary(since.toISOString(), req),
+      ...REMOTE_NAMES.map((name) => REMOTES[name].summary(since.toISOString(), req)),
     ]);
 
-    const byService = { core: emptyCounts(), ai: emptyCounts(), gateway: emptyCounts() };
+    const byService = Object.fromEntries(SERVICES.map((name) => [name, emptyCounts()]));
     for (const { _id, count } of grouped) {
       if (byService[_id.service] && _id.level in byService[_id.service]) byService[_id.service][_id.level] = count;
     }
-    if (ai.ok && ai.data?.counts) {
-      for (const level of LOG_LEVELS) byService.ai[level] = Number(ai.data.counts[level]) || 0;
-    }
+    REMOTE_NAMES.forEach((name, i) => {
+      if (!remote[i].ok || !remote[i].data?.counts) return;
+      for (const level of LOG_LEVELS) byService[name][level] = Number(remote[i].data.counts[level]) || 0;
+    });
+    const down = REMOTE_NAMES.filter((_, i) => !remote[i].ok);
     const totals = emptyCounts();
     for (const counts of Object.values(byService)) for (const level of LOG_LEVELS) totals[level] += counts[level];
 
@@ -232,8 +255,8 @@ export const getLogSummary = async (req, res) => {
       since,
       byService,
       totals,
-      partial: !ai.ok,
-      ...(ai.ok ? {} : { notice: AI_UNAVAILABLE_NOTICE }),
+      partial: down.length > 0,
+      ...(down.length ? { notice: noticeFor(down) } : {}),
     });
   } catch (error) {
     return handleServerError(res, req, error, { module: 'admin', message: 'Failed to fetch log summary' });

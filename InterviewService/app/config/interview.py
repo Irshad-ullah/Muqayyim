@@ -54,6 +54,16 @@ FOLLOWUP_TIME_LIMIT_SEC = 90  # per follow-up
 MAX_TIME_LIMIT_SEC = 180
 GRACE_SEC = 15  # accepted after the limit without being marked late
 MAX_INTERVIEWS_PER_DAY = 3  # per user, Asia/Karachi day; a failed generation is not counted (only with INTERVIEW_LIMITS_ENABLED)
+
+
+def worst_case_llm_calls() -> int:
+    """LLM calls one interview can take at most (each counts once toward the per-user quota; corrective retries and the
+    fallback model do not): 1 plan (also writes question 1) + per question 1 main answer + FOLLOWUP_SAFETY_CAP
+    follow-ups (a scaffold excludes follow-ups) + MAX_REPHRASES rephrase requests + 1 answer to the move-on offer + 1
+    answer to the non-answer clarification + MAX_CANDIDATE_QUESTIONS candidate questions; 1 interview_next_question
+    fallback for questions 2-7; 1 report. = 1 + 7 × 12 + 6 + 1 = 92."""
+    per_question = 1 + FOLLOWUP_SAFETY_CAP + MAX_REPHRASES + 1 + 1 + MAX_CANDIDATE_QUESTIONS
+    return 1 + len(STRUCTURE) * per_question + (len(STRUCTURE) - 1) + 1
 TIMEZONE_OFFSET_HOURS = 5  # Asia/Karachi (UTC+5, no daylight saving)
 EXPIRY_HOURS = 2  # an in_progress interview older than this is expired (lazily, on the next read / create)
 
