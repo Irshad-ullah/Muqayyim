@@ -34,6 +34,9 @@ export const interviewService = {
   list: () => call('GET', '/sessions', undefined, 'Could not load your interviews'),
   get: (sessionId) => call('GET', `/sessions/${id(sessionId)}`, undefined, 'Could not load the interview'),
   remove: (sessionId) => call('DELETE', `/sessions/${id(sessionId)}`, undefined, 'Could not delete the interview'),
+  // Video mode: the current turn WITHOUT starting its clock (the interviewer speaks it first) → { question, turn }
+  prepareTurn: (sessionId, idx, t) => call('POST', `/sessions/${id(sessionId)}/questions/${idx}/turns/${t}/prepare`, {},
+    'Could not prepare the question'),
   // Turn 0 = the main question, then the follow-ups. → { question, turn: { …, remainingSec }, serverTime }
   startTurn: (sessionId, idx, t) => call('POST', `/sessions/${id(sessionId)}/questions/${idx}/turns/${t}/start`, {},
     'Could not start the question'),

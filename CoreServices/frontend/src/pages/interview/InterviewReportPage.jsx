@@ -77,6 +77,12 @@ function Report({ session, onUpdated, onConsentRequired }) {
           <span className="text-4xl font-bold text-slate-900" data-testid="overall-total">{Number.isInteger(o.total) ? o.total : '—'}</span>
           <span className="text-sm text-slate-500">/ 100 overall</span>
         </div>
+        {session.speech && (
+          <p className="text-sm text-slate-600" data-testid="speaking-pace">
+            Speaking pace: {session.speech.wpm} words per minute · {session.speech.fillerCount} filler
+            word{session.speech.fillerCount === 1 ? '' : 's'} in your spoken answers
+          </p>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {SCORE_CARDS.map((c) => (
             <div key={c.key} className="rounded-xl border border-slate-200 p-3" data-testid={`score-${c.key}`}>
@@ -161,7 +167,14 @@ function Report({ session, onUpdated, onConsentRequired }) {
                     {['clarify', 'scaffold', 'rephrase', 'offer'].includes(t.kind) && <p className="text-sm italic text-slate-600">Interviewer: {t.prompt}</p>}
                     {t.answer && !t.answer.skipped && (
                       <div className="border-l-2 border-indigo-200 pl-3">
-                        <p className="text-xs font-medium text-slate-500">Your answer</p>
+                        <p className="text-xs font-medium text-slate-500">
+                          Your answer{t.answer.source === 'speech' ? ' (spoken)' : ''}
+                          {t.answer.source === 'speech' && Number.isInteger(t.answer.wpm) && (
+                            <span className="font-normal" data-testid="answer-delivery">
+                              {' '}· {t.answer.wpm} wpm · {t.answer.fillerCount ?? 0} filler word{t.answer.fillerCount === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </p>
                         <p className="text-sm text-slate-700 whitespace-pre-wrap">{t.answer.text}</p>
                       </div>
                     )}

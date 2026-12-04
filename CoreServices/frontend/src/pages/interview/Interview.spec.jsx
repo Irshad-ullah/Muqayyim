@@ -96,7 +96,7 @@ describe('setup page', () => {
     expect(cards.map((c) => c.textContent)).toEqual(['Frontend DeveloperReact · CSS · JavaScript · HTTP · +1 more', 'Data AnalystSQL · Excel']);
     fireEvent.click(screen.getByRole('button', { name: /Data Analyst/ }));
     fireEvent.click(screen.getByLabelText('Hard'));
-    expect(screen.getByLabelText('Video (coming soon)').disabled).toBe(true);
+    expect(screen.getByLabelText('Video (spoken interview)').disabled).toBe(false);
     expect(screen.getByTestId('setup-notice').textContent).toMatch('7 questions · about 2 minutes each · answers are evaluated by AI');
     fireEvent.click(screen.getByRole('button', { name: 'Start interview' }));
     expect(screen.getByText(/Preparing your questions… this can take up to a minute/)).toBeTruthy();
@@ -435,6 +435,21 @@ describe('report page', () => {
     expect(strong.textContent).not.toMatch('Clear and specific answer.');
     expect(within(review).getByTestId('feedback').textContent).toMatch('Clear and specific answer.');
     expect(within(review).queryByTestId('needed-prompting')).toBeNull();
+  });
+
+  test('a video interview shows the delivery of each spoken answer and the overall pace', async () => {
+    const spokenReport = report({ mode: 'video', speech: { wpm: 128, words: 256, seconds: 120, fillerCount: 3 } });
+    spokenReport.questions[0] = question(0, { status: 'done', evaluation: { scores: {}, followUpsAsked: 0, feedback: 'Fine.' },
+      turns: [mainTurn(0, { text: 'A spoken answer', skipped: false, source: 'speech', wpm: 131, fillerCount: 1 })] });
+    spokenReport.questions[2] = question(2, { status: 'done', evaluation: { scores: {}, followUpsAsked: 0, feedback: 'Fine.' },
+      turns: [mainTurn(2, { text: 'A typed answer', skipped: false, source: 'text' })] });
+    interviewService.get.mockResolvedValue(spokenReport);
+    renderAt('/interview/report/s1');
+    expect((await screen.findByTestId('speaking-pace')).textContent).toMatch('Speaking pace: 128 words per minute · 3 filler words');
+    const reviews = screen.getAllByTestId('question-review');
+    expect(within(reviews[0]).getByTestId('answer-delivery').textContent).toMatch('131 wpm · 1 filler word');
+    expect(within(reviews[0]).getByText(/Your answer \(spoken\)/)).toBeTruthy();
+    expect(within(reviews[2]).queryByTestId('answer-delivery')).toBeNull();
   });
 
   test('a failed report can be retried', async () => {

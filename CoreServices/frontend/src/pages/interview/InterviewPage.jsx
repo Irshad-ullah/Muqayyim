@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Compass, Loader2, Play, Trash2 } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -6,9 +6,14 @@ import Badge from '../../components/Badge.jsx';
 import { interviewService } from '../../services/interviewService.js';
 import InterviewShell, { ConfirmDialog, isConsentError, useAiConsent } from './InterviewShell.jsx';
 import { STATUS_LABELS, errorMessage, formatDate, trendPoints } from './interviewRules.js';
+import { openCamera, stopStream, voiceSupported } from './voice.js';
+
+export const VOICE_UNAVAILABLE = 'Voice interviews need Chrome or Edge and microphone access.';
+export const VIDEO_NOTICE = "Your camera is shown only to you and is never recorded. Your spoken answers are converted to text by "
+  + "your browser's speech service; only the text is sent for evaluation.";
 
 // Module 8 Phase 3: /interview — set up a mock interview for one of the user's selected careers (Career Matches →
-// "Select this career", still in the matches; the Role Assessment rule), difficulty and mode (text only for now) — or
+// "Select this career", still in the matches; the Role Assessment rule), difficulty and mode (text, or video with a spoken interviewer) — or
 // resume the one in progress — and the history of past interviews (open report, delete) with a trend of the completed totals.
 
 const STATUS_VARIANT = { completed: 'advanced', in_progress: 'intermediate', abandoned: 'neutral', expired: 'developing' };
@@ -31,6 +36,38 @@ function InterviewHome({ onConsentRequired }) {
   const [loadError, setLoadError] = useState('');
   const [choice, setChoice] = useState({ roleId: '', difficulty: 'medium', mode: 'text' });
   const [start, setStart] = useState({ busy: false, error: '', resumeId: null });
+  // Video mode: the browser must support speech recognition + synthesis and allow camera and microphone. The preview
+  // stream is only shown here (never recorded) and is released when leaving video mode, starting or leaving the page.
+  const [video, setVideo] = useState({ status: 'idle', error: '' }); // idle | checking | ready | unavailable
+  const preview = useRef(null);
+  const previewEl = useRef(null);
+  const releasePreview = useCallback(() => { stopStream(preview.current); preview.current = null; }, []);
+  useEffect(() => releasePreview, [releasePreview]);
+
+  const chooseMode = async (mode) => {
+    setChoice((c) => ({ ...c, mode }));
+    if (mode === 'text') {
+      releasePreview();
+      setVideo({ status: 'idle', error: '' });
+      return;
+    }
+    if (!voiceSupported()) {
+      setVideo({ status: 'unavailable', error: VOICE_UNAVAILABLE });
+      return;
+    }
+    setVideo({ status: 'checking', error: '' });
+    try {
+      preview.current = await openCamera(true); // asks for the camera AND the microphone once
+      setVideo({ status: 'ready', error: '' });
+    } catch {
+      releasePreview();
+      setVideo({ status: 'unavailable', error: VOICE_UNAVAILABLE });
+    }
+  };
+
+  useEffect(() => {
+    if (video.status === 'ready' && previewEl.current && preview.current) previewEl.current.srcObject = preview.current;
+  }, [video.status]);
 
   const failed = useCallback((err, set) => {
     if (isConsentError(err)) onConsentRequired();
@@ -54,7 +91,8 @@ function InterviewHome({ onConsentRequired }) {
   const running = history?.find((s) => s.status === 'in_progress');
 
   const begin = async () => {
-    if (start.busy || !choice.roleId) return;
+    if (start.busy || !choice.roleId || (choice.mode === 'video' && video.status !== 'ready')) return;
+    releasePreview(); // the room opens its own camera
     setStart({ busy: true, error: '', resumeId: null });
     try {
       const session = await interviewService.create(choice);
@@ -137,11 +175,29 @@ function InterviewHome({ onConsentRequired }) {
                   onChange={() => setChoice((c) => ({ ...c, mode: 'text' }))} />
                 Text
               </label>
-              <label className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-400 cursor-not-allowed">
-                <input type="radio" name="mode" value="video" disabled className="sr-only" />
-                Video (coming soon)
+              <label className={`rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${choice.mode === 'video'
+                ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-700'}`}>
+                <input type="radio" name="mode" value="video" checked={choice.mode === 'video'} className="sr-only"
+                  onChange={() => chooseMode('video')} />
+                Video (spoken interview)
               </label>
             </div>
+            {choice.mode === 'video' && (
+              <div className="space-y-2" data-testid="video-setup">
+                {video.status === 'checking' && <p className="text-sm text-slate-600" role="status">Checking your camera and microphone…</p>}
+                {video.status === 'unavailable' && (
+                  <div className="text-sm text-amber-800 space-y-1" role="alert" data-testid="video-unavailable">
+                    <p>{video.error}</p>
+                    <button type="button" className="underline" onClick={() => chooseMode('text')}>Use Text mode instead</button>
+                  </div>
+                )}
+                {video.status === 'ready' && (
+                  <video ref={previewEl} autoPlay muted playsInline className="w-40 rounded-lg border border-slate-200 bg-slate-900"
+                    data-testid="video-preview" aria-label="Your camera preview" />
+                )}
+                <p className="text-xs text-slate-500" data-testid="video-notice">{VIDEO_NOTICE}</p>
+              </div>
+            )}
           </fieldset>
 
           <p className="text-sm text-slate-600" data-testid="setup-notice">
@@ -151,7 +207,7 @@ function InterviewHome({ onConsentRequired }) {
             Like a real interviewer, the AI may ask a short follow-up when an answer needs more depth.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className="btn-primary text-sm" onClick={begin} disabled={start.busy || !choice.roleId}>
+            <button type="button" className="btn-primary text-sm" onClick={begin} disabled={start.busy || !choice.roleId || (choice.mode === 'video' && video.status !== 'ready')}>
               {start.busy ? 'Preparing…' : 'Start interview'}
             </button>
             {start.busy && (
