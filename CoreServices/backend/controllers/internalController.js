@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import User from '../models/User.js';
 import { CV_STATUS_VALUES, isValidCvStatus } from '../constants/cvStatus.js';
 import { handleServerError } from '../utils/serverError.js';
+import { hasConsent } from './aiController.js';
 
 // @route   GET /internal/users/:userId/auth-state
 // @desc    Current auth-relevant user state, for other services' per-request checks
@@ -10,7 +11,7 @@ export const getUserAuthState = async (req, res) => {
   try {
     const { userId } = req.params;
     const user = mongoose.Types.ObjectId.isValid(userId)
-      ? await User.findById(userId).select('role isActive passwordChangedAt').lean()
+      ? await User.findById(userId).select('role isActive passwordChangedAt aiConsent').lean()
       : null;
     if (!user) return res.status(404).json({ exists: false });
 
@@ -19,6 +20,8 @@ export const getUserAuthState = async (req, res) => {
       isActive: user.isActive !== false,
       role: user.role,
       passwordChangedAt: user.passwordChangedAt || null,
+      // Module 8: the one AI consent (current notice version) for services that check it themselves (InterviewService).
+      aiConsent: hasConsent(user),
     });
   } catch (error) {
     return handleServerError(res, req, error, { module: 'internal', message: 'Failed to read auth state' });
