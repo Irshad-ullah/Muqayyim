@@ -3,17 +3,26 @@
 (require_ai_consent). Answers arrive as TEXT (typed, or transcribed in the browser); there is no audio upload.
 
   GET    /status                                 { available } — the AI can be used (LLM on, interview key set)
-  GET    /domains                                domains, difficulties, modes, question count, time limit
-  POST   /sessions                               { domain, difficulty, mode: text | video } → the interview (questions
+  GET    /roles                                  the user's selected careers still in their matches (from Core:
+                                                 roleId, title, requirements), difficulties, modes, question count,
+                                                 time limits, config { blockPaste } (INTERVIEW_BLOCK_PASTE)
+  POST   /sessions                               { roleId, difficulty, mode: text | video } → the interview (questions
                                                  without expected points); one in progress per user; 3 per day
-                                                 (Asia/Karachi); a failed generation is not counted
+                                                 (Asia/Karachi); a failed generation is not counted; a career that
+                                                 is not selected (or no longer matched) → 403 ROLE_NOT_SELECTED
   GET    /sessions                               history (newest first)
   GET    /sessions/{id}                          one interview (owner only)
   DELETE /sessions/{id}
-  POST   /sessions/{id}/questions/{idx}/start    starts the question's clock (once)
-  POST   /sessions/{id}/answers/{idx}            { text (≤ 3000), source: text | speech, durationSec?, skipped? }
-                                                 → the graded answer; LLM failure → 503 (evalStatus "failed", retry
-                                                 by posting again)
+  POST   /sessions/{id}/questions/{idx}/turns/{t}/start
+                                                 starts the CURRENT turn's clock (once) → { question, turn
+                                                 (remainingSec), serverTime }; turn 0 = the main question, then the
+                                                 follow-ups
+  POST   /sessions/{id}/questions/{idx}/turns/{t}/answer
+                                                 { text (≤ 3000), source: text | speech, durationSec?, skipped? }
+                                                 → what comes next: { next: "followup", prompt, qIdx, turn } |
+                                                 { next: "question", transition, qIdx, turn: 0 } |
+                                                 { next: "complete", transition } — never scores; LLM failure → 503
+                                                 (evalStatus "failed", retry by posting the same turn again)
   POST   /sessions/{id}/complete                 unanswered → skipped; scores + report (409 EVALUATION_PENDING while
                                                  an evaluation has failed); calling again retries a failed report
   POST   /sessions/{id}/abandon
@@ -29,6 +38,7 @@ from app.config import interview as cfg
 from app.config.database import get_database
 from app.config.settings import settings
 from app.middleware.auth import require_ai_consent
+from app.services import core_client
 from app.services.interview import sessions
 from app.services.interview.sessions import InterviewError
 from app.services.llm import key_profiles
@@ -38,7 +48,7 @@ router = APIRouter(prefix="/api/interview", tags=["Interview"])
 
 class CreateSession(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    domain: Literal[tuple(cfg.DOMAINS)]  # type: ignore[valid-type]
+    roleId: str = Field(..., pattern=cfg.ROLE_ID_PATTERN)
     difficulty: Literal[tuple(cfg.DIFFICULTIES)]  # type: ignore[valid-type]
     mode: Literal[tuple(cfg.MODES)] = "text"  # type: ignore[valid-type]
 
@@ -82,17 +92,24 @@ async def status(user: dict = Depends(require_ai_consent)):
     return {"success": True, "data": {"available": ready}}
 
 
-@router.get("/domains")
-async def domains(user: dict = Depends(require_ai_consent)):
-    return {"success": True, "data": {"domains": cfg.DOMAINS, "difficulties": cfg.DIFFICULTIES, "modes": cfg.MODES,
+@router.get("/roles")
+async def roles(user: dict = Depends(require_ai_consent)):
+    try:
+        selected = await core_client.get_interview_roles(user["user_id"])
+    except core_client.CoreUnavailable as exc:
+        return _error(InterviewError(503, exc.code, "Career matching is temporarily unavailable. Please try again shortly."))
+    return {"success": True, "data": {"roles": selected, "difficulties": cfg.DIFFICULTIES, "modes": cfg.MODES,
                                       "questionCount": cfg.QUESTION_COUNT, "plan": cfg.category_plan(),
-                                      "timeLimitSec": cfg.TIME_LIMIT_SEC, "graceSec": cfg.GRACE_SEC,
-                                      "maxPerDay": cfg.MAX_INTERVIEWS_PER_DAY, "maxAnswerChars": cfg.MAX_ANSWER_CHARS}}
+                                      "structure": cfg.STRUCTURE, "maxFollowUps": cfg.MAX_FOLLOWUPS,
+                                      "timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
+                                      "graceSec": cfg.GRACE_SEC, "maxPerDay": cfg.MAX_INTERVIEWS_PER_DAY,
+                                      "maxAnswerChars": cfg.MAX_ANSWER_CHARS,
+                                      "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE}}}
 
 
 @router.post("/sessions", status_code=201)
 async def create_session(body: CreateSession, user: dict = Depends(require_ai_consent)):
-    return await _run(lambda db: sessions.create(db, user["user_id"], body.domain, body.difficulty, body.mode))
+    return await _run(lambda db: sessions.create(db, user["user_id"], body.roleId, body.difficulty, body.mode))
 
 
 @router.get("/sessions")
@@ -113,15 +130,15 @@ async def delete_session(session_id: str, user: dict = Depends(require_ai_consen
     return await _run(go)
 
 
-@router.post("/sessions/{session_id}/questions/{idx}/start")
-async def start_question(session_id: str, idx: int, user: dict = Depends(require_ai_consent)):
-    return await _run(lambda db: sessions.start_question(db, user["user_id"], session_id, idx))
+@router.post("/sessions/{session_id}/questions/{idx}/turns/{t}/start")
+async def start_turn(session_id: str, idx: int, t: int, user: dict = Depends(require_ai_consent)):
+    return await _run(lambda db: sessions.start_turn(db, user["user_id"], session_id, idx, t))
 
 
-@router.post("/sessions/{session_id}/answers/{idx}")
-async def submit_answer(session_id: str, idx: int, body: AnswerIn, user: dict = Depends(require_ai_consent)):
-    return await _run(lambda db: sessions.answer(db, user["user_id"], session_id, idx, body.text, body.source,
-                                                 body.durationSec, body.skipped))
+@router.post("/sessions/{session_id}/questions/{idx}/turns/{t}/answer")
+async def answer_turn(session_id: str, idx: int, t: int, body: AnswerIn, user: dict = Depends(require_ai_consent)):
+    return await _run(lambda db: sessions.answer_turn(db, user["user_id"], session_id, idx, t, body.text, body.source,
+                                                      body.durationSec, body.skipped))
 
 
 @router.post("/sessions/{session_id}/complete")

@@ -1,0 +1,42 @@
+# version: 1
+# Mock interview: the next main question when the evaluation did not provide a valid one, or the previous question
+# ended without an evaluation (skipped, no clear answer). Sent: the role, difficulty, plan, the next slot, the notes
+# from earlier answers (never the answers themselves), how the previous question went and the questions already
+# asked. Validated in code like every question (lengths, 3-5 expectedPoints, no URLs, not a duplicate).
+Task: You are a professional job interviewer. Write the next main question of a practice interview, for the slot in
+NEXT_SLOT of the plan in PLAN, for the role in ROLE at the difficulty in INTERVIEW.
+
+Writing interview questions from general, well-known knowledge of the role and its skills is part of this task.
+
+Reply format: exactly ONE JSON object with the keys "text" and "expectedPoints".
+
+Rules:
+- "text": one clear question of 20 to 400 characters for NEXT_SLOT's category and topic, answerable in about two
+  minutes of speaking.
+- "expectedPoints": 3 to 5 short points (each at most 200 characters) that a strong answer would cover; used only to
+  grade the answer, never shown to the candidate.
+- Adapt the depth to PREVIOUS: deeper after a strong answer ("good"), more fundamental after a weak one ("partial",
+  "off_topic", "nonsense", "skipped"). It may refer to something in NOTES when that fits naturally.
+- It must be different from every question in ASKED (do not rephrase them either).
+- Never write a URL, web address or domain name.
+
+Role:
+${role}
+
+Interview:
+${interview}
+
+Plan (all slots):
+${plan}
+
+Next slot:
+${next_slot}
+
+Notes from the candidate's earlier answers:
+${notes}
+
+How the previous question went:
+${previous}
+
+Questions already asked (ASKED):
+${asked}

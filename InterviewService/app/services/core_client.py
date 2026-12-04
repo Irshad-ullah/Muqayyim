@@ -1,7 +1,10 @@
 # Adapted from AIServices/backend/app/services/core_client.py (get_auth_state only; 2026-12-04); keep in sync manually.
 """
-Internal client for CoreServices: the user's current auth state (exists, isActive, role, passwordChangedAt,
-aiConsent) from GET {CORE_URL}/internal/users/:id/auth-state with X-Internal-Key. The key is never logged.
+Internal client for CoreServices, with X-Internal-Key (never logged):
+- get_auth_state: the user's current auth state (exists, isActive, role, passwordChangedAt, aiConsent) from
+  GET {CORE_URL}/internal/users/:id/auth-state.
+- get_interview_roles (Module 8): the user's selected careers still in their matches, from
+  GET {CORE_URL}/internal/users/:id/interview-roles[?roleId=] → [{roleId, title, requirements}].
 """
 
 import logging
@@ -13,10 +16,15 @@ from app.config.settings import settings
 logger = logging.getLogger(__name__)
 
 AUTH_STATE_TIMEOUT_SECONDS = 2.0
+ROLES_TIMEOUT_SECONDS = 40.0  # Core asks AIServices' career matching (up to 30 s) for the list and each role
 
 
 class CoreUnavailable(Exception):
-    """CoreServices could not be reached or returned an unexpected error."""
+    """CoreServices could not be reached or returned an unexpected error (code: Core's reason code, if any)."""
+
+    def __init__(self, message: str = "", code: str = "MATCHING_UNAVAILABLE"):
+        super().__init__(message)
+        self.code = code
 
 
 async def get_auth_state(user_id: str) -> dict:
@@ -36,3 +44,27 @@ async def get_auth_state(user_id: str) -> dict:
         logger.warning("Auth-state lookup at CoreServices failed: HTTP %s", response.status_code)
         raise CoreUnavailable(f"HTTP {response.status_code}")
     return response.json()
+
+
+async def get_interview_roles(user_id: str, role_id: str | None = None) -> list:
+    """[{roleId, title, requirements}] — the user's selected careers still in their matches (only `role_id` when given;
+    empty when it is not allowed). Raises CoreUnavailable (with Core's code, e.g. EMBEDDINGS_PENDING) otherwise."""
+    url = f"{settings.CORE_URL.rstrip('/')}/internal/users/{user_id}/interview-roles"
+    headers = {"X-Internal-Key": settings.INTERNAL_API_KEY}
+    try:
+        async with httpx.AsyncClient(timeout=ROLES_TIMEOUT_SECONDS) as client:
+            response = await client.get(url, headers=headers, params={"roleId": role_id} if role_id else None)
+    except httpx.HTTPError as exc:
+        logger.warning("Interview-roles lookup at CoreServices failed: %s", type(exc).__name__)
+        raise CoreUnavailable(type(exc).__name__) from exc
+    if response.status_code == 404:
+        return []
+    if response.status_code != 200:
+        code = "MATCHING_UNAVAILABLE"
+        try:
+            code = response.json().get("code") or code
+        except ValueError:
+            pass
+        logger.warning("Interview-roles lookup at CoreServices failed: HTTP %s code=%s", response.status_code, code)
+        raise CoreUnavailable(f"HTTP {response.status_code}", code=code)
+    return list(response.json().get("data") or [])

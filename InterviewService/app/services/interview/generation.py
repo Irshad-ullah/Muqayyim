@@ -1,26 +1,39 @@
 """
-The three LLM calls of the mock interview (Module 8), through the copied LLM client (interview key profile):
+The LLM calls of the mock interview (Module 8), through the copied LLM client (interview key profile):
 
-- questions(domain, difficulty, plan, avoid, user_id)  prompt interview_questions, no cache, temperature 0.6
-- evaluate(question, answer_text, source, user_id)       prompt interview_answer_eval, no cache, temperature 0.2
-- report(session, user_id)                               prompt interview_report, temperature 0.3; only per-question
-                                                         categories, scores and feedback are sent (no answers)
+- plan(role, difficulty, avoid, user_id)          interview_questions@v4: the 7-slot plan (category + topic) and only
+                                                  question 1 in full; no cache, temperature 0.6
+- evaluate(ictx, question, answer_text, source, followups_left, user_id)
+                                                  interview_answer_eval@v3: scores, answerType, followUp, transition,
+                                                  note, nextQuestion; no cache, temperature 0.2
+- evaluate_followup(ictx, question, answers, followups_asked, source, followups_left, user_id)
+                                                  interview_followup_eval@v2: ONE combined evaluation of all the real
+                                                  answers to the question (same fields)
+- next_question(ictx, previous, user_id)          interview_next_question@v1: the next slot's question when the
+                                                  evaluation gave none (or none was made); temperature 0.5
+- report(session, user_id)                        interview_report@v3 (answer types, follow-up counts, notes)
 
-All user text goes through prompts.data_block (minimised, delimited). An answer that stays invalid after the client's
-one corrective retry raises GenerationFailed (503, a code per call). Other LLM errors (rate limit, quota, timeout,
-key missing, disabled) pass through as LLMError.
+ictx (the interview context, built by sessions): {role: {title, requirements}, difficulty, plan: [{category, topic}],
+next_slot: {slot, category, topic} | None, notes: [{question, note}], asked: [question texts]} — notes, never the
+candidate's earlier answers. All user text goes through prompts.data_block (minimised, delimited).
+
+Evaluations are validated with TurnEvaluation (validation context: category, source, expected points, the question
+text and the candidate's answers for the follow-up checks); after the corrective retry a follow-up that is still not
+acceptable is dropped (salvage LooseTurnEvaluation → partial=True; the caller moves on). An answer that stays invalid
+otherwise raises GenerationFailed (503, a code per call). Other LLM errors pass through as LLMError.
 """
 
-from typing import List
+from typing import List, Optional
 
+from app.config import interview as cfg
 from app.services.llm.client import get_llm_client
 from app.services.llm.errors import LLMError, LLMInvalidOutput
 from app.services.llm.prompts import data_block
 from app.services.interview import schemas
 
 SOURCE_RULES = {
-    "text": 'The answer was typed. "confidence" must be null.',
-    "speech": ('The answer was spoken and transcribed by the browser: ignore missing punctuation and small transcription '
+    "text": 'The answers were typed. "confidence" must be null.',
+    "speech": ('The answers were spoken and transcribed by the browser: ignore missing punctuation and small transcription '
                'errors. "confidence" (0-100): how confident and decisive the wording sounds (hedging, self-corrections and '
                'vague phrases lower it).'),
 }
@@ -34,52 +47,121 @@ class GenerationFailed(LLMError):
         self.code = code
 
 
-async def questions(domain: str, difficulty: str, plan: dict, avoid: List[str], user_id: str):
+def _role_block(role: dict) -> str:
+    return data_block("role", {"title": role.get("title") or "", "skills": list(role.get("requirements") or [])[:10]})
+
+
+def _context_values(ictx: dict) -> dict:
+    return {
+        "role": _role_block(ictx["role"]),
+        "interview": data_block("interview", {"difficulty": ictx["difficulty"]}),
+        "plan": data_block("plan", list(ictx["plan"])),
+        "next_slot": data_block("next_slot", ictx.get("next_slot")),
+        "notes": data_block("notes", list(ictx.get("notes") or [])),
+        "asked": data_block("asked", list(ictx.get("asked") or [])),
+    }
+
+
+def _avoid_keys(ictx: dict) -> List[str]:
+    return [schemas.norm(t) for t in list(ictx.get("asked") or []) + list(ictx.get("avoid") or [])]
+
+
+async def plan(role: dict, difficulty: str, avoid: List[str], user_id: str):
+    """→ (plan [{category, topic}] in STRUCTURE order, question 1 (NextQuestion), prompt_ref)"""
     values = {
-        "interview": data_block("interview", {"domain": domain, "difficulty": difficulty}),
-        "plan": data_block("plan", plan),
+        "role": _role_block(role),
+        "interview": data_block("interview", {"difficulty": difficulty}),
+        "order": data_block("order", list(cfg.STRUCTURE)),
         "avoid": data_block("avoid", list(avoid)),
     }
-    context = {"plan": plan, "avoid_keys": [schemas.norm(t) for t in avoid]}
+    context = {"order": list(cfg.STRUCTURE), "avoid_keys": [schemas.norm(t) for t in avoid]}
     try:
         result = await get_llm_client().generate_json(
-            "interview_questions", "interview_questions", schemas.QuestionSet, user_id=user_id, values=values,
+            "interview_questions", "interview_questions", schemas.InterviewPlan, user_id=user_id, values=values,
             max_output_tokens=2048, temperature=0.6, validation_context=context, use_cache=False)
     except LLMInvalidOutput:
         raise GenerationFailed("INTERVIEW_GENERATION_FAILED",
                                "We could not prepare your interview questions right now. Please try again.")
-    order = {c: i for i, c in enumerate(("technical", "problem_solving", "behavioural"))}
-    items = sorted(result.data.questions, key=lambda q: order[q.category])
-    return items, result.prompt_ref
+    return [s.model_dump() for s in result.data.plan], result.data.question, result.prompt_ref
 
 
-async def evaluate(question: dict, answer_text: str, source: str, user_id: str):
-    values = {
+async def _evaluate(prompt: str, values: dict, question: dict, source: str, answers_text: str, user_id: str):
+    context = {"category": question["category"], "source": source, "expected": question["expectedPoints"],
+               "question_text": question["text"], "answers_text": answers_text}
+    try:
+        result = await get_llm_client().generate_json(
+            prompt, prompt, schemas.TurnEvaluation, user_id=user_id, values=values, max_output_tokens=1536,
+            temperature=0.2, validation_context=context, salvage=schemas.LooseTurnEvaluation, use_cache=False)
+    except LLMInvalidOutput:
+        raise GenerationFailed("INTERVIEW_EVALUATION_FAILED", "We could not evaluate this answer right now. Please try again.")
+    ev = result.data
+    if result.partial:  # the follow-up stayed unacceptable after the corrective retry: drop it and move on
+        ev.followUp = None
+    return ev, result.prompt_ref, result.partial
+
+
+def _question_values(ictx: dict, question: dict, source: str, followups_left: int) -> dict:
+    return {
+        **_context_values(ictx),
         "source_rule": SOURCE_RULES[source],
         "question": data_block("question", {"text": question["text"], "category": question["category"]}),
         "expected": data_block("expected_points", list(question["expectedPoints"])),
-        "answer": data_block("answer", {"text": answer_text}),
+        "followups_left": str(max(0, int(followups_left))),
     }
-    context = {"category": question["category"], "source": source, "expected": question["expectedPoints"]}
+
+
+async def evaluate(ictx: dict, question: dict, answer_text: str, source: str, followups_left: int, user_id: str):
+    """The main answer → (TurnEvaluation, prompt_ref, follow_up_dropped)."""
+    values = {**_question_values(ictx, question, source, followups_left), "answer": data_block("answer", {"text": answer_text})}
+    return await _evaluate("interview_answer_eval", values, question, source, answer_text, user_id)
+
+
+async def evaluate_followup(ictx: dict, question: dict, answers: List[str], followups_asked: List[str], source: str,
+                            followups_left: int, user_id: str):
+    """All real answers so far (main + follow-ups) → ONE combined (TurnEvaluation, prompt_ref, follow_up_dropped)."""
+    values = {
+        **_question_values(ictx, question, source, followups_left),
+        "followups_asked": data_block("followups_asked", list(followups_asked)),
+        "answers": "\n".join(data_block(f"answer_{i + 1}", {"text": a}) for i, a in enumerate(answers)),
+    }
+    return await _evaluate("interview_followup_eval", values, question, source, " ".join(answers), user_id)
+
+
+def valid_next(raw, ictx: dict) -> Optional[schemas.NextQuestion]:
+    """The evaluation's nextQuestion when it passes the question checks (length, 3-5 points, no URL, new), else None."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return schemas.NextQuestion.model_validate(raw, context={"avoid_keys": _avoid_keys(ictx)})
+    except Exception:  # noqa: BLE001 — any invalid shape → the separate next-question call
+        return None
+
+
+async def next_question(ictx: dict, previous: dict, user_id: str):
+    """previous: {answerType, skipped} of the question before → (NextQuestion, prompt_ref)."""
+    values = {**_context_values(ictx), "previous": data_block("previous", previous)}
     try:
         result = await get_llm_client().generate_json(
-            "interview_answer_eval", "interview_answer_eval", schemas.AnswerEvaluation, user_id=user_id, values=values,
-            max_output_tokens=1024, temperature=0.2, validation_context=context, use_cache=False)
+            "interview_next_question", "interview_next_question", schemas.NextQuestion, user_id=user_id, values=values,
+            max_output_tokens=1024, temperature=0.5, validation_context={"avoid_keys": _avoid_keys(ictx)},
+            use_cache=False)
     except LLMInvalidOutput:
-        raise GenerationFailed("INTERVIEW_EVALUATION_FAILED", "We could not evaluate this answer right now. Please try again.")
+        raise GenerationFailed("INTERVIEW_GENERATION_FAILED", "We could not prepare the next question right now. Please try again.")
     return result.data, result.prompt_ref
 
 
 async def report(session: dict, user_id: str):
-    by_idx = {a["qIdx"]: a for a in session.get("answers", [])}
     results = []
     for q in session["questions"]:
-        a = by_idx.get(q["idx"], {})
-        results.append({"question": q["idx"] + 1, "category": q["category"], "skipped": bool(a.get("skipped")),
-                        "scores": a.get("scores") or {}, "feedback": a.get("feedback") or ""})
+        ev = q.get("evaluation") or {}
+        results.append({"question": q["idx"] + 1, "category": q["category"], "skipped": bool(ev.get("skipped")),
+                        "answerType": ev.get("answerType"), "noClearAnswer": bool(ev.get("noClearAnswer")),
+                        "offTopic": bool(q.get("offTopic")), "followUpsAsked": int(ev.get("followUpsAsked") or 0),
+                        "scores": ev.get("scores") or {}, "feedback": ev.get("feedback") or "", "note": q.get("note")})
     values = {
-        "interview": data_block("interview", {"domain": session["domain"], "difficulty": session["difficulty"],
-                                              "mode": session["mode"], "overall": session.get("overall") or {}}),
+        "interview": data_block("interview", {"role": session.get("roleTitle") or session.get("domain"),
+                                              "difficulty": session["difficulty"], "mode": session["mode"],
+                                              "overall": session.get("overall") or {}}),
         "results": data_block("results", results),
     }
     try:

@@ -54,7 +54,10 @@ class Settings(BaseSettings):
     LLM_LIMIT_FRACTION: float = float(os.getenv("LLM_LIMIT_FRACTION", "0.8"))
     LLM_CACHE_TTL_DAYS: int = int(os.getenv("LLM_CACHE_TTL_DAYS", "7"))
     # Per-user daily LLM calls for mock interviews (Pacific day, like AIServices).
-    INTERVIEW_USER_DAILY_QUOTA: int = int(os.getenv("INTERVIEW_USER_DAILY_QUOTA", "25"))
+    # 7 questions with up to 9 follow-ups → up to ~18 calls per interview, 3 interviews a day.
+    INTERVIEW_USER_DAILY_QUOTA: int = int(os.getenv("INTERVIEW_USER_DAILY_QUOTA", "60"))
+    # Module 8: block paste / drag-drop in the interview answer box (the frontend reads it from the API).
+    INTERVIEW_BLOCK_PASTE: bool = os.getenv("INTERVIEW_BLOCK_PASTE", "false").strip().lower() in ("1", "true", "yes")
 
 
 settings = Settings()

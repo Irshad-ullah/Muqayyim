@@ -15,7 +15,9 @@ database = None
 async def connect_to_mongo() -> None:
     """Connect and create the indexes (the first real round-trip: fails here if MongoDB is down)."""
     global db_client, database
-    db_client = AsyncIOMotorClient(settings.MONGODB_URL)
+    # tz_aware: datetimes come back as aware UTC, so every API datetime carries its offset (+00:00). A naive value
+    # was sent without one and browsers read it as local time (Module 8: questions looked 5 hours old in Karachi).
+    db_client = AsyncIOMotorClient(settings.MONGODB_URL, tz_aware=True)
     database = db_client[settings.INTERVIEW_DB_NAME]
     try:
         await create_indexes(database)

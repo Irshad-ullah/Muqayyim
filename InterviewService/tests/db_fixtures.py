@@ -11,7 +11,7 @@ TEST_DB = "interview_db_test"
 
 @pytest.fixture
 async def real_db(monkeypatch):
-    client = AsyncIOMotorClient(settings.MONGODB_URL, serverSelectionTimeoutMS=3000)
+    client = AsyncIOMotorClient(settings.MONGODB_URL, serverSelectionTimeoutMS=3000, tz_aware=True)
     db = client[TEST_DB]
     await client.drop_database(TEST_DB)
     monkeypatch.setattr(database_module, "database", db)

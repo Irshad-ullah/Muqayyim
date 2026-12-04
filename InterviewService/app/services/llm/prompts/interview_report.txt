@@ -1,6 +1,7 @@
-# version: 1
-# Mock interview report (Module 8). Data minimisation: only per-question categories, scores and the feedback that was
-# already given are sent — never the candidate's answers or any personal data.
+# version: 3
+# Mock interview report (Module 8). v3: the results also hold each question's answer type and the interviewer's
+# private notes (facts the candidate stated about their work), besides scores, follow-up counts and the feedback that
+# was already given. Data minimisation: never the candidate's answers, the questions' text or any personal data.
 Task: Write a short, encouraging and specific report for a candidate who has just finished a practice interview,
 using only the RESULTS data (the scores per question are 0-100; null means not measured).
 
@@ -9,8 +10,11 @@ Writing this report from the results is part of this task.
 Reply format: exactly ONE JSON object with the keys "summary", "strengths" and "improvements".
 
 Rules:
-- "summary": two to four sentences (at most 800 characters) on how the interview went overall.
-- "strengths": 3 to 5 items (each at most 200 characters) — what the candidate did well.
+- "summary": two to four sentences (at most 800 characters) on how the interview went overall. Mention which
+  questions (by number) needed prompting and how many follow-ups they took, if any did; needing prompting means the
+  first answer was incomplete. Mention questions without a clear answer ("noClearAnswer") or off-topic answers.
+- "strengths": 3 to 5 items (each at most 200 characters) — what the candidate did well; the notes may give
+  concrete examples (a project or tool they described).
 - "improvements": 3 to 5 items (each at most 200 characters) — concrete things to practise next.
 - Base every item on the results; never invent facts about the candidate.
 - Never write a URL, web address or domain name.

@@ -1,33 +1,40 @@
-# version: 1
-# Mock interview questions (Module 8). Our code fixes the domain, difficulty and the number of questions per category;
-# only those and the user's earlier question texts in this domain (AVOID, so nothing repeats) are sent — no profile or
-# personal data. The answer is validated in code (counts per category, 3-5 expectedPoints, lengths, no URLs, no
-# duplicates within the set or against AVOID).
-Task: Write interview questions for a practice job interview in the domain and at the difficulty in the INTERVIEW data,
-with exactly the number of questions per category given in PLAN.
+# version: 4
+# Mock interview start (Module 8). v4: an interview PLAN of 7 slots in ORDER (category + a short topic each, varied and
+# relevant to the role and its skills) plus ONLY question 1 in full; every later question is written after the
+# previous answer (interview_answer_eval / interview_followup_eval "nextQuestion", or interview_next_question). Sent:
+# the difficulty, the role data (title + up to 10 requirement skills), the order and the user's earlier question texts
+# for this role (AVOID) — no profile or personal data. Validated in code (plan_mismatch, points_count,
+# duplicate_question, lengths, no URLs).
+Task: Plan a practice job interview for the role in the ROLE data at the difficulty in the INTERVIEW data, and write
+its first question.
 
-Writing realistic interview questions from general, well-known knowledge of the domain is part of this task; it is
-not a fact about a person.
+Planning realistic interview questions from general, well-known knowledge of the role and its skills is part of this
+task; it is not a fact about a person.
 
-Reply format: exactly ONE JSON object whose only key is "questions", holding the list of questions.
+Reply format: exactly ONE JSON object with the keys "plan" and "question".
 
 Rules:
-- "category": "technical" (knowledge of tools, concepts, practices), "problem_solving" (a small scenario or problem
-  the candidate must reason through out loud) or "behavioural" (past experience, teamwork, handling situations).
-- Exactly the number of questions per category in PLAN; technical questions first, then problem_solving, then
-  behavioural.
-- "text": one clear question, 20 to 400 characters, answerable in about two minutes of speaking.
+- "plan": exactly one slot per entry of ORDER, in that order, each {"category": <the ORDER entry>, "topic": <a short
+  topic of at most 80 characters>}. Slot 1 is a friendly behavioural warm-up (for example the candidate's background
+  or a project they enjoyed, related to the role); then technical topics of increasing depth; then problem_solving
+  scenarios; the last slot is a behavioural close (for example a difficult situation, teamwork or growth in the role).
+  Technical and problem_solving topics are about different skills in ROLE (if ROLE lists no skills, use the skills
+  the role is generally known for). Every topic is different.
+- "question": question 1 in full (the warm-up for slot 1): {"text": one clear question of 20 to 400 characters,
+  answerable in about two minutes of speaking, "expectedPoints": 3 to 5 short points (each at most 200 characters)
+  that a strong answer would cover — used only to grade the answer, never shown to the candidate}.
 - Difficulty: "easy" = entry level; "medium" = a few years of experience; "hard" = senior level depth and trade-offs.
-- "expectedPoints": 3 to 5 short points (each at most 200 characters) that a strong answer would cover; used only to
-  grade the answer, never shown before answering.
-- Every question must be different from the others and from the questions in AVOID (do not rephrase them either).
+- The question must be different from the questions in AVOID (do not rephrase them either).
 - Never write a URL, web address or domain name.
+
+Role:
+${role}
 
 Interview:
 ${interview}
 
-Plan (questions per category):
-${plan}
+Order (category of each slot, first to last):
+${order}
 
-Questions already asked to this candidate in this domain (do not repeat or rephrase them):
+Questions already asked to this candidate for this role (do not repeat or rephrase them):
 ${avoid}

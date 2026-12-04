@@ -1,14 +1,41 @@
 """
-Mock interview sessions (Module 8): interview_db.interview_sessions — creation with limits, lazy expiry, question
-start, answers (timing, evaluation, retry), completion (scores + report), abandon, delete, the public view and the
-internal summary for Module 9.
+Mock interview sessions (Module 8): interview_db.interview_sessions — creation with limits, lazy expiry, the
+conversation (turns), adaptive follow-ups, evaluation (retry on failure), completion (scores + report), abandon,
+delete, the public view and the internal summary for Module 9. Interviews are for one of the user's selected careers
+(roleId + roleTitle), checked with CoreServices when the interview is created.
 
-expectedPoints are stored with each question and NEVER leave this module through public_view; after an answer is
-graded its coveredPoints / missedPoints are shown as feedback. Logs hold ids, lengths, durations and statuses only —
-never answer text, transcripts or questions.
+Adaptive interview: at creation the model writes a PLAN of 7 slots (cfg.STRUCTURE order; category + topic) and only
+question 1. Each later question is written when the previous one ends — from the final evaluation's nextQuestion
+(validated like every question), else one interview_next_question call; when the previous question ended without an
+evaluation (skipped / no clear answer) the next question is written when it is started. The plan, the private notes
+(facts the candidate stated, from each evaluation) and the expected points never leave this module.
+
+Conversation: each question holds turns
+  [{t, kind: "main" | "followup" | "clarify", prompt, timeLimitSec, startedAt, answer: {text, source, durationSec,
+    skipped, timeExceeded, nonAnswer} | None}]
+and ONE evaluation (the latest combined one: scores, coveredPoints, missedPoints, feedback, answerType,
+followUpsAsked, skipped, noClearAnswer, wpm, fillerCount). After an answer:
+- a non-answer (code: schemas.is_non_answer, no AI call; or the model's answerType "nonsense"): the first one on a
+  question → a clarification turn (CLARIFY_PROMPT; not a follow-up); the second → move on with MOVE_ON_TRANSITION
+  (scored 0 when there is no real answer to the question, else the latest evaluation stands);
+- answerType "partial" / "off_topic" → a grounded follow-up / a redirect (only while the category's cfg.MAX_FOLLOWUPS
+  is not reached — enforced here even if the model asks for more; an unacceptable follow-up is dropped after one
+  corrective retry); "good" → move on with a neutral transition.
+Skipping a follow-up ends the question and keeps the latest evaluation; skipping a main question scores it 0 without
+an LLM call. The answer response says what comes next: {next: "followup" | "clarify", prompt} |
+{next: "question", transition} | {next: "complete", transition}. No scores leave this module before completion.
+
+Datetimes: always timezone-aware UTC (the Mongo client is tz_aware), so the API sends them with "+00:00". The room
+counts down from remainingSec (computed here, per turn), never from startedAt on the browser's clock.
+
+expectedPoints are stored with each question and NEVER leave this module through public_view; after completion the
+coveredPoints / missedPoints are shown as feedback. Logs hold ids, lengths, durations and statuses only — never
+answer text, transcripts or questions.
 """
 
+import copy
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -17,12 +44,16 @@ from bson.errors import InvalidId
 from pymongo import ASCENDING, DESCENDING
 
 from app.config import interview as cfg
-from app.services.interview import generation, scoring
+from app.config.settings import settings
+from app.services import core_client
+from app.services.interview import generation, schemas, scoring
 from app.services.llm.errors import LLMError
 
 logger = logging.getLogger(__name__)
 SESSIONS = "interview_sessions"
-
+DEFAULT_TRANSITION = "Thank you. Let's move on to the next question."
+CLARIFY_PROMPT = "Sorry, I didn't quite catch that. Could you answer in a sentence or two?"
+MOVE_ON_TRANSITION = "No problem, let's move on."
 
 class InterviewError(Exception):
     """A clean, user-facing error: HTTP status, code, message (+ optional data / Retry-After)."""
@@ -52,10 +83,13 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
 
 
 async def expire_stale(db, user_id: str) -> int:
-    """Lazy expiry: the user's in_progress interviews older than EXPIRY_HOURS become expired."""
+    """Lazy expiry: the user's in_progress interviews older than EXPIRY_HOURS become expired; so do in_progress
+    interviews of the old one-answer-per-question format (no turns; dev data from before the conversational room)."""
     cutoff = now() - timedelta(hours=cfg.EXPIRY_HOURS)
-    result = await db[SESSIONS].update_many({"userId": user_id, "status": "in_progress", "createdAt": {"$lt": cutoff}},
-                                            {"$set": {"status": "expired"}})
+    result = await db[SESSIONS].update_many(
+        {"userId": user_id, "status": "in_progress",
+         "$or": [{"createdAt": {"$lt": cutoff}}, {"questions.0.turns": {"$exists": False}}]},
+        {"$set": {"status": "expired"}})
     return result.modified_count
 
 
@@ -85,38 +119,104 @@ def _llm_error(exc: LLMError) -> InterviewError:
 
 
 # ── views ───────────────────────────────────────────────────────────────────
-def public_question(q: dict) -> dict:
-    """A question as the candidate may see it — never its expectedPoints."""
-    return {"idx": q["idx"], "text": q["text"], "category": q["category"], "timeLimitSec": q["timeLimitSec"],
-            "startedAt": q.get("startedAt")}
+def remaining_sec(turn: dict, at: Optional[datetime] = None) -> Optional[int]:
+    """Whole seconds left on a started turn (never negative); None when it has not started."""
+    started = _aware(turn.get("startedAt"))
+    if not started:
+        return None
+    left = (started + timedelta(seconds=turn["timeLimitSec"]) - (at or now())).total_seconds()
+    return max(0, math.ceil(left))
 
 
-def public_answer(a: dict) -> dict:
-    keys = ("qIdx", "source", "text", "skipped", "durationSec", "wpm", "fillerCount", "timeExceeded", "scores",
-            "coveredPoints", "missedPoints", "feedback", "evalStatus")
-    return {k: a.get(k) for k in keys}
+def public_turn(turn: dict) -> dict:
+    a = turn.get("answer")
+    return {"t": turn["t"], "kind": turn["kind"], "prompt": turn["prompt"], "timeLimitSec": turn["timeLimitSec"],
+            "startedAt": _aware(turn.get("startedAt")), "remainingSec": None if a else remaining_sec(turn),
+            "answer": ({k: a.get(k) for k in ("text", "source", "skipped", "durationSec", "timeExceeded", "nonAnswer")}
+                       if a else None)}
+
+
+EVALUATION_KEYS = ("scores", "coveredPoints", "missedPoints", "feedback", "answerType", "followUpsAsked", "skipped",
+                   "noClearAnswer", "wpm", "fillerCount")
+
+
+def public_question(q: dict, completed: bool = False) -> dict:
+    """A question as the candidate may see it: the conversation so far — never its expectedPoints; its evaluation
+    only once the interview is completed."""
+    out = {"idx": q["idx"], "text": q["text"], "category": q["category"], "timeLimitSec": q["timeLimitSec"],
+           "status": q.get("status", "open"), "evalStatus": q.get("evalStatus"),
+           "transition": q.get("transition") if q.get("status") == "done" else None,
+           "turns": [public_turn(t) for t in q.get("turns", [])]}
+    if completed and q.get("evaluation"):
+        out["evaluation"] = {**{k: q["evaluation"].get(k) for k in EVALUATION_KEYS}, "offTopic": bool(q.get("offTopic"))}
+    return out
+
+
+def current_turn(doc: dict) -> Optional[dict]:
+    """{qIdx, turn}: the first question that is not done and its last turn; None when every question is done."""
+    for q in doc["questions"]:
+        if q.get("status") != "done":
+            return {"qIdx": q["idx"], "turn": max(0, len(q["turns"]) - 1)}  # not written yet → turn 0
+    return None
+
+
+def _role(doc: dict) -> dict:
+    return {"roleId": doc.get("roleId"), "roleTitle": doc.get("roleTitle") or doc.get("domain")}  # domain: pre-roles docs
 
 
 def public_view(doc: dict) -> dict:
+    doc = _legacy(doc)
+    completed = doc["status"] == "completed"
     return {
-        "id": str(doc["_id"]), "domain": doc["domain"], "difficulty": doc["difficulty"], "mode": doc["mode"],
-        "status": doc["status"], "createdAt": doc["createdAt"], "completedAt": doc.get("completedAt"),
-        "questions": [public_question(q) for q in doc["questions"]],
-        "answers": [public_answer(a) for a in doc.get("answers", [])],
+        "id": str(doc["_id"]), **_role(doc), "difficulty": doc["difficulty"], "mode": doc["mode"],
+        "status": doc["status"], "createdAt": _aware(doc["createdAt"]), "completedAt": _aware(doc.get("completedAt")),
+        "questions": [public_question(q, completed) for q in doc["questions"]],
+        "current": current_turn(doc) if doc["status"] == "in_progress" else None,
         "overall": doc.get("overall"), "report": doc.get("report"),
-        "limits": {"timeLimitSec": cfg.TIME_LIMIT_SEC, "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS},
+        "limits": {"timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
+                   "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS, "maxFollowUps": cfg.MAX_FOLLOWUPS},
+        "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE},
         "serverTime": now(),
     }
 
 
 def summary_view(doc: dict) -> dict:
-    return {"id": str(doc["_id"]), "domain": doc["domain"], "difficulty": doc["difficulty"], "mode": doc["mode"],
-            "status": doc["status"], "createdAt": doc["createdAt"], "completedAt": doc.get("completedAt"),
+    return {"id": str(doc["_id"]), **_role(doc), "difficulty": doc["difficulty"], "mode": doc["mode"],
+            "status": doc["status"], "createdAt": _aware(doc["createdAt"]), "completedAt": _aware(doc.get("completedAt")),
             "questionCount": len(doc["questions"]), "overall": doc.get("overall")}
 
 
+def _legacy(doc: dict) -> dict:
+    """Read-only view of an interview stored before turns existed (one answer per question): one main turn each."""
+    if not doc["questions"] or "turns" in doc["questions"][0]:
+        return doc
+    by_idx = {a["qIdx"]: a for a in doc.get("answers", [])}
+    questions = []
+    for q in doc["questions"]:
+        a = by_idx.get(q["idx"])
+        turn = {"t": 0, "kind": "main", "prompt": q["text"], "timeLimitSec": q["timeLimitSec"], "startedAt": q.get("startedAt"),
+                "answer": ({k: a.get(k) for k in ("text", "source", "skipped", "durationSec", "timeExceeded")} if a else None)}
+        ev = ({**{k: a.get(k) for k in EVALUATION_KEYS}, "followUpsAsked": 0} if a and a.get("evalStatus") == "done" else None)
+        questions.append({**q, "turns": [turn], "evaluation": ev, "status": "done" if a else "open",
+                          "evalStatus": a.get("evalStatus") if a else None})
+    return {**doc, "questions": questions}
+
+
 # ── create ──────────────────────────────────────────────────────────────────
-async def create(db, user_id: str, domain: str, difficulty: str, mode: str) -> dict:
+async def allowed_role(user_id: str, role_id: str) -> dict:
+    """The selected career (still in the user's matches) from CoreServices, else 403 ROLE_NOT_SELECTED."""
+    try:
+        roles = await core_client.get_interview_roles(user_id, role_id)
+    except core_client.CoreUnavailable as exc:
+        raise InterviewError(503, exc.code, "Career matching is temporarily unavailable. Please try again shortly.")
+    role = next((r for r in roles if r.get("roleId") == role_id), None)
+    if not role:
+        raise InterviewError(403, "ROLE_NOT_SELECTED",
+                             "Select this career on Career Matches first to practise interviews for it.")
+    return role
+
+
+async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> dict:
     await expire_stale(db, user_id)
     running = await db[SESSIONS].find_one({"userId": user_id, "status": "in_progress"}, {"_id": 1})
     if running:
@@ -126,27 +226,29 @@ async def create(db, user_id: str, domain: str, difficulty: str, mode: str) -> d
     if today >= cfg.MAX_INTERVIEWS_PER_DAY:
         raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
                              f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. Try again tomorrow.")
+    role = await allowed_role(user_id, role_id)  # nothing sent to the AI for a career that is not selected
     avoid: List[str] = []
-    async for d in db[SESSIONS].find({"userId": user_id, "domain": domain}, {"questions.text": 1}).sort("createdAt", -1):
-        avoid += [q["text"] for q in d.get("questions", [])]
+    async for d in db[SESSIONS].find({"userId": user_id, "roleId": role_id}, {"questions.text": 1}).sort("createdAt", -1):
+        avoid += [q["text"] for q in d.get("questions", []) if q.get("text")]
         if len(avoid) >= cfg.AVOID_LAST:
             break
-    plan = cfg.category_plan(cfg.QUESTION_COUNT)
+    avoid = avoid[:cfg.AVOID_LAST]
     try:
-        items, prompt_ref = await generation.questions(domain, difficulty, plan, avoid[:cfg.AVOID_LAST], user_id)
+        plan, first, prompt_ref = await generation.plan(role, difficulty, avoid, user_id)
     except LLMError as exc:  # not created → not counted
-        logger.warning("interview questions failed code=%s", exc.code)
+        logger.warning("interview plan failed code=%s", exc.code)
         raise _llm_error(exc)
-    time_limit = min(cfg.TIME_LIMIT_SEC, cfg.MAX_TIME_LIMIT_SEC)
     doc = {
-        "userId": user_id, "domain": domain, "difficulty": difficulty, "mode": mode, "status": "in_progress",
-        "questions": [{"idx": i, "text": q.text, "category": q.category, "timeLimitSec": time_limit,
-                       "expectedPoints": q.expectedPoints, "startedAt": None} for i, q in enumerate(items)],
-        "answers": [], "overall": None, "report": None, "promptRefs": {"questions": prompt_ref},
+        "userId": user_id, "roleId": role_id, "roleTitle": role.get("title") or role_id,
+        "roleSkills": list(role.get("requirements") or [])[:10], "difficulty": difficulty, "mode": mode,
+        "status": "in_progress", "plan": plan, "avoidTexts": avoid,
+        "questions": [_empty_question(i, slot["category"]) for i, slot in enumerate(plan)],
+        "overall": None, "report": None, "promptRefs": {"questions": prompt_ref},
         "createdAt": now(), "completedAt": None,
     }
+    _fill(doc["questions"][0], first, prompt_ref)
     doc["_id"] = (await db[SESSIONS].insert_one(doc)).inserted_id
-    logger.info("interview created session=%s questions=%d mode=%s", doc["_id"], len(items), mode)
+    logger.info("interview created session=%s slots=%d mode=%s", doc["_id"], len(plan), mode)
     return public_view(doc)
 
 
@@ -166,76 +268,230 @@ async def delete(db, user_id: str, session_id: str) -> None:
         raise InterviewError(404, "INTERVIEW_NOT_FOUND", "Interview not found.")
 
 
-def _question(doc: dict, idx: int) -> dict:
-    if not 0 <= idx < len(doc["questions"]):
-        raise InterviewError(404, "QUESTION_NOT_FOUND", "Question not found.")
-    return doc["questions"][idx]
+# ── the conversation ────────────────────────────────────────────────────────
+def _new_turn(t: int, kind: str, prompt: str, limit: int) -> dict:
+    return {"t": t, "kind": kind, "prompt": prompt, "timeLimitSec": limit, "startedAt": None, "answer": None}
 
 
-async def start_question(db, user_id: str, session_id: str, idx: int) -> dict:
+def _empty_question(idx: int, category: str) -> dict:
+    """A plan slot whose question is not written yet (text None, no turns)."""
+    return {"idx": idx, "category": category, "text": None, "expectedPoints": [],
+            "timeLimitSec": min(cfg.TIME_LIMIT_SEC, cfg.MAX_TIME_LIMIT_SEC), "status": "open", "evalStatus": None,
+            "evaluation": None, "transition": None, "turns": [], "note": None, "clarified": False, "offTopic": False}
+
+
+def _fill(q: dict, nq, prompt_ref: str) -> None:
+    """Writes a generated question into its slot, with its main turn."""
+    q.update({"text": nq.text, "expectedPoints": list(nq.expectedPoints), "promptRef": prompt_ref,
+              "turns": [_new_turn(0, "main", nq.text, q["timeLimitSec"])]})
+
+
+def interview_context(doc: dict, next_idx: Optional[int]) -> dict:
+    """What the model sees about the interview so far: role, difficulty, plan, the next slot, the private notes and
+    the questions already asked (never earlier answers)."""
+    plan = doc.get("plan") or [{"category": q["category"], "topic": ""} for q in doc["questions"]]
+    slot = {"slot": next_idx + 1, **plan[next_idx]} if next_idx is not None and next_idx < len(plan) else None
+    return {"role": {"title": doc.get("roleTitle") or "", "requirements": doc.get("roleSkills") or []},
+            "difficulty": doc["difficulty"], "plan": plan, "next_slot": slot,
+            "notes": [{"question": q["idx"] + 1, "note": q["note"]} for q in doc["questions"] if q.get("note")],
+            "asked": [q["text"] for q in doc["questions"] if q.get("text")], "avoid": doc.get("avoidTexts") or []}
+
+
+async def _write_question(doc: dict, idx: int, previous: dict, user_id: str) -> None:
+    """interview_next_question for slot idx (raises LLMError / GenerationFailed)."""
+    nq, ref = await generation.next_question(interview_context(doc, idx), previous, user_id)
+    _fill(doc["questions"][idx], nq, ref)
+
+
+def _previous(q: dict) -> dict:
+    ev = q.get("evaluation") or {}
+    return {"answerType": ev.get("answerType"), "skipped": bool(ev.get("skipped")), "noClearAnswer": bool(ev.get("noClearAnswer"))}
+
+
+def _turn(doc: dict, idx: int, t: int) -> tuple:
+    """(question, turn) for the CURRENT turn only (the conversation goes in order)."""
+    if not 0 <= idx < len(doc["questions"]) or not 0 <= t < len(doc["questions"][idx]["turns"]):
+        raise InterviewError(404, "TURN_NOT_FOUND", "Question not found.")
+    if current_turn(doc) != {"qIdx": idx, "turn": t}:
+        raise InterviewError(409, "TURN_NOT_CURRENT", "This is not the current question.", data={"current": current_turn(doc)})
+    q = doc["questions"][idx]
+    return q, q["turns"][t]
+
+
+async def start_turn(db, user_id: str, session_id: str, idx: int, t: int) -> dict:
+    """Starts the turn's clock (once) → {question, turn (with remainingSec), serverTime}. A question that is not
+    written yet (the one before ended without an evaluation) is written first (interview_next_question)."""
     doc = await _own(db, user_id, session_id)
     _open(doc)
-    q = _question(doc, idx)
-    if not q.get("startedAt"):
-        started = now()
-        await db[SESSIONS].update_one({"_id": doc["_id"], f"questions.{idx}.startedAt": None},
-                                      {"$set": {f"questions.{idx}.startedAt": started}})
+    if 0 <= idx < len(doc["questions"]) and current_turn(doc) == {"qIdx": idx, "turn": t} and t == 0 \
+            and not doc["questions"][idx].get("text"):
+        try:
+            await _write_question(doc, idx, _previous(doc["questions"][idx - 1]) if idx else {}, user_id)
+        except LLMError as exc:
+            logger.warning("interview next question failed session=%s q=%d code=%s", doc["_id"], idx, exc.code)
+            raise _llm_error(exc)
+        await db[SESSIONS].update_one({"_id": doc["_id"]}, {"$set": {f"questions.{idx}": doc["questions"][idx]}})
+    q, turn = _turn(doc, idx, t)
+    if not turn.get("startedAt"):
+        await db[SESSIONS].update_one({"_id": doc["_id"], f"questions.{idx}.turns.{t}.startedAt": None},
+                                      {"$set": {f"questions.{idx}.turns.{t}.startedAt": now()}})
         doc = await db[SESSIONS].find_one({"_id": doc["_id"]})
-        q = doc["questions"][idx]
-    return {"question": public_question(q), "serverTime": now()}
+        q, turn = doc["questions"][idx], doc["questions"][idx]["turns"][t]
+    return {"question": public_question(q), "turn": public_turn(turn), "serverTime": now()}
 
 
-# ── answers ─────────────────────────────────────────────────────────────────
-def _zero_answer(q: dict, source: str) -> dict:
+def _zero_evaluation(q: dict, source: str, no_clear_answer: bool = False) -> dict:
     return {"scores": {"technical": 0, "problemSolving": 0 if q["category"] == "problem_solving" else None,
                        "clarity": 0, "confidence": 0 if source == "speech" else None},
             "coveredPoints": [], "missedPoints": list(q["expectedPoints"]),
-            "feedback": "This question was skipped.", "evalStatus": "done"}
+            "feedback": "No clear answer was given." if no_clear_answer else "This question was skipped.",
+            "answerType": "nonsense" if no_clear_answer else None, "followUpsAsked": 0,
+            "skipped": not no_clear_answer, "noClearAnswer": no_clear_answer, "wpm": None, "fillerCount": None}
 
 
-async def answer(db, user_id: str, session_id: str, idx: int, text: str, source: str,
-                 duration_sec: Optional[float] = None, skipped: bool = False) -> dict:
+def _real_answers(q: dict) -> List[str]:
+    """The candidate's real answers to the question (no skips, no non-answers), in order."""
+    return [t["answer"]["text"] for t in q["turns"]
+            if t.get("answer") and not t["answer"]["skipped"] and not t["answer"].get("nonAnswer")]
+
+
+def _spoken(q: dict) -> tuple:
+    """(joined text, total seconds, any) of the question's spoken real answers (wpm / fillers over all turns)."""
+    spoken = [t["answer"] for t in q["turns"] if t.get("answer") and not t["answer"]["skipped"]
+              and not t["answer"].get("nonAnswer") and t["answer"]["source"] == "speech"]
+    return " ".join(a["text"] for a in spoken), sum(a.get("durationSec") or 0 for a in spoken), bool(spoken)
+
+
+def _followups(q: dict) -> int:
+    return sum(1 for t in q["turns"] if t["kind"] == "followup")
+
+
+def _evaluation(q: dict, ev, prompt_ref: str) -> dict:
+    """The stored evaluation of the whole question from the model's latest combined evaluation (capped scores)."""
+    words = scoring.word_count(" ".join(_real_answers(q)))
+    expected = len(q["expectedPoints"])
+    text, seconds, spoken = _spoken(q)
+    return {"scores": {"technical": scoring.capped(ev.technicalAccuracy, len(ev.coveredPoints), expected, words),
+                       "problemSolving": scoring.capped(ev.problemSolving, len(ev.coveredPoints), expected, words),
+                       "clarity": ev.clarity, "confidence": ev.confidence},
+            "coveredPoints": ev.coveredPoints, "missedPoints": ev.missedPoints, "feedback": ev.feedback,
+            "answerType": ev.answerType, "followUpsAsked": _followups(q), "skipped": False, "noClearAnswer": False,
+            "wpm": scoring.wpm(text, seconds) if spoken else None,
+            "fillerCount": scoring.filler_count(text) if spoken else None, "promptRef": prompt_ref}
+
+
+def _end(q: dict, transition: str) -> None:
+    q.update({"status": "done", "evalStatus": "done", "transition": transition or DEFAULT_TRANSITION})
+    if q.get("evaluation"):
+        q["evaluation"]["followUpsAsked"] = _followups(q)
+
+
+def _non_answer(q: dict, turn: dict, source: str) -> None:
+    """First non-answer on a question → a clarification turn; the second → move on (0 if nothing real was said)."""
+    turn["answer"]["nonAnswer"] = True
+    if not q.get("clarified"):
+        q["clarified"] = True
+        q["evalStatus"] = "done" if q.get("evaluation") else None
+        q["turns"].append(_new_turn(len(q["turns"]), "clarify", CLARIFY_PROMPT, turn["timeLimitSec"]))
+        return
+    if not q.get("evaluation"):
+        q["evaluation"] = _zero_evaluation(q, source, no_clear_answer=True)
+    _end(q, MOVE_ON_TRANSITION)
+
+
+def _next_step(doc: dict, q: dict) -> dict:
+    if q["status"] != "done":
+        turn = q["turns"][-1]
+        return {"next": "clarify" if turn["kind"] == "clarify" else "followup", "prompt": turn["prompt"],
+                "qIdx": q["idx"], "turn": turn["t"]}
+    if q["idx"] + 1 < len(doc["questions"]):
+        return {"next": "question", "transition": q["transition"], "qIdx": q["idx"] + 1, "turn": 0}
+    return {"next": "complete", "transition": q["transition"]}
+
+
+async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text: str, source: str,
+                      duration_sec: Optional[float] = None, skipped: bool = False) -> dict:
+    """Answers the current turn → {next: "followup" | "clarify", prompt} | {next: "question", transition} |
+    {next: "complete", transition}. An LLM failure stores the answer with evalStatus "failed" and raises (503 …):
+    post the same turn again."""
     doc = await _own(db, user_id, session_id)
     _open(doc)
-    q = _question(doc, idx)
-    if not q.get("startedAt"):
-        raise InterviewError(409, "QUESTION_NOT_STARTED", "Start the question before answering it.")
-    existing = next((a for a in doc.get("answers", []) if a["qIdx"] == idx), None)
-    if existing and existing.get("evalStatus") != "failed":
+    q, turn = _turn(doc, idx, t)
+    if not turn.get("startedAt"):
+        raise InterviewError(409, "TURN_NOT_STARTED", "Start the question before answering it.")
+    if turn.get("answer") and q.get("evalStatus") != "failed":
         raise InterviewError(409, "ALREADY_ANSWERED", "This question was already answered.")
 
-    elapsed = max(0.0, (now() - _aware(q["startedAt"])).total_seconds())
+    elapsed = max(0.0, (now() - _aware(turn["startedAt"])).total_seconds())
     duration = min(elapsed, duration_sec) if duration_sec is not None and duration_sec >= 0 else elapsed
     text = (text or "").strip()[:cfg.MAX_ANSWER_CHARS]
     skipped = bool(skipped) or not text
-    words = scoring.word_count(text)
-    entry = {"qIdx": idx, "source": source, "text": "" if skipped else text, "skipped": skipped,
-             "durationSec": round(duration, 1), "timeExceeded": elapsed > q["timeLimitSec"] + cfg.GRACE_SEC,
-             "wpm": scoring.wpm(text, duration) if source == "speech" and not skipped else None,
-             "fillerCount": scoring.filler_count(text) if source == "speech" and not skipped else None}
-    error = None
-    if skipped:
-        entry.update(_zero_answer(q, source))
+    turn["answer"] = {"text": "" if skipped else text, "source": source, "skipped": skipped,
+                      "durationSec": round(duration, 1), "timeExceeded": elapsed > turn["timeLimitSec"] + cfg.GRACE_SEC}
+    next_idx = idx + 1 if idx + 1 < len(doc["questions"]) else None
+    error, kind = None, "skip"
+    if skipped:  # no LLM call; the next question is written when it is started
+        if not q.get("evaluation"):
+            q["evaluation"] = _zero_evaluation(q, source)
+        _end(q, q.get("lastTransition") if q.get("evaluation", {}).get("answerType") else DEFAULT_TRANSITION)
+    elif schemas.is_non_answer(text):  # no LLM call
+        kind = "non_answer"
+        _non_answer(q, turn, source)
     else:
+        kind = "eval"
+        before = copy.deepcopy(q)
         try:
-            ev, prompt_ref = await generation.evaluate(q, text, source, user_id)
-            expected = len(q["expectedPoints"])
-            entry.update({
-                "scores": {"technical": scoring.capped(ev.technicalAccuracy, len(ev.coveredPoints), expected, words),
-                           "problemSolving": scoring.capped(ev.problemSolving, len(ev.coveredPoints), expected, words),
-                           "clarity": ev.clarity, "confidence": ev.confidence},
-                "coveredPoints": ev.coveredPoints, "missedPoints": ev.missedPoints, "feedback": ev.feedback,
-                "evalStatus": "done", "promptRef": prompt_ref})
+            await _evaluate(doc, q, turn, source, next_idx, user_id)
         except LLMError as exc:
-            entry.update({"scores": None, "coveredPoints": [], "missedPoints": [], "feedback": "", "evalStatus": "failed"})
+            q.clear()
+            q.update(before)
+            q["evalStatus"] = "failed"
             error = exc
-    answers = [a for a in doc.get("answers", []) if a["qIdx"] != idx] + [entry]
-    await db[SESSIONS].update_one({"_id": doc["_id"]}, {"$set": {"answers": sorted(answers, key=lambda a: a["qIdx"])}})
-    logger.info("interview answer session=%s q=%d source=%s len=%d duration=%.1f late=%s eval=%s", doc["_id"], idx, source,
-                len(text), duration, entry["timeExceeded"], entry["evalStatus"] if not error else f"failed:{error.code}")
+    updates = {f"questions.{idx}": q}
+    if next_idx is not None and doc["questions"][next_idx].get("text"):
+        updates[f"questions.{next_idx}"] = doc["questions"][next_idx]
+    await db[SESSIONS].update_one({"_id": doc["_id"]}, {"$set": updates})
+    logger.info("interview answer session=%s q=%d turn=%d kind=%s source=%s len=%d duration=%.1f late=%s path=%s eval=%s "
+                "type=%s followups=%d", doc["_id"], idx, t, turn["kind"], source, len(text), duration,
+                turn["answer"]["timeExceeded"], kind, f"failed:{error.code}" if error else q.get("evalStatus"),
+                (q.get("evaluation") or {}).get("answerType"), _followups(q))
     if error:
         raise _llm_error(error)
-    return {"answer": public_answer(entry)}
+    return _next_step(doc, q)
+
+
+async def _evaluate(doc: dict, q: dict, turn: dict, source: str, next_idx: Optional[int], user_id: str) -> None:
+    """One evaluation of all real answers so far; then a follow-up, a clarification or the end of the question (with
+    the next question from the evaluation, else one interview_next_question call). Raises LLMError."""
+    answers = _real_answers(q)
+    left = max(0, cfg.MAX_FOLLOWUPS.get(q["category"], 0) - _followups(q))
+    ictx = interview_context(doc, next_idx)
+    if len(answers) == 1:
+        ev, ref, dropped = await generation.evaluate(ictx, q, answers[0], source, left, user_id)
+    else:
+        ev, ref, dropped = await generation.evaluate_followup(
+            ictx, q, answers, [t["prompt"] for t in q["turns"] if t["kind"] == "followup"], source, left, user_id)
+    if ev.answerType == "nonsense":
+        _non_answer(q, turn, source)
+        return
+    q["evaluation"] = _evaluation(q, ev, ref)  # the latest combined evaluation replaces the earlier one
+    q["evalStatus"] = "done"
+    q["note"] = ev.note or q.get("note")
+    q["offTopic"] = bool(q.get("offTopic")) or ev.answerType == "off_topic"
+    q["lastTransition"] = ev.transition or DEFAULT_TRANSITION
+    if dropped:
+        logger.info("interview follow-up dropped session=%s q=%d", doc["_id"], q["idx"])
+    if ev.followUp and left > 0 and ev.answerType in ("partial", "off_topic"):
+        q["turns"].append(_new_turn(len(q["turns"]), "followup", ev.followUp, cfg.FOLLOWUP_TIME_LIMIT_SEC))
+        q["evaluation"]["followUpsAsked"] = _followups(q)
+        return
+    _end(q, q["lastTransition"])
+    if next_idx is not None and not doc["questions"][next_idx].get("text"):
+        nq = generation.valid_next(ev.nextQuestion, ictx)
+        if nq is not None:
+            _fill(doc["questions"][next_idx], nq, ref)
+        else:  # missing / invalid → one separate call (its failure → evalStatus failed → retry)
+            await _write_question(doc, next_idx, {"answerType": ev.answerType, "skipped": False}, user_id)
 
 
 # ── complete / abandon ──────────────────────────────────────────────────────
@@ -252,6 +508,14 @@ async def _write_report(db, doc: dict, user_id: str) -> dict:
     return doc
 
 
+def _scoring_entry(q: dict) -> dict:
+    """One question as scoring.overall expects it (an "answer"): the evaluation + speech over all turns."""
+    ev = q["evaluation"]
+    text, _seconds, spoken = _spoken(q)
+    return {"qIdx": q["idx"], "source": "speech" if spoken else "text", "skipped": bool(ev.get("skipped")),
+            "text": text, "scores": ev.get("scores") or {}, "wpm": ev.get("wpm"), "fillerCount": ev.get("fillerCount")}
+
+
 async def complete(db, user_id: str, session_id: str) -> dict:
     doc = await _own(db, user_id, session_id)
     if doc["status"] == "completed":
@@ -259,25 +523,25 @@ async def complete(db, user_id: str, session_id: str) -> dict:
             doc = await _write_report(db, doc, user_id)
         return public_view(doc)
     _open(doc)
-    failed = [a["qIdx"] for a in doc.get("answers", []) if a.get("evalStatus") == "failed"]
+    failed = [q["idx"] for q in doc["questions"] if q.get("evalStatus") == "failed"]
     if failed:
         raise InterviewError(409, "EVALUATION_PENDING", "Some answers are not evaluated yet. Retry them first.",
                              data={"qIdx": failed})
-    answered = {a["qIdx"] for a in doc.get("answers", [])}
-    answers = list(doc.get("answers", []))
-    for q in doc["questions"]:
-        if q["idx"] not in answered:
-            source = "speech" if doc["mode"] == "video" else "text"
-            answers.append({"qIdx": q["idx"], "source": source, "text": "", "skipped": True, "durationSec": 0,
-                            "wpm": None, "fillerCount": None, "timeExceeded": False, **_zero_answer(q, source)})
-    answers.sort(key=lambda a: a["qIdx"])
-    totals = scoring.overall(doc["questions"], answers, doc["mode"])
+    source = "speech" if doc["mode"] == "video" else "text"
+    for q in doc["questions"]:  # never answered / never written → skipped (0); an open follow-up → the latest stands
+        if not q.get("evaluation"):
+            q["evaluation"] = _zero_evaluation(q, source)
+        q["status"] = "done"
+        q["transition"] = q.get("transition") or q.get("lastTransition") or DEFAULT_TRANSITION
+    totals = scoring.overall(doc["questions"], [_scoring_entry(q) for q in doc["questions"]], doc["mode"])
     done = await db[SESSIONS].find_one_and_update(
         {"_id": doc["_id"], "status": "in_progress"},
-        {"$set": {"answers": answers, "overall": totals, "status": "completed", "completedAt": now()}}, return_document=True)
+        {"$set": {"questions": doc["questions"], "overall": totals, "status": "completed", "completedAt": now()}},
+        return_document=True)
     if not done:
         raise InterviewError(409, "INTERVIEW_COMPLETED", "This interview is already completed.")
-    logger.info("interview completed session=%s total=%s", doc["_id"], totals["total"])
+    logger.info("interview completed session=%s total=%s followups=%d", doc["_id"], totals["total"],
+                sum(q["evaluation"].get("followUpsAsked") or 0 for q in doc["questions"]))
     done = await _write_report(db, done, user_id)
     return public_view(done)
 
@@ -294,12 +558,13 @@ async def abandon(db, user_id: str, session_id: str) -> dict:
 async def summary_for(db, user_id: str) -> dict:
     await expire_stale(db, user_id)
     completed = [d async for d in db[SESSIONS].find({"userId": user_id, "status": "completed"},
-                                                    {"overall": 1, "completedAt": 1, "domain": 1}).sort("completedAt", -1)]
+                                                    {"overall": 1, "completedAt": 1, "roleId": 1, "roleTitle": 1, "domain": 1})
+                 .sort("completedAt", -1)]
     latest = completed[0] if completed else None
     return {
         "completed": len(completed),
-        "lastCompletedAt": latest["completedAt"] if latest else None,
-        "latest": ({"domain": latest["domain"], **(latest.get("overall") or {})} if latest else None),
+        "lastCompletedAt": _aware(latest["completedAt"]) if latest else None,
+        "latest": ({**_role(latest), **(latest.get("overall") or {})} if latest else None),
         "trend": [d["overall"]["total"] for d in reversed(completed[:5]) if d.get("overall")],
     }
 
