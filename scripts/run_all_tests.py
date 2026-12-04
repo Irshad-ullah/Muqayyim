@@ -3,9 +3,10 @@
 Run every Muqayyim test suite and record the result permanently.
 
 Suites (each in its own process; the suites create and drop their own test
-databases, ai_db_test / core_db_test, so every run starts from a fresh state):
+databases, ai_db_test / core_db_test / interview_db_test, so every run starts fresh):
   ai        AIServices pytest (normal; slow tests deselected by pytest.ini)
   ai-slow   AIServices pytest -m slow (real embedding model; known xfails expected)
+  interview InterviewService pytest (Module 8; its own venv, or the AIServices venv — same pinned stack)
   core      CoreServices Jest
   gateway   API Gateway Jest
   frontend  CoreServices/frontend: node --test, then Vitest
@@ -37,6 +38,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 AI = ROOT / "AIServices" / "backend"
 PY = AI / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+INTERVIEW = ROOT / "InterviewService"
+_INTERVIEW_PY = INTERVIEW / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+# InterviewService pins the same package versions as the AIServices venv; use its own venv when it exists.
+INTERVIEW_PY = _INTERVIEW_PY if _INTERVIEW_PY.exists() else PY
 TESTING = ROOT / "docs" / "testing"
 RUNS = TESTING / "runs"
 LOG_MD = TESTING / "test-runs.md"
@@ -57,6 +62,9 @@ SUITES = {
     "ai-slow": {"label": "AIServices pytest -m slow (real model)", "cwd": AI,
                 "cmd": [str(PY), "-m", "pytest", "-q", "-p", "no:warnings", "-p", "no:cacheprovider", "-m", "slow"],
                 "kind": "pytest"},
+    "interview": {"label": "InterviewService pytest", "cwd": INTERVIEW,
+                  "cmd": [str(INTERVIEW_PY), "-m", "pytest", "-q", "-p", "no:warnings", "-p", "no:cacheprovider"],
+                  "kind": "pytest"},
     "core": {"label": "CoreServices Jest", "cwd": ROOT / "CoreServices", "cmd": ["npm", "test"], "kind": "jest"},
     "gateway": {"label": "API Gateway Jest", "cwd": ROOT / "API Gateway", "cmd": ["npm", "test"], "kind": "jest"},
     "frontend": {"label": "Frontend node --test + Vitest", "cwd": ROOT / "CoreServices" / "frontend",
@@ -205,7 +213,7 @@ def suite_failed(result: dict) -> bool:
 
 
 def counts_text(name: str, c: dict) -> str:
-    if name.startswith("ai"):
+    if name.startswith("ai") or name == "interview":
         parts = [f"{c['passed']} passed", f"{c['failed']} failed"]
         parts += [f"{c[k]} {k}" for k in ("skipped", "xfailed", "xpassed", "errors", "deselected") if c.get(k)]
         return ", ".join(parts)
@@ -287,7 +295,8 @@ def main() -> int:
         wall = time.perf_counter() - t
         (raw_dir / f"{name}.log").write_text(mask(text), encoding="utf8")
         parsed = PARSERS[suite["kind"]](text)
-        result = {"name": name, "label": suite["label"], "command": " ".join(suite["cmd"][-6:] if name.startswith("ai") else suite["cmd"]),
+        pytest_suite = name.startswith("ai") or name == "interview"
+        result = {"name": name, "label": suite["label"], "command": " ".join(suite["cmd"][-6:] if pytest_suite else suite["cmd"]),
                   "exit_code": code, "wall_s": round(wall, 1), **parsed}
         result["status"] = "failed" if suite_failed(result) else "passed"
         results.append(result)
