@@ -23,6 +23,9 @@ const MESSAGES = {
   INTERVIEW_EXPIRED: 'This interview expired (it was open for more than 2 hours).',
   INTERVIEW_NOT_FOUND: 'This interview was not found.',
   EVALUATION_PENDING: 'Some answers still need to be evaluated. Retry them first.',
+  ROLE_NOT_SELECTED: 'This career is no longer one of your selected careers. Choose another one, or select it again in Career Matches.',
+  MATCHING_UNAVAILABLE: 'Career matching is temporarily unavailable. Please try again shortly.',
+  EMBEDDINGS_PENDING: 'Your profile skills are still being processed. Please try again in a minute.',
 };
 
 export const errorMessage = (err) => {
@@ -36,24 +39,61 @@ export const errorMessage = (err) => {
   return err.message || 'Something went wrong. Please try again.';
 };
 
-/** The question to show: the first one without an evaluated answer (a failed evaluation stays current). */
-export const currentIndex = (session) => {
-  const done = new Set((session.answers || []).filter((a) => a.evalStatus === 'done').map((a) => a.qIdx));
-  const next = session.questions.findIndex((q) => !done.has(q.idx));
-  return next === -1 ? session.questions.length : next;
+export const openingLine = (roleTitle, count = 7) => `Hi, I'll be interviewing you for the ${roleTitle} role today. `
+  + `We'll go through about ${count} questions — answer as you would in a real interview.`;
+export const CLOSING_LINE = "That's all from me — thanks for your time. Your report is ready.";
+const ASK_KIND = { main: 'question', followup: 'followup', clarify: 'clarify' };
+
+/**
+ * The conversation so far as chat bubbles, in order: the interviewer's opening line (when `opening` is given), for
+ * every question reached each turn's interviewer prompt (question / follow-up / clarification) and the candidate's
+ * answer, the interviewer's transition when a question is done (not after the last one), and the closing line when
+ * `finished`. Questions after `current` are not shown yet. No scores.
+ */
+export const transcript = (questions, current, { opening, finished = false } = {}) => {
+  const out = opening ? [{ key: 'opening', who: 'interviewer', kind: 'opening', text: opening }] : [];
+  for (const q of questions) {
+    if (current && q.idx > current.qIdx) break;
+    (q.turns || []).forEach((t, i) => {
+      if (current && q.idx === current.qIdx && i > current.turn) return;
+      out.push({ key: `${q.idx}-${i}-ask`, who: 'interviewer', kind: ASK_KIND[t.kind] || 'question',
+        text: t.prompt, qIdx: q.idx });
+      if (t.answer) {
+        out.push({ key: `${q.idx}-${i}-answer`, who: 'candidate', kind: 'answer', text: t.answer.text,
+          skipped: !!t.answer.skipped, qIdx: q.idx });
+      }
+    });
+    if (q.status === 'done' && q.transition && q.idx < questions.length - 1) {
+      out.push({ key: `${q.idx}-transition`, who: 'interviewer', kind: 'transition', text: q.transition, qIdx: q.idx });
+    }
+  }
+  if (finished) out.push({ key: 'closing', who: 'interviewer', kind: 'closing', text: CLOSING_LINE });
+  return out;
 };
 
-export const clockSkew = (serverTime, now = Date.now()) => {
-  const t = Date.parse(serverTime);
-  return Number.isFinite(t) ? t - now : 0;
+/** The questions after one answer, updated locally from the answer response (what comes next). */
+export const applyStep = (questions, qIdx, t, answer, step) => questions.map((q) => {
+  if (q.idx !== qIdx) return q;
+  const turns = q.turns.map((x, i) => (i === t ? { ...x, answer, remainingSec: null } : x));
+  if (step.next === 'followup' || step.next === 'clarify') {
+    return { ...q, evalStatus: 'done', turns: [...turns, { t: step.turn, kind: step.next, prompt: step.prompt,
+      timeLimitSec: null, startedAt: null, remainingSec: null, answer: null }] };
+  }
+  return { ...q, evalStatus: 'done', status: 'done', transition: step.transition || null, turns };
+});
+
+/**
+ * The countdown: the server sends remainingSec for a started, unanswered question; the browser counts down from the
+ * moment it received it, on its own clock. startedAt is never parsed here (a timestamp without its offset once made
+ * questions look hours old in UTC+5 and every question was auto-skipped).
+ */
+export const deadlineFrom = (remainingSec, timeLimitSec, receivedAt = Date.now()) => {
+  const sec = Number.isFinite(remainingSec) ? Math.max(0, remainingSec) : timeLimitSec;
+  return receivedAt + sec * 1000;
 };
 
-/** Seconds left on a started question (never negative), on the server's clock. */
-export const remainingSec = (startedAt, timeLimitSec, skew = 0, now = Date.now()) => {
-  const start = Date.parse(startedAt);
-  if (!Number.isFinite(start)) return timeLimitSec;
-  return Math.max(0, Math.ceil((start + timeLimitSec * 1000 - (now + skew)) / 1000));
-};
+/** Whole seconds left until the deadline (never negative). */
+export const secondsLeft = (deadline, now = Date.now()) => Math.max(0, Math.ceil((deadline - now) / 1000));
 
 export const formatClock = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 

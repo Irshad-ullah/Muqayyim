@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Loader2, Play, Trash2 } from 'lucide-react';
+import { Compass, Loader2, Play, Trash2 } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import Badge from '../../components/Badge.jsx';
 import { interviewService } from '../../services/interviewService.js';
 import InterviewShell, { ConfirmDialog, isConsentError, useAiConsent } from './InterviewShell.jsx';
 import { STATUS_LABELS, errorMessage, formatDate, trendPoints } from './interviewRules.js';
 
-// Module 8 Phase 3: /interview — set up a mock interview (domain, difficulty, mode; text only for now) or resume the
-// one in progress, and the history of past interviews (open report, delete) with a trend of the completed totals.
+// Module 8 Phase 3: /interview — set up a mock interview for one of the user's selected careers (Career Matches →
+// "Select this career", still in the matches; the Role Assessment rule), difficulty and mode (text only for now) — or
+// resume the one in progress — and the history of past interviews (open report, delete) with a trend of the completed totals.
 
 const STATUS_VARIANT = { completed: 'advanced', in_progress: 'intermediate', abandoned: 'neutral', expired: 'developing' };
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -28,7 +29,7 @@ function InterviewHome({ onConsentRequired }) {
   const [options, setOptions] = useState(null);
   const [history, setHistory] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const [choice, setChoice] = useState({ domain: '', difficulty: 'medium', mode: 'text' });
+  const [choice, setChoice] = useState({ roleId: '', difficulty: 'medium', mode: 'text' });
   const [start, setStart] = useState({ busy: false, error: '', resumeId: null });
 
   const failed = useCallback((err, set) => {
@@ -40,18 +41,20 @@ function InterviewHome({ onConsentRequired }) {
     .then((items) => setHistory(items || []))
     .catch((err) => failed(err, setLoadError)), [failed]);
 
+  const loadRoles = useCallback(() => interviewService.roles().then((o) => {
+    setOptions(o);
+    setChoice((c) => ({ ...c, roleId: (o.roles || []).some((r) => r.roleId === c.roleId) ? c.roleId : o.roles?.[0]?.roleId || '' }));
+  }).catch((err) => failed(err, setLoadError)), [failed]);
+
   useEffect(() => {
-    interviewService.domains().then((o) => {
-      setOptions(o);
-      setChoice((c) => ({ ...c, domain: c.domain || o.domains?.[0] || '' }));
-    }).catch((err) => failed(err, setLoadError));
+    loadRoles();
     loadHistory();
-  }, [failed, loadHistory]);
+  }, [loadRoles, loadHistory]);
 
   const running = history?.find((s) => s.status === 'in_progress');
 
   const begin = async () => {
-    if (start.busy || !choice.domain) return;
+    if (start.busy || !choice.roleId) return;
     setStart({ busy: true, error: '', resumeId: null });
     try {
       const session = await interviewService.create(choice);
@@ -59,6 +62,7 @@ function InterviewHome({ onConsentRequired }) {
     } catch (err) {
       if (isConsentError(err)) return onConsentRequired();
       setStart({ busy: false, error: errorMessage(err), resumeId: err.code === 'INTERVIEW_IN_PROGRESS' ? err.data?.id : null });
+      if (err.code === 'ROLE_NOT_SELECTED') loadRoles(); // the career was unselected or left the matches meanwhile
     }
     return undefined;
   };
@@ -73,10 +77,18 @@ function InterviewHome({ onConsentRequired }) {
         <section className="card p-6 space-y-3" data-testid="resume-card">
           <h2 className="font-semibold text-slate-900">You have an interview in progress</h2>
           <p className="text-sm text-slate-600">
-            {running.domain} · {cap(running.difficulty)} · started {formatDate(running.createdAt)}. It expires 2 hours after it started.
+            {running.roleTitle} · {cap(running.difficulty)} · started {formatDate(running.createdAt)}. It expires 2 hours after it started.
           </p>
           <Link to={`/interview/session/${running.id}`} className="btn-primary text-sm inline-flex items-center gap-1">
             <Play className="w-4 h-4" aria-hidden="true" /> Resume interview
+          </Link>
+        </section>
+      ) : options.roles.length === 0 ? (
+        <section className="card p-6 space-y-3" data-testid="no-roles">
+          <h2 className="font-semibold text-slate-900">Start a new interview</h2>
+          <p className="text-sm text-slate-600">Select a career in Career Matches to practise interviews for it.</p>
+          <Link to="/career-matches" className="btn-primary text-sm inline-flex items-center gap-1">
+            <Compass className="w-4 h-4" aria-hidden="true" /> Go to Career Matches
           </Link>
         </section>
       ) : (
@@ -84,13 +96,19 @@ function InterviewHome({ onConsentRequired }) {
           <h2 id="setup-title" className="font-semibold text-slate-900">Start a new interview</h2>
 
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-700">Domain</legend>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {options.domains.map((d) => (
-                <button key={d} type="button" aria-pressed={choice.domain === d} onClick={() => setChoice((c) => ({ ...c, domain: d }))}
-                  className={`rounded-xl border p-3 text-sm text-left ${choice.domain === d
-                    ? 'border-indigo-500 bg-indigo-50 text-indigo-800 font-medium' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'}`}>
-                  {d}
+            <legend className="text-sm font-medium text-slate-700">Career (your selected careers)</legend>
+            <div className="grid sm:grid-cols-2 gap-2">
+              {options.roles.map((r) => (
+                <button key={r.roleId} type="button" aria-pressed={choice.roleId === r.roleId} data-testid="role-card"
+                  onClick={() => setChoice((c) => ({ ...c, roleId: r.roleId }))}
+                  className={`rounded-xl border p-3 text-left space-y-1 ${choice.roleId === r.roleId
+                    ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                  <span className={`block text-sm font-medium ${choice.roleId === r.roleId ? 'text-indigo-800' : 'text-slate-900'}`}>{r.title}</span>
+                  {r.requirements?.length > 0 && (
+                    <span className="block text-xs text-slate-500">
+                      {r.requirements.slice(0, 4).join(' · ')}{r.requirements.length > 4 ? ` · +${r.requirements.length - 4} more` : ''}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -127,10 +145,13 @@ function InterviewHome({ onConsentRequired }) {
           </fieldset>
 
           <p className="text-sm text-slate-600" data-testid="setup-notice">
-            {options.questionCount || 5} questions · about {minutes} minutes each · answers are evaluated by AI
+            {options.questionCount || 7} questions · about {minutes} minutes each · answers are evaluated by AI
+          </p>
+          <p className="text-xs text-slate-500">
+            Like a real interviewer, the AI may ask a short follow-up when an answer needs more depth.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className="btn-primary text-sm" onClick={begin} disabled={start.busy || !choice.domain}>
+            <button type="button" className="btn-primary text-sm" onClick={begin} disabled={start.busy || !choice.roleId}>
               {start.busy ? 'Preparing…' : 'Start interview'}
             </button>
             {start.busy && (
@@ -198,7 +219,7 @@ function History({ history, onChanged, onConsentRequired }) {
             <thead>
               <tr className="text-left text-slate-500 border-b border-slate-200">
                 <th className="py-2 pr-3 font-medium">Date</th>
-                <th className="py-2 pr-3 font-medium">Domain</th>
+                <th className="py-2 pr-3 font-medium">Career</th>
                 <th className="py-2 pr-3 font-medium">Difficulty</th>
                 <th className="py-2 pr-3 font-medium">Mode</th>
                 <th className="py-2 pr-3 font-medium">Status</th>
@@ -210,7 +231,7 @@ function History({ history, onChanged, onConsentRequired }) {
               {history.map((s) => (
                 <tr key={s.id} className="border-b border-slate-100" data-testid="history-row">
                   <td className="py-2 pr-3 text-slate-700">{formatDate(s.createdAt)}</td>
-                  <td className="py-2 pr-3 text-slate-900">{s.domain}</td>
+                  <td className="py-2 pr-3 text-slate-900">{s.roleTitle}</td>
                   <td className="py-2 pr-3 text-slate-700">{cap(s.difficulty)}</td>
                   <td className="py-2 pr-3 text-slate-700">{cap(s.mode)}</td>
                   <td className="py-2 pr-3"><Badge variant={STATUS_VARIANT[s.status]}>{STATUS_LABELS[s.status] || s.status}</Badge></td>
@@ -219,7 +240,7 @@ function History({ history, onChanged, onConsentRequired }) {
                     {s.status === 'completed' && <Link to={`/interview/report/${s.id}`} className="text-indigo-700 hover:underline">Open report</Link>}
                     {s.status === 'in_progress' && <Link to={`/interview/session/${s.id}`} className="text-indigo-700 hover:underline">Resume</Link>}
                     <button type="button" className="text-slate-500 hover:text-red-700 align-middle" onClick={() => setDeleting(s)}
-                      aria-label={`Delete the ${s.domain} interview of ${formatDate(s.createdAt)}`}>
+                      aria-label={`Delete the ${s.roleTitle} interview of ${formatDate(s.createdAt)}`}>
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </td>
@@ -232,7 +253,7 @@ function History({ history, onChanged, onConsentRequired }) {
       {deleting && (
         <ConfirmDialog title="Delete this interview?" confirmLabel={state.busy ? 'Deleting…' : 'Delete'} busy={state.busy}
           onConfirm={confirmDelete} onCancel={() => setDeleting(null)} testId="delete-confirm">
-          The {deleting.domain} interview of {formatDate(deleting.createdAt)}, its answers and its report will be deleted. This cannot be undone.
+          The {deleting.roleTitle} interview of {formatDate(deleting.createdAt)}, its answers and its report will be deleted. This cannot be undone.
         </ConfirmDialog>
       )}
     </section>

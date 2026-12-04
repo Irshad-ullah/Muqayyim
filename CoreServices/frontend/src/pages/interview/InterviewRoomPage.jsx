@@ -1,15 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Clock, Loader2, RotateCcw } from 'lucide-react';
+import { Clock, Loader2, RotateCcw, User } from 'lucide-react';
 import Badge from '../../components/Badge.jsx';
 import { interviewService } from '../../services/interviewService.js';
 import InterviewShell, { ConfirmDialog, isConsentError, useAiConsent, useLeaveWarning } from './InterviewShell.jsx';
-import { ANSWER_MAX, CATEGORY_LABELS, clockSkew, currentIndex, errorMessage, formatClock, remainingSec } from './interviewRules.js';
+import {
+  ANSWER_MAX, CATEGORY_LABELS, applyStep, deadlineFrom, errorMessage, formatClock, openingLine, secondsLeft, transcript,
+} from './interviewRules.js';
 
-// Module 8 Phase 3: /interview/session/:id — the interview room (text mode). One question at a time: the question is
-// started (server timestamp) when it is shown, the countdown runs on the server's clock, and at 0 the current text is
-// submitted automatically. No scores or feedback between questions; after the last one the interview is completed and
-// the report opens. After a reload the room resumes at the first question without an evaluated answer.
+// Module 8: /interview/session/:id — the interview room (text mode), a conversation with the interviewer. Each
+// question is a set of turns: the main question, then (only when an answer needs more depth) probing follow-ups. The
+// transcript shows interviewer bubbles (question, follow-up, transition) and the candidate's answers; never scores.
+// Each turn is started when it is shown; its countdown runs from the server's remainingSec on the browser's own clock
+// (startedAt is never parsed); when it reaches 0 while the user is on the turn, the current text is submitted
+// automatically (never on load). After the last question the interview is completed and the report opens. A reload
+// resumes at the current turn (session.current). INTERVIEW_BLOCK_PASTE (session.config.blockPaste) blocks paste and
+// drag-drop in the answer box. The interviewer opens with a line built here (role title) and closes after the last
+// answer; a non-answer gets one clarification ("Sorry, I didn't quite catch that…") before the interviewer moves on.
+// Questions are written one at a time on the server (adaptive), so a question appears only when its turn starts.
+const REPORT_DELAY_MS = 1500;
 
 export default function InterviewRoomPage() {
   const { id } = useParams();
@@ -28,7 +37,7 @@ export default function InterviewRoomPage() {
 
   const s = state.session;
   return (
-    <InterviewShell title={s ? `${s.domain} interview` : 'Mock Interview'} back consent={consent} consentChanged={consentChanged}>
+    <InterviewShell title={s ? `${s.roleTitle} interview` : 'Mock Interview'} back consent={consent} consentChanged={consentChanged}>
       {state.kind === 'loading' && <p className="text-sm text-slate-500" role="status">Loading the interview…</p>}
       {state.kind === 'error' && <div className="card p-6" role="alert">{state.message}</div>}
       {s && s.status !== 'in_progress' && (
@@ -44,29 +53,50 @@ export default function InterviewRoomPage() {
   );
 }
 
-const failedAnswer = (session, idx) => (session.answers || []).find((a) => a.qIdx === idx && a.evalStatus === 'failed');
 const retryable = (err) => err.status === 503 || err.status === 504 || err.status === 429 || err.code === 'INTERVIEW_EVALUATION_FAILED';
+const turnAt = (questions, cur) => (cur ? questions[cur.qIdx]?.turns[cur.turn] : null);
+
+function Bubble({ who, kind, text, skipped }) {
+  const mine = who === 'candidate';
+  return (
+    <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`} data-testid={`bubble-${mine ? 'candidate' : kind}`}>
+      <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap ${mine
+        ? 'bg-indigo-600 text-white rounded-br-sm'
+        : ['transition', 'opening', 'closing'].includes(kind) ? 'bg-slate-100 text-slate-700 rounded-bl-sm'
+          : 'bg-white border border-slate-200 text-slate-900 rounded-bl-sm'}`}>
+        {!mine && kind === 'followup' && <span className="block text-xs font-medium text-indigo-700 mb-0.5">Follow-up</span>}
+        {mine && skipped ? <span className="italic opacity-80">(skipped)</span> : text}
+      </div>
+    </div>
+  );
+}
 
 function Room({ session, onConsentRequired }) {
   const navigate = useNavigate();
   const total = session.questions.length;
-  const [index, setIndex] = useState(() => currentIndex(session));
-  // phase: starting → answering → evaluating → (next question | failed) … → finishing (complete) → report
-  const [phase, setPhase] = useState(() => (failedAnswer(session, currentIndex(session)) ? 'failed' : 'starting'));
-  const [text, setText] = useState(() => failedAnswer(session, currentIndex(session))?.text || '');
-  const [question, setQuestion] = useState(null);
-  const [skew, setSkew] = useState(0);
+  const blockPaste = !!session.config?.blockPaste;
+  const [questions, setQuestions] = useState(session.questions);
+  const [current, setCurrent] = useState(session.current);
+  // phase: starting → answering → evaluating → (follow-up | next question | failed) … → finishing (complete) → report
+  const failedAtLoad = session.current && session.questions[session.current.qIdx]?.evalStatus === 'failed';
+  const [phase, setPhase] = useState(() => (!session.current ? 'finishing' : failedAtLoad ? 'failed' : 'starting'));
+  const [text, setText] = useState(() => (failedAtLoad ? turnAt(session.questions, session.current)?.answer?.text || '' : ''));
+  const [deadline, setDeadline] = useState(null);
   const [remaining, setRemaining] = useState(null);
   const [timeUp, setTimeUp] = useState(false);
   const [error, setError] = useState('');
+  const [pasteNote, setPasteNote] = useState(false);
   const [ending, setEnding] = useState({ open: false, busy: false });
+  const [finished, setFinished] = useState(!session.current); // the closing line is shown after the last answer
   const textRef = useRef(text);
   const sending = useRef(false);
   const autoFired = useRef(false);
-  const heading = useRef(null);
+  const hadTime = useRef(false); // the countdown was above 0 while shown → reaching 0 auto-submits
+  const bottom = useRef(null);
+  const input = useRef(null);
 
   textRef.current = text;
-  useLeaveWarning(!['finishing', 'left'].includes(phase));
+  useLeaveWarning(!['finishing', 'finished', 'left'].includes(phase));
 
   const fail = useCallback((err, nextPhase) => {
     if (isConsentError(err)) return onConsentRequired();
@@ -75,57 +105,75 @@ function Room({ session, onConsentRequired }) {
     return undefined;
   }, [onConsentRequired]);
 
+  const openReport = useCallback(() => navigate(`/interview/report/${session.id}`, { replace: true }), [session.id, navigate]);
+
   const finish = useCallback(async () => {
     setPhase('finishing');
+    setFinished(true);
     setError('');
     try {
       await interviewService.complete(session.id);
-      navigate(`/interview/report/${session.id}`, { replace: true });
+      setPhase('finished');
     } catch (err) {
       fail(err, 'finish-error');
     }
-  }, [session.id, navigate, fail]);
+  }, [session.id, fail]);
 
-  // Show (start) the current question; the server keeps the first start time, so a reload resumes the countdown.
+  // After the closing line, the report opens by itself (or with the button).
   useEffect(() => {
-    if (phase !== 'starting') return undefined;
-    if (index >= total) {
-      finish();
-      return undefined;
-    }
+    if (phase !== 'finished') return undefined;
+    const handle = setTimeout(openReport, REPORT_DELAY_MS);
+    return () => clearTimeout(handle);
+  }, [phase, openReport]);
+
+  useEffect(() => {
+    if (phase === 'finishing' && !current) finish();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once: every question was already answered
+
+  // Start (show) the current turn; the server keeps the first start time, so a reload resumes the countdown.
+  useEffect(() => {
+    if (phase !== 'starting' || !current) return undefined;
     let live = true;
-    interviewService.startQuestion(session.id, index).then(({ question: q, serverTime }) => {
+    interviewService.startTurn(session.id, current.qIdx, current.turn).then(({ question, turn }) => {
       if (!live) return;
-      const s = clockSkew(serverTime);
+      const end = deadlineFrom(turn.remainingSec, turn.timeLimitSec);
+      const left = secondsLeft(end);
       autoFired.current = false;
-      setQuestion(q);
-      setSkew(s);
-      setRemaining(remainingSec(q.startedAt, q.timeLimitSec, s));
-      setTimeUp(false);
+      hadTime.current = left > 0;
+      setQuestions((qs) => qs.map((q) => (q.idx === question.idx ? question : q)));
+      setDeadline(end);
+      setRemaining(left);
+      setTimeUp(left <= 0);
       setPhase('answering');
-      heading.current?.focus();
+      input.current?.focus();
     }).catch((err) => live && fail(err, 'start-error'));
     return () => { live = false; };
-  }, [phase, index, total, session.id, finish, fail]);
+  }, [phase, current, session.id, fail]);
+
+  // Keep the newest message in view.
+  useEffect(() => { bottom.current?.scrollIntoView?.({ block: 'end' }); }, [questions, phase]);
 
   const send = useCallback(async ({ skip = false } = {}) => {
-    if (sending.current) return;
+    if (sending.current || !current) return;
     sending.current = true;
     const answerText = skip ? '' : textRef.current;
+    const skipped = skip || !answerText.trim();
     setPhase('evaluating');
     setError('');
     try {
-      await interviewService.answer(session.id, index, { text: answerText, source: 'text', skipped: skip || !answerText.trim() });
+      const step = await interviewService.answerTurn(session.id, current.qIdx, current.turn,
+        { text: answerText, source: 'text', skipped });
+      setQuestions((qs) => applyStep(qs, current.qIdx, current.turn, { text: skipped ? '' : answerText, skipped }, step));
       setText('');
-      setQuestion(null);
-      setIndex((i) => i + 1);
-      setPhase('starting');
-    } catch (err) {
-      if (err.code === 'ALREADY_ANSWERED') {
-        setText('');
-        setIndex((i) => i + 1);
+      if (step.next === 'complete') {
+        setCurrent(null);
+        finish();
+      } else {
+        setCurrent({ qIdx: step.qIdx, turn: step.turn });
         setPhase('starting');
-      } else if (!isConsentError(err) && retryable(err)) {
+      }
+    } catch (err) {
+      if (!isConsentError(err) && retryable(err)) {
         setError(err.code && err.code !== 'INTERVIEW_EVALUATION_FAILED' ? errorMessage(err) : '');
         setPhase('failed');
       } else {
@@ -134,24 +182,25 @@ function Room({ session, onConsentRequired }) {
     } finally {
       sending.current = false;
     }
-  }, [session.id, index, fail]);
+  }, [session.id, current, fail, finish]);
 
-  // Countdown on the server's clock; at 0 "Time's up" and the current text is submitted (once per question).
+  // Countdown from the server's remainingSec; reaching 0 on this turn → "Time's up" and the current text is submitted
+  // (once per turn). Already 0 when shown (time ran out while away) → no auto-submit.
   useEffect(() => {
-    if (phase !== 'answering' || !question) return undefined;
+    if (phase !== 'answering' || deadline === null) return undefined;
     const tick = () => {
-      const left = remainingSec(question.startedAt, question.timeLimitSec, skew);
+      const left = secondsLeft(deadline);
       setRemaining(left);
-      if (left <= 0 && !autoFired.current) {
+      if (left <= 0) setTimeUp(true);
+      if (left <= 0 && hadTime.current && !autoFired.current) {
         autoFired.current = true;
-        setTimeUp(true);
         send();
       }
     };
     tick();
     const handle = setInterval(tick, 1000);
     return () => clearInterval(handle);
-  }, [phase, question, skew, send]);
+  }, [phase, deadline, send]);
 
   const endInterview = async () => {
     setEnding({ open: true, busy: true });
@@ -165,45 +214,66 @@ function Room({ session, onConsentRequired }) {
     }
   };
 
-  const q = question || session.questions[Math.min(index, total - 1)];
+  const noPaste = (event) => {
+    if (!blockPaste) return;
+    event.preventDefault();
+    setPasteNote(true);
+  };
+
+  const q = current ? questions[current.qIdx] : null;
+  const turn = turnAt(questions, current);
   const low = remaining !== null && remaining <= 30;
-  const showQuestion = ['answering', 'evaluating', 'failed', 'start-error'].includes(phase) && index < total;
+  const bubbles = transcript(questions, current, { opening: openingLine(session.roleTitle, total), finished });
+  const inTurn = ['answering', 'evaluating', 'failed', 'start-error'].includes(phase) && q;
 
   return (
     <div className="space-y-4" data-testid="interview-room">
-      {showQuestion && (
-        <>
-          <div className="card p-3 flex flex-wrap items-center gap-3 justify-between">
-            <span className="text-sm text-slate-600" data-testid="progress">Question {index + 1} of {total}</span>
-            {['answering', 'evaluating'].includes(phase) && remaining !== null && (
-              <span className={`inline-flex items-center gap-1 font-mono text-lg ${timeUp || low ? 'text-red-700' : 'text-slate-800'}`}
-                role="timer" aria-live={timeUp || low ? 'assertive' : 'off'} data-testid="timer"
-                aria-label={timeUp ? "Time's up" : `Time left ${formatClock(remaining)}`}>
-                <Clock className="w-4 h-4" aria-hidden="true" /> {timeUp ? "Time's up" : formatClock(remaining)}
-              </span>
-            )}
-          </div>
-
-          <section className="card p-5 space-y-4" aria-labelledby="question-heading">
+      {q && (
+        <div className="card p-3 flex flex-wrap items-center gap-3 justify-between">
+          <span className="flex items-center gap-2 text-sm text-slate-600">
+            <span data-testid="progress">Question {current.qIdx + 1} of {total}</span>
             <Badge variant="intermediate" data-testid="question-category">{CATEGORY_LABELS[q.category] || q.category}</Badge>
-            <h2 id="question-heading" ref={heading} tabIndex={-1} className="text-lg font-medium text-slate-900 outline-none"
-              data-testid="question-text">
-              {q.text}
-            </h2>
-            <div className="space-y-1">
-              <label htmlFor="answer" className="text-sm font-medium text-slate-700">Your answer</label>
-              <textarea id="answer" rows={8} maxLength={ANSWER_MAX} value={text} disabled={phase !== 'answering'}
-                onChange={(e) => setText(e.target.value.slice(0, ANSWER_MAX))} aria-describedby="answer-count"
-                className="w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-50" />
-              <p id="answer-count" className="text-xs text-slate-500 text-right" data-testid="char-count">{text.length} / {ANSWER_MAX}</p>
-            </div>
-          </section>
-        </>
+            {turn?.kind === 'followup' && <Badge variant="neutral" data-testid="followup-badge">Follow-up</Badge>}
+          </span>
+          {['answering', 'evaluating'].includes(phase) && remaining !== null && (
+            <span className={`inline-flex items-center gap-1 font-mono text-lg ${timeUp || low ? 'text-red-700' : 'text-slate-800'}`}
+              role="timer" aria-live={timeUp || low ? 'assertive' : 'off'} data-testid="timer"
+              aria-label={timeUp ? "Time's up" : `Time left ${formatClock(remaining)}`}>
+              <Clock className="w-4 h-4" aria-hidden="true" /> {timeUp ? "Time's up" : formatClock(remaining)}
+            </span>
+          )}
+        </div>
       )}
 
-      {phase === 'evaluating' && (
-        <p className="text-sm text-slate-600 flex items-center gap-2" role="status" data-testid="evaluating">
-          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Evaluating your answer…
+      <section className="card p-4 space-y-3 max-h-[28rem] overflow-y-auto" aria-label="Interview conversation" aria-live="polite"
+        data-testid="transcript">
+        {bubbles.map((b) => <Bubble key={b.key} {...b} />)}
+        {phase === 'evaluating' && (
+          <p className="flex items-center gap-2 text-sm text-slate-500" role="status" data-testid="evaluating">
+            <User className="w-4 h-4" aria-hidden="true" />
+            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Interviewer is thinking…
+          </p>
+        )}
+        <div ref={bottom} />
+      </section>
+
+      {inTurn && (
+        <div className="space-y-1">
+          <label htmlFor="answer" className="text-sm font-medium text-slate-700">Your answer</label>
+          <textarea id="answer" ref={input} rows={6} maxLength={ANSWER_MAX} value={text} disabled={phase !== 'answering'}
+            onChange={(e) => setText(e.target.value.slice(0, ANSWER_MAX))} aria-describedby="answer-count"
+            onPaste={noPaste} onDrop={noPaste}
+            className="w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-50" />
+          <div className="flex justify-between gap-2 text-xs text-slate-500">
+            <span data-testid="paste-note" className="text-amber-800">{blockPaste && pasteNote ? 'Pasting is disabled in interviews' : ''}</span>
+            <span id="answer-count" data-testid="char-count">{text.length} / {ANSWER_MAX}</span>
+          </div>
+        </div>
+      )}
+
+      {phase === 'answering' && timeUp && !autoFired.current && (
+        <p className="text-sm text-amber-800" role="status" data-testid="time-ran-out">
+          The time for this question ran out while you were away. Submit what you have or skip it.
         </p>
       )}
       {phase === 'failed' && (
@@ -220,6 +290,9 @@ function Room({ session, onConsentRequired }) {
           <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Preparing your report…
         </p>
       )}
+      {phase === 'finished' && (
+        <button type="button" className="btn-primary text-sm" onClick={openReport} data-testid="open-report">View your report</button>
+      )}
       {['start-error', 'finish-error'].includes(phase) && (
         <div className="card p-4 space-y-2" role="alert" data-testid="room-error">
           <p className="text-sm text-red-700">{error}</p>
@@ -229,7 +302,7 @@ function Room({ session, onConsentRequired }) {
       )}
       {phase === 'answering' && error && <p className="text-sm text-red-700" role="alert">{error}</p>}
 
-      {!['finishing', 'left'].includes(phase) && (
+      {!['finishing', 'finished', 'left'].includes(phase) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button type="button" className="btn-danger text-sm" onClick={() => setEnding({ open: true, busy: false })}>
             End interview

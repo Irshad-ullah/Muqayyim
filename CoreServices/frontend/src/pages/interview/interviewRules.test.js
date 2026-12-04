@@ -1,20 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { currentIndex, errorMessage, formatClock, remainingSec, scoreText, trendPoints } from './interviewRules.js';
+import {
+  CLOSING_LINE, applyStep, deadlineFrom, errorMessage, formatClock, openingLine, scoreText, secondsLeft, transcript, trendPoints,
+} from './interviewRules.js';
 
-test('the current question skips evaluated answers and keeps a failed one current', () => {
-  const qs = [{ idx: 0 }, { idx: 1 }, { idx: 2 }];
-  assert.equal(currentIndex({ questions: qs, answers: [] }), 0);
-  assert.equal(currentIndex({ questions: qs, answers: [{ qIdx: 0, evalStatus: 'done' }, { qIdx: 1, evalStatus: 'failed' }] }), 1);
-  assert.equal(currentIndex({ questions: qs, answers: [0, 1, 2].map((qIdx) => ({ qIdx, evalStatus: 'done' })) }), 3);
+const turn = (t, kind, prompt, answer = null) => ({ t, kind, prompt, answer });
+const QS = [
+  { idx: 0, status: 'done', transition: 'Thanks. Next one.', turns: [turn(0, 'main', 'Q1?', { text: 'A1' }), turn(1, 'followup', 'F1?', { text: '', skipped: true })] },
+  { idx: 1, status: 'open', transition: null, turns: [turn(0, 'main', 'Q2?', { text: 'A2' }), turn(1, 'followup', 'F2?')] },
+  { idx: 2, status: 'open', transition: null, turns: [turn(0, 'main', 'Q3?')] },
+];
+
+test('the transcript shows the conversation up to the current turn, with transitions between questions', () => {
+  const bubbles = transcript(QS, { qIdx: 1, turn: 1 });
+  assert.deepEqual(bubbles.map((b) => [b.who, b.kind, b.text]), [
+    ['interviewer', 'question', 'Q1?'], ['candidate', 'answer', 'A1'], ['interviewer', 'followup', 'F1?'],
+    ['candidate', 'answer', ''], ['interviewer', 'transition', 'Thanks. Next one.'],
+    ['interviewer', 'question', 'Q2?'], ['candidate', 'answer', 'A2'], ['interviewer', 'followup', 'F2?']]);
+  assert.equal(bubbles[3].skipped, true);
+  const upToMain = transcript(QS, { qIdx: 1, turn: 0 }); // the follow-up F2 and question 3 are not shown yet
+  assert.deepEqual(upToMain.slice(-2).map((x) => x.text), ['Q2?', 'A2']);
+  assert.equal(upToMain.length, 7);
+  const framed = transcript(QS, null, { opening: openingLine('Web Developer'), finished: true });
+  assert.equal(framed[0].text, "Hi, I'll be interviewing you for the Web Developer role today. We'll go through about 7 questions — answer as you would in a real interview.");
+  assert.equal(framed.at(-1).text, CLOSING_LINE);
 });
 
-test('remaining time follows the server clock and never goes below 0', () => {
-  const now = Date.parse('2026-12-04T10:00:30Z');
-  assert.equal(remainingSec('2026-12-04T10:00:00Z', 120, 0, now), 90);
-  assert.equal(remainingSec('2026-12-04T10:00:00Z', 120, 10000, now), 80); // server 10 s ahead
-  assert.equal(remainingSec('2026-12-04T09:00:00Z', 120, 0, now), 0);
-  assert.equal(remainingSec(null, 120, 0, now), 120);
+test('a clarification is an interviewer turn of its own', () => {
+  const qs = applyStep(QS, 2, 0, { text: 'ggjhg' }, { next: 'clarify', prompt: "Sorry, I didn't quite catch that.", qIdx: 2, turn: 1 });
+  assert.equal(qs[2].turns[1].kind, 'clarify');
+  assert.deepEqual(transcript(qs, { qIdx: 2, turn: 1 }).slice(-3).map((b) => b.kind), ['question', 'answer', 'clarify']);
+});
+
+test('an answer response updates the questions locally (follow-up or moving on)', () => {
+  const follow = applyStep(QS, 2, 0, { text: 'A3' }, { next: 'followup', prompt: 'F3?', qIdx: 2, turn: 1 });
+  assert.deepEqual(follow[2].turns.map((t) => [t.kind, t.prompt, t.answer?.text ?? null]), [['main', 'Q3?', 'A3'], ['followup', 'F3?', null]]);
+  const moved = applyStep(QS, 1, 1, { text: 'A2b' }, { next: 'question', transition: 'Okay.', qIdx: 2, turn: 0 });
+  assert.equal(moved[1].status, 'done');
+  assert.equal(moved[1].transition, 'Okay.');
+  assert.equal(moved[1].turns[1].answer.text, 'A2b');
+  assert.equal(QS[1].turns[1].answer, null); // not mutated
+});
+
+test('the countdown starts from the server\'s remainingSec on the browser clock and never goes below 0', () => {
+  const received = 1_000_000;
+  const deadline = deadlineFrom(90, 120, received);
+  assert.equal(secondsLeft(deadline, received), 90);
+  assert.equal(secondsLeft(deadline, received + 30_400), 60);
+  assert.equal(secondsLeft(deadline, received + 500_000), 0);
+  assert.equal(secondsLeft(deadlineFrom(undefined, 120, received), received), 120); // missing → the full limit
+  assert.equal(secondsLeft(deadlineFrom(-5, 120, received), received), 0);
   assert.equal(formatClock(95), '01:35');
 });
 

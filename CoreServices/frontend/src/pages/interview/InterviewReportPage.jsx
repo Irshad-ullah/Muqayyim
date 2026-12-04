@@ -8,7 +8,8 @@ import InterviewShell, { isConsentError, useAiConsent } from './InterviewShell.j
 import { CATEGORY_LABELS, SCORE_CARDS, errorMessage, formatDate, scoreText } from './interviewRules.js';
 
 // Module 8 Phase 3: /interview/report/:id — the scores (overall + four categories; confidence is not measured in text
-// mode), the AI summary, strengths and improvements, and every question with the answer and its evaluation. A failed
+// mode), the AI summary, strengths and improvements, and every question with the whole conversation (main answer,
+// each follow-up and its answer, "needed prompting (n)") and its evaluation. A failed
 // report can be retried (calling complete again only rewrites the report).
 
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -50,7 +51,6 @@ function Report({ session, onUpdated, onConsentRequired }) {
   const o = session.overall || {};
   const chart = SCORE_CARDS.filter((c) => Number.isInteger(o[c.key])).map((c) => ({ name: c.label, score: o[c.key] }));
   const report = session.report || { status: 'failed' };
-  const answers = Object.fromEntries((session.answers || []).map((a) => [a.qIdx, a]));
 
   const retryReport = async () => {
     setRetry({ busy: true, error: '' });
@@ -68,7 +68,7 @@ function Report({ session, onUpdated, onConsentRequired }) {
   return (
     <div className="space-y-5" data-testid="report">
       <p className="text-sm text-slate-600">
-        {session.domain} · {cap(session.difficulty)} · {cap(session.mode)} mode · {formatDate(session.completedAt || session.createdAt)}
+        {session.roleTitle} · {cap(session.difficulty)} · {cap(session.mode)} mode · {formatDate(session.completedAt || session.createdAt)}
       </p>
 
       <section className="card p-6 space-y-4" aria-labelledby="scores-title">
@@ -134,37 +134,56 @@ function Report({ session, onUpdated, onConsentRequired }) {
       <section className="space-y-3" aria-labelledby="questions-title">
         <h2 id="questions-title" className="font-semibold text-slate-900">Your answers</h2>
         {session.questions.map((q) => {
-          const a = answers[q.idx] || { skipped: true };
+          const e = q.evaluation || { skipped: true };
+          const turns = q.turns || [];
+          const prompted = e.followUpsAsked || turns.filter((t) => t.kind === 'followup').length;
+          const late = turns.some((t) => t.answer?.timeExceeded);
           return (
             <article key={q.idx} className="card p-5 space-y-3" data-testid="question-review">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span>Question {q.idx + 1}</span>
                 <Badge variant="intermediate">{CATEGORY_LABELS[q.category] || q.category}</Badge>
-                {a.skipped && <Badge variant="not_yet">Skipped</Badge>}
-                {a.timeExceeded && <Badge variant="developing">Time exceeded</Badge>}
+                {e.skipped && <Badge variant="not_yet">Skipped</Badge>}
+                {e.noClearAnswer && <Badge variant="not_yet" data-testid="no-clear-answer">No clear answer</Badge>}
+                {e.offTopic && <Badge variant="developing" data-testid="off-topic">Off topic</Badge>}
+                {prompted > 0 && <Badge variant="developing" data-testid="needed-prompting">Needed prompting ({prompted})</Badge>}
+                {late && <Badge variant="developing">Time exceeded</Badge>}
               </div>
-              <h3 className="font-medium text-slate-900">{q.text}</h3>
-              {!a.skipped && (
-                <div>
-                  <p className="text-xs font-medium text-slate-500">Your answer</p>
-                  <p className="text-sm text-slate-700 whitespace-pre-wrap">{a.text}</p>
-                </div>
-              )}
-              {a.coveredPoints?.length > 0 && (
+              <ol className="space-y-3" aria-label={`Conversation for question ${q.idx + 1}`}>
+                {turns.length === 0 && <li className="text-sm italic text-slate-500">Not reached</li>}
+                {turns.map((t) => (
+                  <li key={t.t} className="space-y-1" data-testid={`turn-${t.kind}`}>
+                    {t.kind === 'main' && <h3 className="font-medium text-slate-900">{t.prompt}</h3>}
+                    {t.kind === 'followup' && (
+                      <p className="text-sm text-slate-800"><span className="font-medium text-indigo-700">Follow-up: </span>{t.prompt}</p>
+                    )}
+                    {t.kind === 'clarify' && <p className="text-sm italic text-slate-600">Interviewer: {t.prompt}</p>}
+                    {t.answer && !t.answer.skipped && (
+                      <div className="border-l-2 border-indigo-200 pl-3">
+                        <p className="text-xs font-medium text-slate-500">Your answer</p>
+                        <p className="text-sm text-slate-700 whitespace-pre-wrap">{t.answer.text}</p>
+                      </div>
+                    )}
+                    {t.answer?.skipped && <p className="text-xs italic text-slate-500 pl-3">Skipped</p>}
+                    {!t.answer && <p className="text-xs italic text-slate-500 pl-3">Not answered</p>}
+                  </li>
+                ))}
+              </ol>
+              {e.coveredPoints?.length > 0 && (
                 <ul className="space-y-1 text-sm" aria-label="Covered points">
-                  {a.coveredPoints.map((p, i) => (
+                  {e.coveredPoints.map((p, i) => (
                     <li key={i} className="flex gap-2 text-emerald-800"><Check className="w-4 h-4 mt-0.5 shrink-0" aria-label="covered" />{p}</li>
                   ))}
                 </ul>
               )}
-              {a.missedPoints?.length > 0 && (
+              {e.missedPoints?.length > 0 && (
                 <ul className="space-y-1 text-sm" aria-label="Missed points">
-                  {a.missedPoints.map((p, i) => (
+                  {e.missedPoints.map((p, i) => (
                     <li key={i} className="flex gap-2 text-slate-600"><X className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" aria-label="missed" />{p}</li>
                   ))}
                 </ul>
               )}
-              {a.feedback && <p className="text-sm text-slate-700 bg-slate-50 rounded-lg p-3">{a.feedback}</p>}
+              {e.feedback && <p className="text-sm text-slate-700 bg-slate-50 rounded-lg p-3">{e.feedback}</p>}
             </article>
           );
         })}
