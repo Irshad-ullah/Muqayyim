@@ -1,4 +1,5 @@
-# version: 6
+# version: 7
+# v7: question 1 never greets or welcomes (the opening line comes from code; checked: question_greeting).
 # v6: AVOID holds question texts from earlier interviews ONLY so they are not repeated (not facts).
 # Mock interview start (Module 8). v5: human tone rules (no narrating, no announcing the plan or difficulty),
 # scenario framing. v4: an interview PLAN of 7 slots in ORDER (category + a short topic each, varied and
@@ -34,6 +35,8 @@ Rules:
 - "question": question 1 in full (the warm-up for slot 1): {"text": one clear question of 20 to 400 characters,
   answerable in about two minutes of speaking, "expectedPoints": 3 to 5 short points (each at most 200 characters)
   that a strong answer would cover — used only to grade the answer, never shown to the candidate}.
+- Never start with a greeting or welcome ("Hi", "Welcome", "Thanks for joining") — the opening line comes from the
+  software.
 - Difficulty: "easy" = entry level; "medium" = a few years of experience; "hard" = senior level depth and trade-offs.
 - The question must be different from the questions in AVOID (do not rephrase them either).
 - Never write a URL, web address or domain name.

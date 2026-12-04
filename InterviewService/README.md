@@ -44,6 +44,27 @@ is treated as empty (no AI call). 120 s per main question + 15 s grace, one in p
 by a public route. All API datetimes are timezone-aware UTC (`+00:00`; tz_aware Mongo client); each started,
 unanswered question carries `remainingSec`, which the room counts down from. Logs hold ids, lengths, durations and check names only.
 
+## Confidence (video mode)
+
+Measured and shown per part on the report (text mode: N/A). Weights in `app/config/interview.py`, code in
+`app/services/interview/scoring.py`:
+
+- **Confidence** = 40 % Delivery + 40 % Presence + 20 % Language; without camera data 65 % Delivery + 35 % Language.
+  It is one of the categories averaged into the overall total.
+- **Delivery** (0-100) = 25 % pauses + 25 % silence + 20 % fillers + 15 % pace + 15 % skips, each 0-100:
+  pauses = 100 − 25 × long pauses (> 2 s) per minute; silence = 100 up to 20 % of the answer time silent, falling to
+  0 at 70 %; fillers = 100 − 20 × filler words per minute; pace = 100 at 110-160 wpm, else 100 × wpm / 110 or
+  100 × 160 / wpm; skips = 100 × (1 − share of questions skipped). Pauses and silence are measured in the browser from
+  the speech-recognition timing (`speechMetrics`), because the transcript hides them; a component without data is
+  left out and the other weights are rescaled.
+- **Presence** (0-100) = 35 % attention on screen + 25 % upright & centred + 20 % face in frame + 20 % head stability,
+  from MediaPipe Face Landmarker on the candidate's device (`visualMetrics`, numbers only; at least 10 frames).
+  Attention is measured relative to a 3-second calibration before question 1 (head pose and gaze within ±12° of
+  the candidate's own sitting position); without calibration, fixed limits are used and the report says so.
+- **Language** = the model's judgement of decisive, committed wording vs hedging (its `confidence` field).
+
+These are behavioural indicators, not judgements of emotion or personality.
+
 ## Auth and consent
 
 `app/middleware/auth.py` (adapted from AIServices): the JWT is checked with `JWT_SECRET`, then the user's live state is

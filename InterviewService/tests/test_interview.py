@@ -8,9 +8,11 @@ flows, limits (one in progress, 3 per day, failed generation not counted), lazy 
 expectedPoints and scores never in a public response before completion, evaluation failure → evalStatus failed → 409
 on complete → retry, delete, internal routes, logs without answer text."""
 
+import asyncio
 import json
 import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -24,7 +26,9 @@ from app.main import app
 from app.services import core_client
 from app.services.interview import schemas, scoring, sessions
 from app.services.interview.schemas import AnswerEvaluation, TurnEvaluation
+from app.services.interview import generation
 from app.services.llm import client as llm_client
+from app.services.llm import errors as llm_errors
 from app.services.llm import prompts
 from app.services.llm.client import LLMClient, reject_reasons
 from app.services.llm.errors import ProviderError
@@ -83,7 +87,7 @@ def grounded(request):
 
 
 def eval_answer(request, covered=2, tech=90, clarity=80, conf=70, follow=None, based_on=None, transition="auto",
-                answer_type=None, note=None, next_question="auto"):
+                answer_type=None, note=None, next_question="auto", containsAnswer=False):
     q = data_section(request.prompt, "question")
     expected = data_section(request.prompt, "expected_points")
     typed = "The answers were typed" in request.prompt
@@ -97,6 +101,7 @@ def eval_answer(request, covered=2, tech=90, clarity=80, conf=70, follow=None, b
                        "clarity": clarity, "confidence": None if typed else conf,
                        "coveredPoints": expected[:covered], "missedPoints": expected[covered:],
                        "feedback": "Good structure; add an example.", "followUp": follow, "basedOn": based_on,
+                       "containsAnswer": containsAnswer,
                        "transition": transition, "note": note, "nextQuestion": next_question})
 
 
@@ -217,7 +222,7 @@ async def test_the_plan_has_seven_slots_and_only_question_1_is_written(env):
     assert [s["category"] for s in stored["plan"]] == cfg.STRUCTURE and len({s["topic"] for s in stored["plan"]}) == 7
     req = env.provider.requests[0]
     assert data_section(req.prompt, "order") == cfg.STRUCTURE and len(env.provider.requests) == 1
-    assert stored["promptRefs"]["questions"] == "interview_questions@v6"
+    assert stored["promptRefs"]["questions"] == "interview_questions@v7"
 
 
 async def test_an_invalid_plan_gets_one_retry_then_503_not_counted(env):
@@ -424,7 +429,17 @@ def test_topic_time_budget_counts_answer_time_but_not_clarification_requests():
 # ── scoring (pure) ────────────────────────────────────────────────────────────
 def test_scoring_formulas():
     assert scoring.word_count("I'd use Node.js and C# here") == 6
-    assert scoring.wpm("one two three four five six", 3) == 120 and scoring.wpm("x", 0) is None
+    assert scoring.wpm("word " * 20, 10) == 120 and scoring.wpm("x", 0) is None
+    # pace needs ≥ 10 words and ≥ 10 s; the shown value is capped to 40-250
+    assert scoring.wpm("one two three four five six", 3) is None and scoring.wpm("word " * 9, 30) is None
+    assert scoring.wpm("word " * 20, 9) is None
+    assert scoring.wpm("word " * 100, 10) == 250 and scoring.raw_wpm("word " * 100, 10) == 600
+    assert scoring.wpm("word " * 10, 60) == 40
+    short = scoring.delivery([{"text": "yes I have", "durationSec": 3}])
+    assert short["wpm"] is None and short["score"] is not None  # pace ignored, the rest still counts
+    long = scoring.delivery([{"text": "word " * 100, "durationSec": 10}])
+    assert long["wpm"] == 250  # displayed capped; the pace component used the real 600 wpm
+    assert scoring.delivery([{"text": "word " * 100, "durationSec": 10}])["score"] < 100
     assert scoring.capped(90, 1, 4, 30) == 40 and scoring.capped(30, 4, 4, 30) == 30 and scoring.capped(90, 4, 4, 10) == 20
 
 
@@ -460,7 +475,9 @@ async def test_full_text_flow_good_answers_move_on_with_distinct_transitions(env
     assert data_section(prompt, "state") == {"followUpsAsked": 0, "rephrasesSoFar": 0, "clarificationAsked": False,
                                              "scaffoldAsked": False, "curiosityAsked": False, "topicTimeLeftSec": 180,
                                              "alreadyAddressed": [], "askedOnThisQuestion": [],
-                                             "recentTransitions": transitions[3:6]}  # the last 3: vary how to start
+                                             "recentTransitions": transitions[3:6],  # the last 3: vary how to start
+                                             "candidateQuestionsSoFar": 0,
+                                             "latestAnswerPauses": None}  # typed: no measured pauses
     env.provider.push(smart)
     done = (await env.call("POST", f"/api/interview/sessions/{sid}/complete")).json()["data"]
     assert done["overall"] == {"technical": 60, "communication": 80, "problemSolving": 60, "confidence": None, "total": 67}
@@ -556,14 +573,15 @@ async def test_the_topic_time_budget_stops_follow_ups(env):
     env.provider.push(probing())
     assert (await answer(env, sid, 0)).json()["data"]["next"] == "followup"
     await start(env, sid, 0, turn=1)
-    env.now.advance(90)  # 190 s used
+    env.now.advance(80)  # 180 s used (each answer within its own timer)
     env.provider.push(probing())
     assert (await answer(env, sid, 0, turn=1)).json()["data"]["next"] == "followup"
     await start(env, sid, 0, turn=2)
-    env.now.advance(60)  # 250 s used → over the budget
+    env.now.advance(70)  # 250 s used → over the budget
     env.provider.push(probing())
     step = (await answer(env, sid, 0, turn=2)).json()["data"]
     assert step["next"] == "question"
+    assert step["transition"] == sessions.TIME_UP_TRANSITIONS[0]  # moved on BECAUSE of time: a polite time-up line
     assert data_section(env.provider.requests[-1].prompt, "state")["topicTimeLeftSec"] == 0
 
 
@@ -1034,7 +1052,7 @@ def test_prompt_rules_notes_only_stricter_coverage_and_debrief():
         assert "EXPLICITLY AND CORRECTLY" in body and "next(err)" in body and "STATE.alreadyAddressed" in body
         assert "I already said" in body
     report = prompts.load("interview_report")
-    assert report.version == "5" and "interviewer's debrief" in report.template
+    assert report.version == "6" and "interviewer's debrief" in report.template
     assert "Do not count follow-ups" in report.template and "what to practise" in report.template
 
 
@@ -1078,7 +1096,7 @@ async def test_speech_answers_get_delivery_metrics_and_the_speech_scoring_path(e
     assert done["speech"] == {"wpm": 120, "words": 120, "seconds": 60.0, "fillerCount": 2}
     q0 = done["questions"][0]["evaluation"]
     assert q0["wpm"] == 120 and q0["scores"]["confidence"] == 70  # the speech path (confidence from the model)
-    assert done["overall"]["confidence"] is not None  # 70 % model confidence + 30 % fluency
+    assert done["overall"]["confidence"] is None  # only 1 answered spoken question: not enough to measure Confidence
     assert done["questions"][1]["evaluation"]["scores"]["confidence"] is None
 
 
@@ -1087,10 +1105,371 @@ def test_a_video_interview_without_any_spoken_answer_has_no_confidence():
     typed = [{"qIdx": 0, "source": "text", "text": "a " * 30, "skipped": False, "scores": {"technical": 70, "clarity": 60}}]
     assert scoring.overall(qs, typed, "video")["confidence"] is None
     assert scoring.pace([]) is None
-    assert scoring.pace([{"text": "um one two three", "durationSec": 2}]) == {"wpm": 120, "words": 4, "seconds": 2, "fillerCount": 1}
+    assert scoring.pace([{"text": "um one two three", "durationSec": 2}])["wpm"] is None  # too short to tell
+    assert scoring.pace([{"text": "um " + "word " * 19, "durationSec": 10}]) == {"wpm": 120, "words": 20, "seconds": 10, "fillerCount": 1}
 
 
 def test_transition_variety_rule_in_the_evaluation_prompts():
-    for name, version in (("interview_answer_eval", "8"), ("interview_followup_eval", "7")):
+    for name, version in (("interview_answer_eval", "10"), ("interview_followup_eval", "9")):
         p = prompts.load(name)
         assert p.version == version and "STATE.recentTransitions" in p.template and '"Okay." / "Thanks." / "Right."' in p.template
+
+
+# ── Confidence = Delivery + Presence + Language (video mode, numbers measured on the device) ────────────────
+VISUAL = {"facePresentPct": 90, "attentionOnScreenPct": 70, "uprightCenteredPct": 80, "headStability": 80,
+          "blinkRatePerMin": 15, "framesAnalysed": 40, "calibrated": True}
+PAUSES = {"longPauseCount": 2, "longPausesPerMin": 2.0, "silenceRatio": 0.45, "answerSec": 60}
+
+
+async def test_visual_and_speech_metrics_are_validated_and_stored_only_for_spoken_answers_in_video_mode(env):
+    data = await new_interview(env, mode="video")
+    sid = data["id"]
+    await start(env, sid, 0)
+    for bad in ({"visualMetrics": {**VISUAL, "attentionOnScreenPct": 120}}, {"visualMetrics": {**VISUAL, "framesAnalysed": -1}},
+                {"visualMetrics": {k: v for k, v in VISUAL.items() if k != "uprightCenteredPct"}},
+                {"visualMetrics": {**VISUAL, "eyeContactPct": 70}},  # the old name is gone
+                {"visualMetrics": {**VISUAL, "imageData": "x"}}, {"speechMetrics": {**PAUSES, "silenceRatio": 1.5}},
+                {"speechMetrics": {k: v for k, v in PAUSES.items() if k != "answerSec"}}):
+        res = await answer(env, sid, 0, "A spoken answer about caching layers", source="speech", **bad)
+        assert res.status_code == 422, bad  # out of range / missing / unknown field
+    env.provider.push(smart)
+    await answer(env, sid, 0, "A spoken answer about caching layers", source="speech", visualMetrics=VISUAL, speechMetrics=PAUSES)
+    assert data_section(env.provider.requests[-1].prompt, "state")["latestAnswerPauses"] == {"longPauseCount": 2, "silenceRatio": 0.45}
+    assert "LANGUAGE confidence only" in env.provider.requests[-1].prompt and "hides pauses" in env.provider.requests[-1].prompt
+    await start(env, sid, 1)
+    env.provider.push(smart)
+    await answer(env, sid, 1, "A typed answer about the topic", source="text", visualMetrics=VISUAL)
+    turns = [q["turns"][0]["answer"] for q in (await env.db.interview_sessions.find_one({}))["questions"][:2]]
+    assert turns[0]["visual"] == VISUAL and turns[0]["speechMetrics"] == PAUSES
+    assert "visual" not in turns[1]  # typed → no visual data kept
+
+
+def test_delivery_formula():
+    fluent = [{"text": "word " * 130, "durationSec": 60, "speechMetrics": {"longPauseCount": 0, "longPausesPerMin": 0,
+                                                                            "silenceRatio": 0.1, "answerSec": 62}}]
+    d = scoring.delivery(fluent)
+    assert d["score"] == 100 and (d["wpm"], d["longPausesPerMin"], d["silenceRatio"]) == (130, 0, 0.1)
+    # the curves: pauses 0/min → 100 … ≥ 4/min → 0; silence ≤ 0.20 → 100, 0.50 → 30, ≥ 0.70 → 0
+    timing = lambda pauses, silence: [{"text": "word " * 130, "durationSec": 60, "speechMetrics": {  # noqa: E731
+        "longPauseCount": pauses, "longPausesPerMin": pauses, "silenceRatio": silence, "answerSec": 60}}]
+    weights = cfg.DELIVERY_WEIGHTS
+    assert weights == {"pauses": 0.35, "silence": 0.35, "pace": 0.20, "fillers": 0.10}
+    assert scoring.delivery(timing(2, 0.2))["score"] == round(0.35 * 50 + 0.35 * 100 + 0.20 * 100 + 0.10 * 100)
+    assert scoring.delivery(timing(4, 0.5))["score"] == round(0.35 * 0 + 0.35 * 30 + 0.20 * 100 + 0.10 * 100)
+    assert scoring.delivery(timing(6, 0.6))["score"] == round(0.35 * 0 + 0.35 * 15 + 0.20 * 100 + 0.10 * 100)
+    assert scoring.delivery(timing(0, 0.8))["score"] == round(0.35 * 100 + 0.35 * 0 + 0.20 * 100 + 0.10 * 100)
+    # a short answer: pace ignored, its weight redistributed over the rest
+    short = scoring.delivery([{"text": "yes I have", "durationSec": 3, "speechMetrics": {
+        "longPauseCount": 0, "longPausesPerMin": 0, "silenceRatio": 0.2, "answerSec": 4}}])
+    assert short["wpm"] is None and short["score"] == 100
+    # without timing data (an older client) the pause and silence components are left out
+    untimed = scoring.delivery([{"text": "word " * 130, "durationSec": 60}])
+    assert untimed["score"] == 100 and untimed["longPausesPerMin"] is None and untimed["silenceRatio"] is None
+
+
+def _entry(idx, conf=60, presence=None, visuals=(), answer_type="good", skipped=False, turns=None, **flags):
+    turn = {"text": "word " * 120, "durationSec": 60, "speechMetrics": {"longPauseCount": 0, "longPausesPerMin": 0,
+                                                                        "silenceRatio": 0.1, "answerSec": 60}}
+    return {"qIdx": idx, "source": "speech", "skipped": skipped, "text": turn["text"], "answerType": answer_type,
+            "scores": {"technical": 80, "clarity": 70, "confidence": conf}, "wpm": 120, "fillerCount": 0,
+            "turnAnswers": [turn], "deliveryTurns": [] if skipped else (turns if turns is not None else [turn]),
+            "presence": presence, "visuals": list(visuals), **flags}
+
+
+def test_presence_and_the_confidence_formula():
+    assert scoring.presence(VISUAL) == 0.35 * 70 + 0.25 * 80 + 0.20 * 90 + 0.20 * 80
+    assert scoring.presence({**VISUAL, "framesAnalysed": 9}) is None
+    assert scoring.combine_confidence(50, 80, 70) == round(0.4 * 50 + 0.4 * 80 + 0.2 * 70)  # 40 / 40 / 20
+    assert scoring.combine_confidence(50, None, 70) == round(0.65 * 50 + 0.35 * 70)  # no visual data: 65 / 35
+    qs = [{"idx": 0, "category": "technical"}, {"idx": 1, "category": "behavioural"}]
+    p = scoring.presence(VISUAL)
+    qs = qs + [{"idx": 2, "category": "technical"}]
+    b = scoring.confidence_breakdown(qs, [_entry(0, presence=p, visuals=[VISUAL]), _entry(2, presence=p, visuals=[VISUAL]),
+                                          {"qIdx": 1, "source": "text", "skipped": False, "scores": {"technical": 50}}])
+    assert b["delivery"]["score"] == 100 and b["language"] == 60 and b["presence"]["attentionOnScreenPct"] == 70
+    assert b["confidence"] == round(0.4 * 100 + 0.4 * p + 0.2 * 60) and b["answeredQuestions"] == 2
+    assert sorted(b["perQuestion"]) == [0, 2]  # the typed answer is not part of Confidence
+
+
+def test_language_is_capped_for_dont_know_and_non_answers():
+    assert scoring.question_language(_entry(0, conf=80, answer_type="dont_know")) == 25
+    assert scoring.question_language(_entry(0, conf=80, answer_type="non_answer")) == 25
+    assert scoring.question_language(_entry(0, conf=10, answer_type="dont_know")) == 10
+    assert scoring.question_language(_entry(0, conf=80, answer_type="partial", dontKnow=True)) == 25
+    assert scoring.question_language(_entry(0, conf=80)) == 80
+
+
+def test_skipped_questions_are_excluded_from_confidence_and_fewer_than_2_answers_give_none():
+    qs = [{"idx": i, "category": "technical"} for i in range(4)]
+    per = round(0.65 * 100 + 0.35 * 80)
+    two = scoring.confidence_breakdown(qs[:2], [_entry(0, conf=80), _entry(1, conf=80)])
+    with_skips = scoring.confidence_breakdown(qs, [_entry(0, conf=80), _entry(1, conf=80), _entry(2, skipped=True),
+                                                   {"qIdx": 3, "skipped": True}])
+    assert two["confidence"] == per and with_skips["confidence"] == per  # skipped questions do not lower it
+    assert with_skips["answeredQuestions"] == 2 and sorted(with_skips["perQuestion"]) == [0, 1]
+    one = scoring.confidence_breakdown(qs, [_entry(0, conf=80), _entry(1, skipped=True), _entry(2, skipped=True)])
+    assert one["confidence"] is None and one["answeredQuestions"] == 1  # not enough answers
+    assert one["delivery"]["score"] == 100  # the parts are still shown
+    non = scoring.confidence_breakdown(qs[:2], [_entry(0, conf=80), _entry(1, conf=10, answer_type="non_answer", noClearAnswer=True)])
+    assert non["confidence"] is None and non["answeredQuestions"] == 1  # a non-answer is not an answered question
+    assert scoring.confidence_breakdown(qs[:1], [_entry(0, skipped=True)])["confidence"] is None  # nothing spoken
+
+
+def test_the_overall_total_averages_the_available_categories_without_confidence():
+    qs = [{"idx": 0, "category": "technical"}, {"idx": 1, "category": "technical"}]
+    entries = [_entry(0, conf=80), _entry(1, skipped=True)]
+    entries[1]["scores"] = {"technical": 0, "clarity": 0}
+    totals = scoring.overall(qs, entries, "video")
+    assert totals["confidence"] is None
+    available = [totals[k] for k in ("technical", "communication", "problemSolving") if totals[k] is not None]
+    assert totals["total"] == round(sum(available) / len(available))
+
+
+async def test_the_report_gets_the_confidence_breakdown_overall_and_per_question(env):
+    data = await new_interview(env, mode="video")
+    sid = data["id"]
+    for i in range(2):  # two answered questions (at least 2 are needed for Confidence)
+        await start(env, sid, i)
+        env.now.advance(60)
+        env.provider.push(smart)
+        await answer(env, sid, i, "um I built the cache " + "word " * 115, source="speech", durationSec=60,
+                     visualMetrics=VISUAL, speechMetrics=PAUSES)
+    env.provider.push(smart)
+    done = (await env.call("POST", f"/api/interview/sessions/{sid}/complete")).json()["data"]
+    b = done["confidenceBreakdown"]
+    assert set(b) == {"confidence", "delivery", "presence", "language", "answeredQuestions"}
+    assert b["answeredQuestions"] == 2  # questions 3-7 were skipped: excluded from Confidence
+    q0, q1 = (done["questions"][i]["evaluation"]["confidenceParts"] for i in (0, 1))
+    assert b["confidence"] == round((q0["confidence"] + q1["confidence"]) / 2) == done["overall"]["confidence"]
+    assert b["delivery"]["longPausesPerMin"] == 2 and b["delivery"]["silenceRatio"] == 0.45 and b["delivery"]["wpm"] == 120
+    assert b["presence"]["uprightCenteredPct"] == 80 and b["presence"]["calibrated"] is True and b["language"] == 70
+    assert q0["language"] == 70 and q0["presence"]["score"] == round(scoring.presence(VISUAL))
+    assert done["questions"][2]["evaluation"].get("confidenceParts") is None  # skipped: no Confidence part
+    assert done["visual"]["attentionOnScreenPct"] == 70 and "eyeContactPct" not in json.dumps(done)
+
+
+async def test_with_fewer_than_2_answered_questions_confidence_is_null(env):
+    data = await new_interview(env, mode="video")
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.now.advance(60)
+    env.provider.push(smart)
+    await answer(env, sid, 0, "um I built the cache " + "word " * 115, source="speech", durationSec=60, speechMetrics=PAUSES)
+    env.provider.push(smart)
+    done = (await env.call("POST", f"/api/interview/sessions/{sid}/complete")).json()["data"]
+    assert done["overall"]["confidence"] is None and done["confidenceBreakdown"]["confidence"] is None
+    assert done["confidenceBreakdown"]["answeredQuestions"] == 1
+    others = [done["overall"][k] for k in ("technical", "communication", "problemSolving")]
+    assert done["overall"]["total"] == round(sum(others) / 3)  # averaged without Confidence
+
+
+# ── the candidate asks the interviewer; time-up transitions; report and question checks ──────────────────────
+REPLY = "A hook is a function that lets a component use React features such as state."
+
+
+async def test_a_candidate_question_gets_a_brief_reply_then_the_question_again_and_is_not_scored(env):
+    data = await new_interview(env, mode="video")
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.provider.push(typed("candidate_question", follow=REPLY, covered=0))
+    step = (await answer(env, sid, 0, "What do you mean by a hook, is that what you're asking?", source="speech")).json()["data"]
+    question_text = data["questions"][0]["text"]
+    assert step == {"next": "reply", "prompt": f"{REPLY} {question_text}", "qIdx": 0, "turn": 1}
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    assert q["evaluation"] is None and q["turns"][0]["answer"]["candidateQuestion"] is True
+    assert q["candidateQuestions"] == 1 and sessions._followups(q) == 0  # not a follow-up
+    await start(env, sid, 0, turn=1)
+    env.provider.push(typed("candidate_question", follow="It means a reusable function.", covered=0))
+    step = (await answer(env, sid, 0, "Is that like a component?", source="speech", turn=1)).json()["data"]
+    assert step["next"] == "reply" and step["prompt"].endswith(question_text)  # the re-ask is the question, not the reply
+    await start(env, sid, 0, turn=2)
+    env.provider.push(typed("candidate_question", follow="Another short reply.", covered=0))
+    step = (await answer(env, sid, 0, "And what about classes?", source="speech", turn=2)).json()["data"]
+    assert step["prompt"] == f"{sessions.STAY_WITH_QUESTION} {question_text}"  # at most 2 replies per question
+    await start(env, sid, 0, turn=3)
+    env.provider.push(smart)
+    await answer(env, sid, 0, "I would use the state hook to keep the form values in my booking component", source="speech", turn=3)
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    entry = sessions._scoring_entry(q)
+    assert len(entry["deliveryTurns"]) == 1  # questions to the interviewer are not part of Delivery / Language
+
+
+async def test_a_mixed_answer_is_answered_and_evaluated_and_replies_never_leak_points(env):
+    data = await new_interview(env)
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.provider.push(typed("candidate_question", follow=REPLY, covered=2, containsAnswer=True))
+    step = (await answer(env, sid, 0, "I'd use state for it, but do you mean the React hook?")).json()["data"]
+    assert step["next"] == "reply"
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    assert q["evaluation"]["coveredPoints"] and not q["turns"][0]["answer"].get("candidateQuestion")  # evaluated
+
+    def leaks(request):
+        expected = data_section(request.prompt, "expected_points")
+        return eval_answer(request, answer_type="candidate_question", follow=f"It's about {expected[0]}.")
+    await start(env, sid, 0, turn=1)
+    env.provider.push(leaks, leaks)
+    step = (await answer(env, sid, 0, "Sorry, what is that exactly?", turn=1)).json()["data"]
+    assert "named or repeated an expected point" in env.provider.requests[-1].prompt
+    assert step["prompt"].startswith(sessions.STAY_WITH_QUESTION) or not any(
+        p in step["prompt"] for p in q["expectedPoints"])  # the leaking reply was dropped
+
+
+def test_reply_and_report_and_greeting_checks():
+    ctx = {"answers_text": "", "expected": EXPECTED}
+    long = "One. Two. Three sentences here."
+    assert check(ev(answerType="candidate_question", followUp=long, transition="Okay."), schema=TurnEvaluation, **ctx) == ["reply_too_long"]
+    assert check(ev(answerType="candidate_question", followUp="It means X. Does that help?", transition="Okay."),
+                 schema=TurnEvaluation, **ctx) == []
+    report = lambda strengths: {"summary": "Good.", "strengths": strengths, "improvements": ["a", "b", "c"]}  # noqa: E731
+    assert check(report(["Your technical score was 80"]), schema=schemas.InterviewReport) == ["strength_mentions_metrics"]
+    assert check(report(["Covered 75% of the points"]), schema=schemas.InterviewReport) == ["strength_mentions_metrics"]
+    assert check(report(["Explains trade-offs clearly — weighed caching against indexing"]), schema=schemas.InterviewReport) == []
+    assert check(report(["a", "b", "c", "d", "e"]), schema=schemas.InterviewReport) != []  # 1-4 strengths
+    plan = lambda text: {"plan": [{"category": c, "topic": f"t{i}"} for i, c in enumerate(cfg.STRUCTURE)],  # noqa: E731
+                         "question": {"text": text, "expectedPoints": points(7)}}
+    assert check(plan("Hi there, welcome! Tell me about a project you enjoyed building?"), schema=schemas.InterviewPlan) == ["question_greeting"]
+    assert check(plan("Tell me about a project you enjoyed building recently?"), schema=schemas.InterviewPlan) == []
+
+
+async def test_a_greeting_in_question_1_is_retried(env):
+    env.provider.push(lambda r: plan_answer(r, repeat="Hello and welcome! Tell me about a project you enjoyed?"), smart)
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": "easy", "mode": "text"})
+    assert res.status_code == 201
+    assert "greeted or welcomed" in env.provider.requests[-1].prompt
+    assert not schemas.is_greeting(res.json()["data"]["questions"][0]["text"])
+
+
+async def test_the_answer_timer_running_out_moves_on_with_a_time_up_line_never_repeated(env):
+    data = await new_interview(env)
+    sid = data["id"]
+    lines = []
+    for i in range(3):
+        await start(env, sid, i)
+        env.now.advance(120)  # the answer timer ran out (auto-submit at 0)
+        env.provider.push(probing())  # the model would still like to probe
+        step = (await answer(env, sid, i)).json()["data"]
+        assert step["next"] == "question" and step["transition"] in sessions.TIME_UP_TRANSITIONS
+        lines.append(step["transition"])
+    assert len(set(lines)) == 3  # never the same time-up line twice in one interview
+    await start(env, sid, 3)
+    env.now.advance(30)  # answered in time → a normal transition
+    env.provider.push(smart)
+    assert (await answer(env, sid, 3)).json()["data"]["transition"] not in sessions.TIME_UP_TRANSITIONS
+
+
+async def test_a_candidate_question_when_time_runs_out_gets_the_reply_then_the_time_up_line(env):
+    data = await new_interview(env)
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.now.advance(120)
+    env.provider.push(typed("candidate_question", follow=REPLY, covered=0))
+    step = (await answer(env, sid, 0, "What do you mean by a hook?")).json()["data"]
+    assert step["next"] == "question"
+    assert step["transition"] == f"{REPLY} {sessions.TIME_UP_TRANSITIONS[0]}"
+
+
+# ── busy interviewer: turn budget, save before the call, fallback model, never a 500 ───────────────────────────
+async def test_an_overloaded_llm_is_interviewer_busy_and_the_answer_was_saved_first(env, monkeypatch):
+    data = await new_interview(env)
+    sid = data["id"]
+    await start(env, sid, 0)
+    seen = {}
+    original = generation.evaluate
+
+    async def overloaded(*args, **kwargs):
+        doc = await env.db.interview_sessions.find_one({})
+        seen["answer"] = doc["questions"][0]["turns"][0]["answer"]["text"]
+        seen["status"] = doc["questions"][0]["evalStatus"]
+        raise llm_errors.LLMUnavailable()
+    monkeypatch.setattr(generation, "evaluate", overloaded)
+    res = await answer(env, sid, 0, "My saved answer about caching layers in the booking project")
+    assert res.status_code == 503 and res.json()["code"] == "INTERVIEWER_BUSY" and res.json()["retryAfterSec"] == 10
+    assert res.headers["Retry-After"] == "10"
+    assert seen == {"answer": "My saved answer about caching layers in the booking project", "status": "pending"}  # before the call
+    q = (await env.db.interview_sessions.find_one({}))["questions"][0]
+    assert q["evalStatus"] == "failed" and q["turns"][0]["answer"]["text"].startswith("My saved answer")
+    monkeypatch.setattr(generation, "evaluate", original)
+    env.provider.push(smart)  # retry after busy: the saved answer (posted again) is evaluated
+    retried = await answer(env, sid, 0, "My saved answer about caching layers in the booking project")
+    assert retried.status_code == 200 and retried.json()["data"]["next"] == "question"
+
+
+async def test_the_turn_budget_returns_busy_quickly(env, monkeypatch):
+    data = await new_interview(env)
+    sid = data["id"]
+    await start(env, sid, 0)
+    monkeypatch.setattr(settings, "TURN_LLM_BUDGET_S", 0.2)
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(5)
+    monkeypatch.setattr(generation, "evaluate", slow)
+    began = time.perf_counter()
+    res = await answer(env, sid, 0)
+    assert time.perf_counter() - began < 2
+    assert (res.status_code, res.json()["code"], res.json()["retryAfterSec"]) == (503, "INTERVIEWER_BUSY", 5)
+    assert (await env.db.interview_sessions.find_one({}))["questions"][0]["evalStatus"] == "failed"
+
+
+async def test_rate_limits_and_timeouts_are_busy_but_a_daily_limit_is_not(env, monkeypatch):
+    data = await new_interview(env)
+    sid = data["id"]
+    await start(env, sid, 0)
+    for exc, expected in ((llm_errors.LLMRateLimited(retry_after=30), ("INTERVIEWER_BUSY", 30)),
+                          (llm_errors.LLMTimeout(), ("INTERVIEWER_BUSY", 5)),
+                          (llm_errors.LLMRateLimited(retry_after=6 * 3600), ("LLM_RATE_LIMITED", 6 * 3600))):
+        async def fail(*args, _exc=exc, **kwargs):
+            raise _exc
+        monkeypatch.setattr(generation, "evaluate", fail)
+        res = await answer(env, sid, 0)
+        assert (res.json()["code"], res.json()["retryAfterSeconds"]) == expected
+
+
+async def test_an_unexpected_ai_side_error_is_never_a_500(env, monkeypatch):
+    data = await new_interview(env)
+    sid = data["id"]
+    await start(env, sid, 0)
+
+    async def broken(*args, **kwargs):
+        raise ValueError("unexpected provider body")
+    monkeypatch.setattr(generation, "evaluate", broken)
+    res = await answer(env, sid, 0)
+    assert res.status_code == 503 and res.json()["code"] == "INTERVIEWER_BUSY"
+    # a lazily written next question that fails is busy too (not a 500)
+    monkeypatch.setattr(generation, "next_question", broken)
+    await answer(env, sid, 0, "", skipped=True)
+    res = await start(env, sid, 1)
+    assert res.status_code == 503 and res.json()["code"] == "INTERVIEWER_BUSY"
+
+
+async def test_a_200_with_an_unreadable_body_is_a_provider_error():
+    from app.services.llm.providers.base import LLMRequest
+    from app.services.llm.providers.gemini import GeminiProvider
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>overloaded</html>"))
+    provider = GeminiProvider("k", "m", "http://gemini.test", client=httpx.AsyncClient(transport=transport))
+    with pytest.raises(ProviderError) as caught:
+        await provider.generate(LLMRequest(system="s", prompt="p", max_output_tokens=10), 5)
+    assert caught.value.status == 502 and caught.value.retryable
+
+
+async def test_the_fallback_model_is_tried_once_and_recorded(real_db, monkeypatch):  # noqa: F811
+    for name, value in {"LLM_RPM": 1000, "LLM_TPM": 10_000_000, "LLM_RPD": 10_000}.items():
+        monkeypatch.setattr(settings, name, value)
+    await llm_client.ensure_llm_indexes(real_db)
+    primary = FakeProvider(model="primary-model").push(ProviderError(503, retryable=False))
+    fallback = FakeProvider(model="fallback-model").push("plain answer from the fallback")
+    client = LLMClient(primary, db=real_db, fallback=fallback, sleep=lambda s: asyncio.sleep(0))
+    result = await client.generate_text("interview_report", "interview_report", user_id="u1",
+                                        values={"interview": "{}", "results": "[]"})
+    assert result.text == "plain answer from the fallback" and len(fallback.requests) == 1
+    record = await real_db.llm_usage.find_one({})
+    assert record["model"] == "fallback-model" and record["status"] == "ok"
+    primary.push(ProviderError(503, retryable=False))
+    fallback.push(ProviderError(503, retryable=False))
+    with pytest.raises(llm_errors.LLMUnavailable):  # a different request (no cache hit)
+        await client.generate_text("interview_report", "interview_report", user_id="u2", values={"interview": "{}", "results": "[1]"})
+    assert len(fallback.requests) == 2  # once per call, never more
+    without = LLMClient(FakeProvider().push(ProviderError(503, retryable=False)), db=real_db, sleep=lambda s: asyncio.sleep(0))
+    with pytest.raises(llm_errors.LLMUnavailable):  # no fallback configured (the default)
+        await without.generate_text("interview_report", "interview_report", user_id="u3", values={"interview": "{}", "results": "[2]"})
+    assert settings.LLM_FALLBACK_MODEL == "" or isinstance(settings.LLM_FALLBACK_MODEL, str)

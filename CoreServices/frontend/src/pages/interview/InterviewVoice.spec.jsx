@@ -16,7 +16,16 @@ vi.mock('../../services/interviewService.js', () => ({
   },
 }));
 
+vi.mock('./visual/faceAnalyzer.js', () => ({
+  visualEnabled: () => localStorage.getItem('interview.visualAnalysis') !== 'false',
+  setVisualEnabled: (on) => localStorage.setItem('interview.visualAnalysis', on ? 'true' : 'false'),
+  loadFaceLandmarker: vi.fn(),
+  createSampler: vi.fn(),
+  calibrate: vi.fn(),
+}));
+
 const { aiService } = await import('../../services/aiService.js');
+const faceAnalyzer = await import('./visual/faceAnalyzer.js');
 const { interviewService } = await import('../../services/interviewService.js');
 const { default: InterviewPage } = await import('./InterviewPage.jsx');
 const { default: InterviewRoomPage } = await import('./InterviewRoomPage.jsx');
@@ -39,11 +48,24 @@ const liveRecognizer = () => recognizers.filter((r) => r.running).at(-1);
 let spoken = [];
 let pendingUtterances = [];
 let autoEnd = true;
+let voices = [{ lang: 'en-US', default: true, name: 'English' }];
+let voicesChanged = null;
 const synth = {
   speak: vi.fn((u) => { spoken.push(u.text); if (autoEnd) setTimeout(() => u.onend?.(), 0); else pendingUtterances.push(u); }),
   cancel: vi.fn(() => { const p = pendingUtterances; pendingUtterances = []; p.forEach((u) => u.onend?.()); }),
-  getVoices: () => [{ lang: 'en-US', default: true, name: 'English' }],
+  getVoices: () => voices,
+  addEventListener: (name, fn) => { if (name === 'voiceschanged') voicesChanged = fn; },
+  removeEventListener: () => {},
 };
+const SUMMARY = { facePresentPct: 95, attentionOnScreenPct: 72, uprightCenteredPct: 81, headStability: 88, blinkRatePerMin: 14,
+  framesAnalysed: 40, calibrated: true };
+const BASELINE = { yaw: 2, pitch: -8, roll: 1, frames: 15, gaze: { eyeLookInLeft: 0.1, eyeLookOutLeft: 0, eyeLookUpLeft: 0,
+  eyeLookDownLeft: 0.55, eyeLookInRight: 0, eyeLookOutRight: 0.1, eyeLookUpRight: 0, eyeLookDownRight: 0.55 } };
+const frameAt = (yaw, pitch, down = 0.56) => ({ t: 0, face: true, yaw, pitch, roll: 1, gaze: down, closed: false,
+  gazeScores: { ...BASELINE.gaze, eyeLookDownLeft: down, eyeLookDownRight: down }, box: { cx: 0.5, cy: 0.5, height: 0.4 } });
+const SPEECH_METRICS = { longPauseCount: expect.any(Number), longPausesPerMin: expect.any(Number),
+  silenceRatio: expect.any(Number), answerSec: expect.any(Number) };
+let sampler;
 const finishSpeaking = () => act(async () => { const u = pendingUtterances.shift(); u?.onend?.(); });
 
 let track;
@@ -93,6 +115,12 @@ beforeEach(() => {
   autoEnd = true;
   localStorage.clear();
   installBrowser();
+  voices = [{ lang: 'en-US', default: true, name: 'English' }];
+  voicesChanged = null;
+  sampler = { start: vi.fn(), stop: vi.fn(() => SUMMARY), running: () => false };
+  faceAnalyzer.loadFaceLandmarker.mockRejectedValue(new Error('no model')); // default: visual analysis unavailable
+  faceAnalyzer.createSampler.mockImplementation(() => sampler);
+  faceAnalyzer.calibrate.mockResolvedValue(BASELINE);
   aiService.getConsent.mockResolvedValue({ granted: true });
   interviewService.roles.mockResolvedValue(OPTIONS);
   interviewService.list.mockResolvedValue([]);
@@ -174,8 +202,9 @@ describe('room: spoken interviewer and voice answers', () => {
     await say(rec, 'I would use an index');
     fireEvent.click(screen.getByTestId('done'));
     await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalledWith('s1', 0, 0,
-      { text: 'I would use an index', source: 'speech', skipped: false, durationSec: expect.any(Number) }));
+      { text: 'I would use an index', source: 'speech', skipped: false, durationSec: expect.any(Number), speechMetrics: SPEECH_METRICS }));
     expect(interviewService.answerTurn.mock.calls[0][3].durationSec).toBeGreaterThan(0);
+    expect(interviewService.answerTurn.mock.calls[0][3].speechMetrics.answerSec).toBeGreaterThanOrEqual(0);
     await waitFor(() => expect(spoken).toContain('Okay 0.'));
     expect(spoken.indexOf('Okay 0.')).toBeLessThan(spoken.indexOf('Question text 2'));
   });
@@ -262,5 +291,187 @@ describe('room: spoken interviewer and voice answers', () => {
     expect((await screen.findByTestId('voice-missing')).textContent).toMatch('type your answers');
     await waitFor(() => expect(screen.getByLabelText('Your answer')).toBeTruthy());
     expect(interviewService.prepareTurn).not.toHaveBeenCalled();
+  });
+});
+
+
+// ── Phase 4 polish + Phase 5 ──────────────────────────────────────────────────
+describe('setup: voice choice and visual analysis', () => {
+  test('the best English voice is preselected (Edge "Natural" first), voices may load later, and the choice is remembered', async () => {
+    voices = [];
+    renderAt('/interview');
+    fireEvent.click(await screen.findByLabelText('Video (spoken interview)'));
+    await screen.findByTestId('video-preview');
+    voices = [{ name: 'Microsoft David', lang: 'en-US' }, { name: 'Google UK English Female', lang: 'en-GB' },
+      { name: 'Microsoft Aria Online (Natural) - English (United States)', lang: 'en-US' }, { name: 'Anna', lang: 'de-DE' }];
+    await act(async () => voicesChanged?.());
+    const picker = await screen.findByTestId('voice-picker');
+    await waitFor(() => expect(picker.value).toBe('Microsoft Aria Online (Natural) - English (United States)'));
+    expect([...picker.options].map((o) => o.value)).toEqual([
+      'Microsoft Aria Online (Natural) - English (United States)', 'Google UK English Female', 'Microsoft David']); // no German
+    fireEvent.change(picker, { target: { value: 'Google UK English Female' } });
+    expect(localStorage.getItem('interview.voiceName')).toBe('Google UK English Female');
+    fireEvent.click(screen.getByTestId('test-voice'));
+    expect(spoken.at(-1)).toMatch("I'll be your interviewer today");
+    expect(synth.speak.mock.calls.at(-1)[0].voice.name).toBe('Google UK English Female');
+    expect(synth.speak.mock.calls.at(-1)[0].rate).toBe(1);
+    expect(synth.speak.mock.calls.at(-1)[0].pitch).toBe(1);
+    expect(screen.getByText('For the most natural voice, use Microsoft Edge.')).toBeTruthy();
+  });
+
+  test('the "Visual analysis" toggle is on by default and remembered', async () => {
+    renderAt('/interview');
+    fireEvent.click(await screen.findByLabelText('Video (spoken interview)'));
+    const toggle = await screen.findByTestId('visual-toggle');
+    expect(toggle.checked).toBe(true);
+    expect(screen.getByText(/analysed on your device; video is never uploaded/)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(localStorage.getItem('interview.visualAnalysis')).toBe('false');
+  });
+});
+
+describe('room: self-view and on-device visual analysis', () => {
+  test('the self-view starts top-right in the conversation area, can be minimised, and both are remembered', async () => {
+    renderAt('/interview/session/s1');
+    const box = await screen.findByTestId('self-view-box');
+    expect(box.dataset.corner).toBe('tr');
+    expect(screen.getByTestId('conversation-area').contains(box)).toBe(true); // not near the answer controls
+    expect(screen.getByTestId('voice-controls').contains(box)).toBe(false);
+    fireEvent.click(screen.getByTestId('self-view-toggle'));
+    expect(box.dataset.minimised).toBe('true');
+    expect(screen.getByTestId('self-view')).toBeTruthy(); // still playing (tiny) for the analysis
+    expect(JSON.parse(localStorage.getItem('interview.selfView'))).toEqual({ corner: 'tr', minimised: true });
+  });
+
+  test('dragging snaps the self-view to the nearest corner and remembers it', async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectOf() {
+      if (this.dataset?.testid === 'self-view-box') return { left: 464, top: 8, width: 128, height: 96, right: 592, bottom: 104 };
+      return { left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 };
+    });
+    renderAt('/interview/session/s1');
+    const box = await screen.findByTestId('self-view-box');
+    // jsdom has no PointerEvent: pointer events with coordinates, dispatched as mouse-style events
+    const pointer = (type, clientX, clientY) => act(() => {
+      box.dispatchEvent(new MouseEvent(type, { clientX, clientY, bubbles: true }));
+    });
+    await pointer('pointerdown', 500, 30);
+    await pointer('pointermove', 60, 340);
+    await pointer('pointerup', 60, 340);
+    expect(box.dataset.corner).toBe('bl');
+    expect(JSON.parse(localStorage.getItem('interview.selfView')).corner).toBe('bl');
+    rect.mockRestore();
+    cleanup();
+    renderAt('/interview/session/s1');
+    expect((await screen.findByTestId('self-view-box')).dataset.corner).toBe('bl');
+  });
+
+  test('detection runs only while REC is on and the answer carries the visual numbers', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    autoEnd = false;
+    renderAt('/interview/session/s1');
+    await waitFor(() => expect(spoken).toHaveLength(1));
+    expect(faceAnalyzer.createSampler).not.toHaveBeenCalled(); // the interviewer is speaking: no REC, no detection
+    await finishSpeaking();
+    await waitFor(() => expect(spoken).toHaveLength(2));
+    await finishSpeaking();
+    const rec = await listening();
+    await waitFor(() => expect(sampler.start).toHaveBeenCalledTimes(1));
+    expect(faceAnalyzer.createSampler.mock.calls[0][0].video).toBe(screen.getByTestId('self-view'));
+    await say(rec, 'I would use an index');
+    fireEvent.click(screen.getByTestId('done'));
+    await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalledWith('s1', 0, 0, {
+      text: 'I would use an index', source: 'speech', skipped: false, durationSec: expect.any(Number), visualMetrics: SUMMARY,
+      speechMetrics: SPEECH_METRICS }));
+    expect(faceAnalyzer.createSampler.mock.calls[0][0].baseline).toEqual(BASELINE); // attention relative to the calibration
+    expect(sampler.stop).toHaveBeenCalled();
+    expect(screen.queryByTestId('visual-unavailable')).toBeNull();
+  });
+
+  test('if the model cannot load, the interview continues without visual metrics', async () => {
+    renderAt('/interview/session/s1');
+    expect((await screen.findByTestId('visual-unavailable')).textContent).toMatch('Visual analysis unavailable');
+    const rec = await listening();
+    await say(rec, 'An answer');
+    fireEvent.click(screen.getByTestId('done'));
+    await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalled());
+    expect(interviewService.answerTurn.mock.calls[0][3].visualMetrics).toBeUndefined();
+    expect(faceAnalyzer.createSampler).not.toHaveBeenCalled();
+  });
+
+  test('with "Visual analysis" switched off nothing is loaded', async () => {
+    localStorage.setItem('interview.visualAnalysis', 'false');
+    renderAt('/interview/session/s1');
+    await listening();
+    expect(faceAnalyzer.loadFaceLandmarker).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('visual-unavailable')).toBeNull();
+  });
+});
+
+
+describe('room: calibration before question 1', () => {
+  test('a 3-second calibration step runs before the interviewer speaks; its baseline is used for every answer', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    let finishCalibration;
+    faceAnalyzer.calibrate.mockImplementation(() => new Promise((resolve) => { finishCalibration = resolve; }));
+    renderAt('/interview/session/s1');
+    expect((await screen.findByTestId('calibration')).textContent).toMatch('Sit as you will for the interview and look at the question on the screen');
+    expect(spoken).toHaveLength(0); // the opening waits for the calibration
+    expect(faceAnalyzer.calibrate.mock.calls[0][1]).toBe(screen.getByTestId('self-view'));
+    await act(async () => finishCalibration(BASELINE));
+    await listening();
+    expect(screen.queryByTestId('calibration')).toBeNull();
+    expect(spoken[0]).toMatch("Hi, I'll be interviewing you");
+    await waitFor(() => expect(faceAnalyzer.createSampler).toHaveBeenCalled());
+    expect(faceAnalyzer.createSampler.mock.calls[0][0].baseline).toEqual(BASELINE);
+    expect(faceAnalyzer.calibrate).toHaveBeenCalledTimes(1);
+  });
+
+  test('no face during calibration → no baseline (absolute limits)', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    faceAnalyzer.calibrate.mockResolvedValue(null);
+    renderAt('/interview/session/s1');
+    await listening();
+    await waitFor(() => expect(faceAnalyzer.createSampler).toHaveBeenCalled());
+    expect(faceAnalyzer.createSampler.mock.calls[0][0].baseline).toBeNull();
+  });
+
+  test('a resumed interview (not at question 1) skips the calibration', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    interviewService.get.mockResolvedValue(session({ current: { qIdx: 2, turn: 0 } }));
+    renderAt('/interview/session/s1');
+    await listening();
+    expect(faceAnalyzer.calibrate).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('room: ?visualDebug=1 overlay', () => {
+  test('shows live pose, baseline and ON SCREEN / LOOKING AWAY only with ?visualDebug=1', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    renderAt('/interview/session/s1?visualDebug=1');
+    await listening();
+    await waitFor(() => expect(faceAnalyzer.createSampler).toHaveBeenCalled());
+    const { onFrame } = faceAnalyzer.createSampler.mock.calls.at(-1)[0];
+    expect(typeof onFrame).toBe('function');
+    await act(async () => onFrame(frameAt(3, -7)));
+    const panel = screen.getByTestId('visual-debug');
+    expect(screen.getByTestId('visual-debug-status').textContent).toBe('ON SCREEN');
+    expect(panel.textContent).toMatch('yaw 3.0° pitch -7.0° roll 1.0°');
+    expect(panel.textContent).toMatch('baseline 2.0° / -8.0° / 1.0°');
+    expect(panel.textContent).toMatch('upright & centred');
+    await act(async () => onFrame(frameAt(35, -7))); // head turned
+    expect(screen.getByTestId('visual-debug-status').textContent).toBe('LOOKING AWAY');
+    await act(async () => onFrame(frameAt(3, -7, 0.99))); // eyes down at a phone
+    expect(screen.getByTestId('visual-debug-status').textContent).toBe('LOOKING AWAY');
+    expect(screen.getByTestId('visual-debug').textContent).toMatch('gaze off');
+  });
+
+  test('is never shown without the parameter', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    renderAt('/interview/session/s1');
+    await listening();
+    await waitFor(() => expect(faceAnalyzer.createSampler).toHaveBeenCalled());
+    expect(faceAnalyzer.createSampler.mock.calls.at(-1)[0].onFrame).toBeNull();
+    expect(screen.queryByTestId('visual-debug')).toBeNull();
   });
 });

@@ -6,6 +6,51 @@ import Badge from '../../components/Badge.jsx';
 import { interviewService } from '../../services/interviewService.js';
 import InterviewShell, { isConsentError, useAiConsent } from './InterviewShell.jsx';
 import { CATEGORY_LABELS, SCORE_CARDS, errorMessage, formatDate, scoreText } from './interviewRules.js';
+import { visualTips } from './visual/metrics.js';
+
+export const CONFIDENCE_EXPLANATION = {
+  text: 'Confidence is not measured in text mode.',
+  video: 'How Confidence is calculated (per answered question, averaged; skipped questions are left out): 40 % Delivery (pauses, '
+    + 'silence, pace, filler words) + 40 % Presence '
+    + '(attention on screen, upright & centred, face in frame, head stability) + 20 % Language (decisive vs hedging '
+    + 'wording, judged by AI); without camera data, 65 % Delivery + 35 % Language.',
+};
+const INDICATORS_NOTE = 'These are behavioural indicators, not judgements of emotion or personality.';
+const fmt = (v, suffix = '') => (v === null || v === undefined ? '—' : `${v}${suffix}`);
+
+/** Delivery / Presence / Language of a Confidence breakdown (overall or per question). */
+function ConfidenceParts({ parts, testId }) {
+  if (!parts) return null;
+  const d = parts.delivery || {};
+  const p = parts.presence;
+  return (
+    <dl className="grid sm:grid-cols-3 gap-3 text-sm" data-testid={testId}>
+      <div className="rounded-xl border border-slate-200 p-3" data-testid={`${testId}-delivery`}>
+        <dt className="text-xs text-slate-500">Delivery</dt>
+        <dd className="text-lg font-semibold text-slate-900">{fmt(d.score)}</dd>
+        <dd className="text-xs text-slate-500">
+          {fmt(d.longPausesPerMin)} long pauses/min · silence {d.silenceRatio === null || d.silenceRatio === undefined ? '—'
+            : `${Math.round(d.silenceRatio * 100)} %`} · {fmt(d.fillersPerMin)} fillers/min · {fmt(d.wpm)} wpm
+        </dd>
+      </div>
+      <div className="rounded-xl border border-slate-200 p-3" data-testid={`${testId}-presence`}>
+        <dt className="text-xs text-slate-500">Presence</dt>
+        <dd className="text-lg font-semibold text-slate-900">{p ? fmt(p.score) : 'Not measured'}</dd>
+        {p && (
+          <dd className="text-xs text-slate-500">
+            attention on screen {fmt(p.attentionOnScreenPct, ' %')} · upright & centred {fmt(p.uprightCenteredPct, ' %')}
+            {' '}· face in frame {fmt(p.facePresentPct, ' %')} · head stability {fmt(p.headStability)}
+          </dd>
+        )}
+      </div>
+      <div className="rounded-xl border border-slate-200 p-3" data-testid={`${testId}-language`}>
+        <dt className="text-xs text-slate-500">Language</dt>
+        <dd className="text-lg font-semibold text-slate-900">{fmt(parts.language)}</dd>
+        <dd className="text-xs text-slate-500">decisive vs hedging wording</dd>
+      </div>
+    </dl>
+  );
+}
 
 // Module 8 Phase 3: /interview/report/:id — the scores (overall + four categories; confidence is not measured in text
 // mode), the AI summary, strengths and improvements, and every question with the whole conversation (main answer,
@@ -77,6 +122,22 @@ function Report({ session, onUpdated, onConsentRequired }) {
           <span className="text-4xl font-bold text-slate-900" data-testid="overall-total">{Number.isInteger(o.total) ? o.total : '—'}</span>
           <span className="text-sm text-slate-500">/ 100 overall</span>
         </div>
+        <p className="text-xs text-slate-500" data-testid="confidence-explanation">
+          {CONFIDENCE_EXPLANATION[session.mode === 'video' ? 'video' : 'text']}
+        </p>
+        {session.mode === 'video' && session.confidenceBreakdown && session.confidenceBreakdown.confidence === null && (
+          <p className="text-sm text-slate-600" data-testid="confidence-not-enough">Not enough answers to measure Confidence</p>
+        )}
+        {session.confidenceBreakdown?.confidence !== null && session.confidenceBreakdown?.confidence !== undefined && (
+          <div className="space-y-2" data-testid="confidence-breakdown">
+            <p className="text-sm font-medium text-slate-700">Confidence {session.confidenceBreakdown.confidence} — breakdown</p>
+            <ConfidenceParts parts={session.confidenceBreakdown} testId="overall-confidence" />
+            <p className="text-xs text-slate-500" data-testid="confidence-based-on">
+              Based on {session.confidenceBreakdown.answeredQuestions} answered question{session.confidenceBreakdown.answeredQuestions === 1 ? '' : 's'}
+            </p>
+            <p className="text-xs text-slate-500">{INDICATORS_NOTE}</p>
+          </div>
+        )}
         {session.speech && (
           <p className="text-sm text-slate-600" data-testid="speaking-pace">
             Speaking pace: {session.speech.wpm} words per minute · {session.speech.fillerCount} filler
@@ -107,6 +168,40 @@ function Report({ session, onUpdated, onConsentRequired }) {
           </div>
         )}
       </section>
+
+      {session.visual && (
+        <section className="card p-6 space-y-3" aria-labelledby="visual-title" data-testid="visual-engagement">
+          <h2 id="visual-title" className="font-semibold text-slate-900">Presence on camera</h2>
+          <p className="text-xs text-slate-500">
+            Measured on your device while you answered (video is never uploaded). {INDICATORS_NOTE}
+          </p>
+          {session.visual.calibrated === false && (
+            <p className="text-xs text-amber-800" data-testid="calibration-note">
+              Calibration did not see your face, so attention on screen was measured with fixed limits instead of your own
+              sitting position.
+            </p>
+          )}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+            <div className="rounded-xl border border-slate-200 p-3" data-testid="visual-attention">
+              <p className="text-xs text-slate-500">Attention on screen</p><p className="text-xl font-semibold">{session.visual.attentionOnScreenPct} %</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3" data-testid="visual-upright">
+              <p className="text-xs text-slate-500">Upright & centred</p><p className="text-xl font-semibold">{session.visual.uprightCenteredPct} %</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3" data-testid="visual-face-present">
+              <p className="text-xs text-slate-500">Face in frame</p><p className="text-xl font-semibold">{session.visual.facePresentPct} %</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3" data-testid="visual-head-stability">
+              <p className="text-xs text-slate-500">Head stability</p><p className="text-xl font-semibold">{session.visual.headStability} / 100</p>
+            </div>
+          </div>
+          {visualTips(session.visual).length > 0 && (
+            <ul className="list-disc pl-5 text-sm text-slate-700 space-y-1" data-testid="visual-tips">
+              {visualTips(session.visual).map((tip) => <li key={tip}>{tip}</li>)}
+            </ul>
+          )}
+        </section>
+      )}
 
       {report.status === 'done' ? (
         <section className="card p-6 space-y-4" aria-labelledby="summary-title" data-testid="report-text">
@@ -164,7 +259,7 @@ function Report({ session, onUpdated, onConsentRequired }) {
                     {t.kind === 'followup' && (
                       <p className="text-sm text-slate-800"><span className="font-medium text-indigo-700">Follow-up: </span>{t.prompt}</p>
                     )}
-                    {['clarify', 'scaffold', 'rephrase', 'offer'].includes(t.kind) && <p className="text-sm italic text-slate-600">Interviewer: {t.prompt}</p>}
+                    {['clarify', 'scaffold', 'rephrase', 'offer', 'reply'].includes(t.kind) && <p className="text-sm italic text-slate-600">Interviewer: {t.prompt}</p>}
                     {t.answer && !t.answer.skipped && (
                       <div className="border-l-2 border-indigo-200 pl-3">
                         <p className="text-xs font-medium text-slate-500">
@@ -176,6 +271,13 @@ function Report({ session, onUpdated, onConsentRequired }) {
                           )}
                         </p>
                         <p className="text-sm text-slate-700 whitespace-pre-wrap">{t.answer.text}</p>
+                        {t.answer.source === 'speech' && t.answer.visual && (
+                          <p className="text-xs text-slate-500" data-testid="answer-visual">
+                            Attention on screen {Math.round(t.answer.visual.attentionOnScreenPct)} % · Upright & centred
+                            {' '}{Math.round(t.answer.visual.uprightCenteredPct)} % · Face in frame {Math.round(t.answer.visual.facePresentPct)} %
+                            {' '}· Head stability {Math.round(t.answer.visual.headStability)}
+                          </p>
+                        )}
                       </div>
                     )}
                     {t.answer?.skipped && <p className="text-xs italic text-slate-500 pl-3">Skipped</p>}
@@ -199,6 +301,12 @@ function Report({ session, onUpdated, onConsentRequired }) {
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {e.confidenceParts && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-slate-500">Confidence {fmt(e.confidenceParts.confidence)} on this question</p>
+                  <ConfidenceParts parts={e.confidenceParts} testId="question-confidence" />
                 </div>
               )}
               {e.feedback && (

@@ -79,8 +79,8 @@ beforeEach(() => {
   interviewService.roles.mockResolvedValue(OPTIONS);
   interviewService.list.mockResolvedValue([]);
   interviewService.get.mockResolvedValue(session());
-  interviewService.startTurn.mockImplementation(startedTurn);
-  interviewService.answerTurn.mockImplementation(moveOn);
+  interviewService.startTurn.mockReset().mockImplementation(startedTurn); // no queued *Once values leak between tests
+  interviewService.answerTurn.mockReset().mockImplementation(moveOn);
 });
 afterEach(() => {
   cleanup();
@@ -279,42 +279,108 @@ describe('interview room', () => {
     expect(screen.queryByTestId('followup-badge')).toBeNull(); // a clarification is not a follow-up
   });
 
-  test('on a per-minute limit the interviewer "needs a moment" and the answer is posted again automatically', async () => {
+  const busyErr = (sec) => Object.assign(err(503, 'INTERVIEWER_BUSY'), { retryAfterSeconds: sec });
+  const fakeTimers = () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(NOW);
-    const limited = Object.assign(err(429, 'LLM_RATE_LIMITED'), { retryAfterSeconds: 5 });
-    interviewService.answerTurn.mockRejectedValueOnce(limited).mockRejectedValueOnce(limited);
+  };
+  const submitAnswer = async () => {
     renderAt('/interview/session/s1');
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(answerBox(), { target: { value: 'An answer' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByTestId('interviewer-moment').textContent).toMatch('The interviewer needs a moment…');
+  };
+
+  test('INTERVIEWER_BUSY: "needs a moment — retrying in Ns", then the same answer is posted again', async () => {
+    fakeTimers();
+    interviewService.answerTurn.mockRejectedValueOnce(busyErr(5)).mockRejectedValueOnce(busyErr(5));
+    await submitAnswer();
+    expect(screen.getByTestId('interviewer-moment').textContent).toMatch('The interviewer needs a moment — retrying in 5s');
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByTestId('interviewer-moment').textContent).toMatch('retrying in 3s'); // a live countdown
     expect(interviewService.answerTurn).toHaveBeenCalledTimes(1);
-    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(interviewService.answerTurn).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId('interviewer-moment')).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(interviewService.answerTurn).toHaveBeenCalledTimes(3);
-    expect(interviewService.answerTurn).toHaveBeenLastCalledWith('s1', 0, 0, { text: 'An answer', source: 'text', skipped: false });
+    for (const call of interviewService.answerTurn.mock.calls) {
+      expect(call).toEqual(['s1', 0, 0, { text: 'An answer', source: 'text', skipped: false }]); // the saved answer each time
+    }
     expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7');
   });
 
-  test('after two automatic retries the room shows Retry', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    vi.setSystemTime(NOW);
-    const limited = Object.assign(err(429, 'LLM_RATE_LIMITED'), { retryAfterSeconds: 2 });
-    interviewService.answerTurn.mockRejectedValue(limited);
+  test('after 3 automatic retries the room stops and shows Retry (never an endless spinner)', async () => {
+    fakeTimers();
+    interviewService.answerTurn.mockRejectedValue(busyErr(2));
+    await submitAnswer();
+    for (let i = 0; i < 4; i += 1) await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(4); // the first try + 3 automatic retries
+    expect(screen.getByTestId('eval-failed').textContent).toMatch('The interviewer needs a moment');
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(4); // stopped
+    interviewService.answerTurn.mockImplementationOnce(moveOn);
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(5);
+    expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7');
+  });
+
+  test('"Interviewer is thinking… (Ns)" and, after 45 s, Keep waiting / Try again / Save & exit', async () => {
+    fakeTimers();
+    let resolveFirst;
+    interviewService.answerTurn.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }));
+    await submitAnswer();
+    await act(() => vi.advanceTimersByTimeAsync(12000));
+    expect(screen.getByTestId('evaluating').textContent).toMatch('Interviewer is thinking… (12s)');
+    expect(screen.queryByTestId('slow-options')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(34000));
+    const options = screen.getByTestId('slow-options');
+    expect(['Keep waiting', 'Try again', 'Save & exit'].every((name) => within(options).getByRole('button', { name }))).toBe(true);
+    fireEvent.click(within(options).getByRole('button', { name: 'Keep waiting' }));
+    expect(screen.queryByTestId('slow-options')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.queryByTestId('slow-options')).toBeNull(); // dismissed for this turn
+    await act(async () => resolveFirst({ next: 'question', transition: 'Okay.', qIdx: 1, turn: 0 }));
+    expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7');
+  });
+
+  test('"Try again" after 45 s re-posts the saved answer; a stale late reply is ignored', async () => {
+    fakeTimers();
+    let resolveFirst;
+    interviewService.answerTurn.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }));
+    await submitAnswer();
+    await act(() => vi.advanceTimersByTimeAsync(46000));
+    interviewService.answerTurn.mockImplementationOnce(moveOn);
+    fireEvent.click(within(screen.getByTestId('slow-options')).getByRole('button', { name: 'Try again' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(interviewService.answerTurn).toHaveBeenCalledTimes(2);
+    expect(interviewService.answerTurn.mock.calls[1]).toEqual(['s1', 0, 0, { text: 'An answer', source: 'text', skipped: false }]);
+    expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7');
+    await act(async () => resolveFirst({ next: 'question', transition: 'Late.', qIdx: 1, turn: 0 }));
+    expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7'); // nothing changed
+  });
+
+  test('"Save & exit" leaves the interview in progress (not abandoned) so it can be resumed', async () => {
+    fakeTimers();
+    interviewService.answerTurn.mockImplementationOnce(() => new Promise(() => {}));
+    await submitAnswer();
+    await act(() => vi.advanceTimersByTimeAsync(46000));
+    fireEvent.click(within(screen.getByTestId('slow-options')).getByRole('button', { name: 'Save & exit' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(interviewService.abandon).not.toHaveBeenCalled();
+    expect(screen.getByTestId('setup') || screen.getByTestId('resume-card')).toBeTruthy(); // back on /interview
+  });
+
+  test('resuming with a saved (pending) answer offers Retry with that answer', async () => {
+    const saved = question(0, { evalStatus: 'pending', turns: [{ ...mainTurn(0, { text: 'My saved answer', skipped: false, source: 'text' }),
+      startedAt: new Date(NOW).toISOString() }] });
+    interviewService.get.mockResolvedValue(session({ questions: CATS.map((_, idx) => (idx === 0 ? saved : question(idx))) }));
     renderAt('/interview/session/s1');
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    fireEvent.change(answerBox(), { target: { value: 'An answer' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(interviewService.answerTurn).toHaveBeenCalledTimes(3);
-    expect(screen.getByTestId('eval-failed')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Retry/ })).toBeTruthy();
+    expect((await screen.findByTestId('eval-failed')).textContent).toMatch("Couldn't evaluate");
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+    await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalledWith('s1', 0, 0,
+      { text: 'My saved answer', source: 'text', skipped: false }));
   });
 
   test('a rephrased question is a plain interviewer bubble without the Follow-up label', async () => {
@@ -450,6 +516,70 @@ describe('report page', () => {
     expect(within(reviews[0]).getByTestId('answer-delivery').textContent).toMatch('131 wpm · 1 filler word');
     expect(within(reviews[0]).getByText(/Your answer \(spoken\)/)).toBeTruthy();
     expect(within(reviews[2]).queryByTestId('answer-delivery')).toBeNull();
+  });
+
+  test('presence, tips, the Confidence breakdown (overall and per question) and how Confidence is calculated', async () => {
+    const breakdown = { confidence: 58, language: 55,
+      delivery: { score: 52, longPausesPerMin: 2.5, silenceRatio: 0.48, fillersPerMin: 1.2, wpm: 104 },
+      presence: { score: 64, attentionOnScreenPct: 66, uprightCenteredPct: 62, facePresentPct: 90, headStability: 75, calibrated: false } };
+    const r = report({ mode: 'video', confidenceBreakdown: breakdown,
+      visual: { attentionOnScreenPct: 66, uprightCenteredPct: 62, facePresentPct: 76, headStability: 81, blinkRatePerMin: 12, score: 62,
+        answers: 2, calibrated: false } });
+    r.questions[0] = question(0, { status: 'done', turns: [mainTurn(0, { text: 'A spoken answer', skipped: false, source: 'speech', wpm: 120,
+      fillerCount: 0, visual: { attentionOnScreenPct: 44.6, uprightCenteredPct: 61, facePresentPct: 80, headStability: 79.4,
+        blinkRatePerMin: 12, framesAnalysed: 30, calibrated: false } })],
+      evaluation: { scores: {}, followUpsAsked: 0, feedback: 'Fine.', confidenceParts: { confidence: 61, language: 60,
+        delivery: { score: 58, longPausesPerMin: 1, silenceRatio: 0.3, fillersPerMin: 0, wpm: 120 }, presence: null } } });
+    interviewService.get.mockResolvedValue(r);
+    renderAt('/interview/report/s1');
+    const overall = await screen.findByTestId('confidence-breakdown');
+    expect(overall.textContent).toMatch('Confidence 58 — breakdown');
+    expect(within(overall).getByTestId('overall-confidence-delivery').textContent).toMatch('2.5 long pauses/min · silence 48 % · 1.2 fillers/min · 104 wpm');
+    expect(within(overall).getByTestId('overall-confidence-presence').textContent).toMatch('attention on screen 66 % · upright & centred 62 %');
+    expect(within(overall).getByTestId('overall-confidence-language').textContent).toMatch('55');
+    expect(overall.textContent).toMatch('behavioural indicators, not judgements of emotion or personality');
+    expect(within(overall).queryByTestId('skipped-lowers-confidence')).toBeNull(); // the old note is gone
+    const section = screen.getByTestId('visual-engagement');
+    expect(within(section).getByTestId('visual-attention').textContent).toMatch('66 %');
+    expect(within(section).getByTestId('visual-upright').textContent).toMatch('62 %');
+    expect(within(section).getByTestId('calibration-note')).toBeTruthy();
+    expect(within(section).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Try to keep your attention on the interview screen.', 'Sit upright and centred, as you would in a real interview.',
+      'Stay centred in the frame.']);
+    const review = screen.getAllByTestId('question-review')[0];
+    expect(within(review).getByTestId('answer-visual').textContent).toMatch('Attention on screen 45 % · Upright & centred 61 %');
+    expect(within(review).getByTestId('question-confidence-presence').textContent).toMatch('Not measured');
+    expect(within(review).getByText('Confidence 61 on this question')).toBeTruthy();
+    expect(screen.getByTestId('confidence-explanation').textContent).toMatch('40 % Delivery');
+    expect(screen.getByTestId('confidence-explanation').textContent).toMatch('65 % Delivery + 35 % Language');
+    expect(document.body.textContent).not.toMatch('Eye contact');
+  });
+
+  test('the breakdown says how many answered questions it is based on; skipped ones are left out', async () => {
+    interviewService.get.mockResolvedValue(report({ mode: 'video', confidenceBreakdown: { confidence: 61, language: 50,
+      answeredQuestions: 3, delivery: { score: 60, longPausesPerMin: 1, silenceRatio: 0.3, fillersPerMin: 0, wpm: 120 }, presence: null } }));
+    renderAt('/interview/report/s1');
+    expect((await screen.findByTestId('confidence-based-on')).textContent).toMatch('Based on 3 answered questions');
+    expect(screen.queryByTestId('skipped-lowers-confidence')).toBeNull();
+    expect(screen.queryByTestId('confidence-not-enough')).toBeNull();
+    expect(screen.getByTestId('confidence-explanation').textContent).toMatch('skipped questions are left out');
+  });
+
+  test('with fewer than 2 answered questions the report says Confidence could not be measured', async () => {
+    interviewService.get.mockResolvedValue(report({ mode: 'video',
+      overall: { technical: 40, communication: 50, problemSolving: 30, confidence: null, total: 40 },
+      confidenceBreakdown: { confidence: null, language: 50, answeredQuestions: 1,
+        delivery: { score: 60, longPausesPerMin: 1, silenceRatio: 0.3, fillersPerMin: 0, wpm: 120 }, presence: null } }));
+    renderAt('/interview/report/s1');
+    expect((await screen.findByTestId('confidence-not-enough')).textContent).toBe('Not enough answers to measure Confidence');
+    expect(screen.queryByTestId('confidence-breakdown')).toBeNull();
+  });
+
+  test('a text interview has no visual section and says Confidence is not measured', async () => {
+    interviewService.get.mockResolvedValue(report());
+    renderAt('/interview/report/s1');
+    expect((await screen.findByTestId('confidence-explanation')).textContent).toBe('Confidence is not measured in text mode.');
+    expect(screen.queryByTestId('visual-engagement')).toBeNull();
   });
 
   test('a failed report can be retried', async () => {

@@ -31,6 +31,9 @@ test('a clarification is an interviewer turn of its own', () => {
   assert.equal(qs[2].turns[1].kind, 'clarify');
   const hint = applyStep(QS, 2, 0, { text: "I don't know" }, { next: 'scaffold', prompt: 'No problem — have you…?', qIdx: 2, turn: 1 });
   assert.equal(transcript(hint, { qIdx: 2, turn: 1 }).at(-1).kind, 'scaffold');
+  const reply = applyStep(QS, 2, 0, { text: 'What is a hook?' }, { next: 'reply', prompt: 'A hook is a function. Q3?', qIdx: 2, turn: 1 });
+  assert.deepEqual(transcript(reply, { qIdx: 2, turn: 1 }).at(-1), { key: '2-1-ask', who: 'interviewer', kind: 'reply',
+    text: 'A hook is a function. Q3?', qIdx: 2 });
   assert.deepEqual(transcript(qs, { qIdx: 2, turn: 1 }).slice(-3).map((b) => b.kind), ['question', 'answer', 'clarify']);
 });
 

@@ -1,4 +1,5 @@
-# version: 3
+# version: 4
+# v4: never start a question with a greeting or welcome.
 # v3: anchor only in THIS interview's notes (no example projects); ASKED is only for not repeating.
 # Mock interview: v2 — human tone, experience-anchored, scenario framing, varied openers. The next main question when the evaluation did not provide a valid one, or the previous question
 # ended without an evaluation (skipped, no clear answer). Sent: the role, difficulty, plan, the next slot, the notes
@@ -33,6 +34,8 @@ Rules:
   NOTES>, how did you…", "Suppose your <system from NOTES> suddenly…") — across the interview, at least 2 of the
   remaining technical / problem_solving questions should be anchored like that when notes allow. Use ONLY facts from NOTES (this interview) — never invent, assume or carry
   over a project or technology; if NOTES is empty, do not refer to the candidate's projects at all.
+- Never start with a greeting or welcome ("Hi", "Welcome", "Thanks for joining") — the opening line comes from the
+  software.
 - It must be different from every question in ASKED (do not rephrase them either).
 - Never write a URL, web address or domain name.
 

@@ -4,13 +4,17 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "setup:mediapipe": "node scripts/setup-mediapipe.js",
+    "predev": "npm run setup:mediapipe",
     "dev": "vite",
+    "prebuild": "npm run setup:mediapipe",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
     "test": "node --test \"src/**/*.test.js\" && vitest run"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.3.0",
     "@react-pdf/renderer": "^4.9.0",
     "axios": "^1.6.2",
     "lucide-react": "^0.292.0",

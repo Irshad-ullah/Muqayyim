@@ -1,24 +1,24 @@
 """
 The LLM calls of the mock interview (Module 8), through the copied LLM client (interview key profile):
 
-- plan(role, difficulty, avoid, user_id)          interview_questions@v6: the 7-slot plan (category + topic) and only
+- plan(role, difficulty, avoid, user_id)          interview_questions@v7: the 7-slot plan (category + topic) and only
                                                   question 1 in full; no cache, temperature 0.6
 - evaluate(ictx, question, answer_text, source, state, user_id)
-                                                  interview_answer_eval@v8: answerType (good / partial / off_topic /
+                                                  interview_answer_eval@v10: answerType (good / partial / off_topic /
                                                   dont_know / clarify_request / non_answer), scores, the next
                                                   interviewer move (followUp + basedOn), transition, note,
                                                   nextQuestion; no cache, temperature 0.2
 - evaluate_followup(ictx, question, answers, followups_asked, source, state, user_id)
-                                                  interview_followup_eval@v7: ONE combined evaluation of all the real
+                                                  interview_followup_eval@v9: ONE combined evaluation of all the real
                                                   answers to the question (same fields)
 
 state (the conversation on this question): {followUpsAsked, rephrasesSoFar, clarificationAsked, scaffoldAsked,
 curiosityAsked, topicTimeLeftSec, alreadyAddressed (points the candidate already covered), askedOnThisQuestion (the
 follow-ups / rephrasings already asked — a repeat is rejected: followup_repeated)} — the model decides when to stop probing; code enforces the time budget and a hidden
 safety cap. Every call counts toward the per-user daily quota only with INTERVIEW_LIMITS_ENABLED.
-- next_question(ictx, previous, user_id)          interview_next_question@v3: the next slot's question when the
+- next_question(ictx, previous, user_id)          interview_next_question@v4: the next slot's question when the
                                                   evaluation gave none (or none was made); temperature 0.5
-- report(session, user_id)                        interview_report@v5 (an interviewer's debrief)
+- report(session, user_id)                        interview_report@v6 (an interviewer's debrief; strengths from what the candidate did)
 
 ictx (the interview context, built by sessions): {role: {title, requirements}, difficulty, plan: [{category, topic}],
 next_slot: {slot, category, topic} | None, notes: [{question, note}], asked: [question texts], used_transitions, used_scaffolds} —
@@ -42,8 +42,10 @@ from app.services.interview import schemas
 SOURCE_RULES = {
     "text": 'The answers were typed. "confidence" must be null.',
     "speech": ('The answers were spoken and transcribed by the browser: ignore missing punctuation and small transcription '
-               'errors. "confidence" (0-100): how confident and decisive the wording sounds (hedging, self-corrections and '
-               'vague phrases lower it).'),
+               'errors. The transcript hides pauses and hesitations; STATE.latestAnswerPauses gives the measured long pauses '
+               '(over 2 s) and the share of silence of the latest answer. "confidence" (0-100) is LANGUAGE confidence only: '
+               'decisive, committed wording ("I would…", "I chose…") vs hedging ("maybe", "I\'m not sure", "I guess", '
+               'self-corrections, vague phrases). Pace, pauses and posture are measured elsewhere — do not guess them.'),
 }
 
 

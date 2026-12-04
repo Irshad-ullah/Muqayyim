@@ -22,7 +22,32 @@ FOLLOWUP_SAFETY_CAP = 5  # follow-ups per question, never shown
 # was needed (partial / off-topic answers; not rephrases, clarifications, scaffolds or curiosity follow-ups).
 PROMPTING_PENALTY_PER_PROBE = 5
 PROMPTING_PENALTY_MAX = 15
-MAX_REPHRASES = 2  # "could you rephrase?" → the same question in simpler words, twice; then the interviewer offers to move on
+MAX_REPHRASES = 2
+# Confidence (video mode; text mode N/A) = CONFIDENCE_WEIGHTS of three measured parts — Delivery (timing and speech:
+# long pauses, silence, fillers, pace, skips), Presence (on-device camera indicators) and Language (the model's
+# judgement of decisive vs hedging wording). Without Presence (no visual data): CONFIDENCE_WEIGHTS_NO_PRESENCE.
+CONFIDENCE_WEIGHTS = {"delivery": 0.40, "presence": 0.40, "language": 0.20}
+CONFIDENCE_WEIGHTS_NO_PRESENCE = {"delivery": 0.65, "language": 0.35}
+# Delivery (0-100) = the weighted components below (each 0-100); a component without data (pace below 10 words /
+# 10 s, no timing from an older client) is left out and the weights of the others are rescaled:
+#   pauses  = 100 at 0 long pauses (> 2 s) per minute, linear down to 0 at pausesZeroPerMin or more
+#   silence = 100 up to silenceOk of the answer time silent, silenceMidScore at silenceMid, 0 at silenceZero or more
+#             (piecewise linear)
+#   pace    = 100 for 110-160 wpm; below 100 × wpm / 110; above 100 × 160 / wpm
+#   fillers = 100 − fillerPenaltyPerMin × filler words per minute (low weight: browser speech-to-text drops most fillers)
+# Skipped questions are not part of Delivery or Confidence (they score 0 in the other categories).
+DELIVERY_WEIGHTS = {"pauses": 0.35, "silence": 0.35, "pace": 0.20, "fillers": 0.10}
+DELIVERY_SCALES = {"pausesZeroPerMin": 4, "silenceOk": 0.20, "silenceMid": 0.50, "silenceMidScore": 30, "silenceZero": 0.70,
+                   "fillerPenaltyPerMin": 20}
+# Language confidence of an answer classified dont_know / non_answer is capped at this.
+LANGUAGE_CAP_WEAK = 25
+# The candidate asks the interviewer ("what does X mean?", "is that what you're asking?"): a brief reply, then the
+# question again — at most this many replies per question (not scored, not a follow-up).
+MAX_CANDIDATE_QUESTIONS = 2
+# Presence (0-100) of a spoken answer = PRESENCE_WEIGHTS of its on-device indicators, only with at least
+# PRESENCE_MIN_FRAMES analysed frames (else no Presence).
+PRESENCE_WEIGHTS = {"attentionOnScreenPct": 0.35, "uprightCenteredPct": 0.25, "facePresentPct": 0.20, "headStability": 0.20}
+PRESENCE_MIN_FRAMES = 10  # "could you rephrase?" → the same question in simpler words, twice; then the interviewer offers to move on
 
 TIME_LIMIT_SEC = 120  # per main question
 FOLLOWUP_TIME_LIMIT_SEC = 90  # per follow-up

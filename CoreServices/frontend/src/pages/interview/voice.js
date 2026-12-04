@@ -27,10 +27,46 @@ export const setMutedPref = (muted) => {
   try { win().localStorage?.setItem(MUTE_KEY, muted ? 'true' : 'false'); } catch { /* private mode */ }
 };
 
-const englishVoice = () => {
-  const voices = win().speechSynthesis?.getVoices?.() || [];
-  return voices.find((v) => /^en[-_]/i.test(v.lang) && v.default) || voices.find((v) => /^en[-_]/i.test(v.lang)) || null;
+export const VOICE_KEY = 'interview.voiceName';
+export const SAMPLE_SENTENCE = "Hi, I'll be your interviewer today. Let's start whenever you're ready.";
+
+const isEnglish = (v) => /^en([-_]|$)/i.test(v?.lang || '');
+
+/** The English voices, best first (the setup page lists them). */
+export const englishVoices = (voices) => [...(voices || [])].filter(isEnglish).sort((a, b) => rank(a) - rank(b));
+
+/** Lower is better: Edge neural voices ("Natural" / "Online"), then Google voices, then en-US / en-GB, then any English. */
+function rank(v) {
+  if (/natural|online/i.test(v.name)) return 0;
+  if (/google/i.test(v.name)) return 1;
+  if (/^en[-_](us|gb)$/i.test(v.lang)) return 2;
+  return 3;
+}
+
+/** The voice to use: the remembered one when available, else the best English voice, else the default (null). */
+export const pickVoice = (voices, preferredName) => {
+  const list = voices || [];
+  const chosen = preferredName && list.find((v) => v.name === preferredName);
+  return chosen || englishVoices(list)[0] || list.find((v) => v.default) || null;
 };
+
+export const storedVoiceName = () => {
+  try { return win().localStorage?.getItem(VOICE_KEY) || null; } catch { return null; }
+};
+export const storeVoiceName = (name) => {
+  try { win().localStorage?.setItem(VOICE_KEY, name || ''); } catch { /* private mode */ }
+};
+
+/** The voices, waiting for "voiceschanged" when the browser loads them asynchronously (at most ~1.5 s). */
+export const loadVoices = () => new Promise((resolve) => {
+  const synth = win().speechSynthesis;
+  const now = synth?.getVoices?.() || [];
+  if (!synth || now.length) return resolve(now);
+  const done = () => { clearTimeout(guard); synth.removeEventListener?.('voiceschanged', done); resolve(synth.getVoices?.() || []); };
+  const guard = setTimeout(done, 1500);
+  synth.addEventListener?.('voiceschanged', done);
+  return undefined;
+});
 
 /**
  * The interviewer says one line (resolves when it has been spoken; at once when muted or unsupported). A safety
@@ -41,9 +77,10 @@ export const speak = (text, { muted = false } = {}) => new Promise((resolve) => 
   if (muted || !text || !synth || typeof win().SpeechSynthesisUtterance !== 'function') return resolve();
   const Utterance = win().SpeechSynthesisUtterance;
   const utterance = new Utterance(text);
-  utterance.lang = 'en-US';
+  const voice = pickVoice(synth.getVoices?.() || [], storedVoiceName());
+  utterance.lang = voice?.lang || 'en-US';
   utterance.rate = 1;
-  const voice = englishVoice();
+  utterance.pitch = 1;
   if (voice) utterance.voice = voice;
   let done = false;
   const finish = () => { if (!done) { done = true; clearTimeout(guard); resolve(); } };
@@ -78,6 +115,8 @@ export function createRecognizer({ onUpdate = () => {}, onError = () => {}, lang
   let firstAt = null;
   let lastAt = null;
   let restarts = 0;
+  let startedAt = null;
+  const resultTimes = []; // when recognition reported speech (the pause metrics; speech-to-text hides pauses)
 
   rec.onresult = (event) => {
     let interim = '';
@@ -88,6 +127,7 @@ export function createRecognizer({ onUpdate = () => {}, onError = () => {}, lang
       else interim = `${interim} ${text}`.trim();
     }
     const at = Date.now();
+    resultTimes.push(at);
     firstAt = firstAt ?? at;
     lastAt = at;
     onUpdate({ final: finals, interim });
@@ -106,12 +146,18 @@ export function createRecognizer({ onUpdate = () => {}, onError = () => {}, lang
   };
 
   return {
-    start() { wanted = true; paused = false; try { rec.start(); } catch { /* already started */ } },
+    start() {
+      wanted = true;
+      paused = false;
+      startedAt = startedAt ?? Date.now();
+      try { rec.start(); } catch { /* already started */ }
+    },
     pause() { paused = true; try { rec.stop(); } catch { /* not started */ } },
     resume() { if (wanted) { paused = false; try { rec.start(); } catch { /* already started */ } } },
     stop() { wanted = false; try { rec.abort ? rec.abort() : rec.stop(); } catch { /* not started */ } },
     text: () => finals,
     durationSec: () => (firstAt !== null && lastAt !== null ? Math.max(1, Math.round((lastAt - firstAt) / 100) / 10) : 0),
     restarts: () => restarts,
+    timing: () => ({ startedAt, resultTimes: [...resultTimes] }),
   };
 }

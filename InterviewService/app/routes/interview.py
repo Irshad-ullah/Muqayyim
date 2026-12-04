@@ -21,7 +21,8 @@
                                                  (remainingSec), serverTime }; turn 0 = the main question, then the
                                                  follow-ups
   POST   /sessions/{id}/questions/{idx}/turns/{t}/answer
-                                                 { text (≤ 3000), source: text | speech, durationSec?, skipped? }
+                                                 { text (≤ 3000), source: text | speech, durationSec?, skipped?,
+                                                 visualMetrics?, speechMetrics? (video mode, numbers only) }
                                                  → what comes next: { next: "followup", prompt, qIdx, turn } |
                                                  { next: "question", transition, qIdx, turn: 0 } |
                                                  { next: "complete", transition } — never scores; LLM failure → 503
@@ -56,8 +57,31 @@ class CreateSession(BaseModel):
     mode: Literal[tuple(cfg.MODES)] = "text"  # type: ignore[valid-type]
 
 
+class VisualMetricsIn(BaseModel):
+    """Per-answer behavioural indicators measured on the candidate's device (video mode); values required and in range."""
+    model_config = ConfigDict(extra="forbid")
+    facePresentPct: float = Field(..., ge=0, le=100)
+    attentionOnScreenPct: float = Field(..., ge=0, le=100)
+    uprightCenteredPct: float = Field(..., ge=0, le=100)
+    headStability: float = Field(..., ge=0, le=100)
+    blinkRatePerMin: float = Field(..., ge=0, le=120)
+    framesAnalysed: int = Field(..., ge=0, le=100_000)
+    calibrated: bool = False
+
+
+class SpeechMetricsIn(BaseModel):
+    """Per-answer hesitation timing measured in the browser (speech-to-text hides pauses); values required and in range."""
+    model_config = ConfigDict(extra="forbid")
+    longPauseCount: int = Field(..., ge=0, le=500)
+    longPausesPerMin: float = Field(..., ge=0, le=60)
+    silenceRatio: float = Field(..., ge=0, le=1)
+    answerSec: float = Field(..., ge=0, le=3600)
+
+
 class AnswerIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    visualMetrics: Optional[VisualMetricsIn] = None
+    speechMetrics: Optional[SpeechMetricsIn] = None
     text: str = Field("", max_length=cfg.MAX_ANSWER_CHARS)
     source: Literal["text", "speech"] = "text"
     durationSec: Optional[float] = Field(None, ge=0, le=3600)
@@ -71,6 +95,7 @@ def _error(exc: InterviewError) -> JSONResponse:
     headers = None
     if exc.retry_after:
         body["retryAfterSeconds"] = int(exc.retry_after)
+        body["retryAfterSec"] = int(exc.retry_after)
         headers = {"Retry-After": str(int(exc.retry_after))}
     return JSONResponse(status_code=exc.status, content=body, headers=headers)
 
@@ -145,8 +170,10 @@ async def start_turn(session_id: str, idx: int, t: int, user: dict = Depends(req
 
 @router.post("/sessions/{session_id}/questions/{idx}/turns/{t}/answer")
 async def answer_turn(session_id: str, idx: int, t: int, body: AnswerIn, user: dict = Depends(require_ai_consent)):
+    visual = body.visualMetrics.model_dump() if body.visualMetrics else None
+    speech = body.speechMetrics.model_dump() if body.speechMetrics else None
     return await _run(lambda db: sessions.answer_turn(db, user["user_id"], session_id, idx, t, body.text, body.source,
-                                                      body.durationSec, body.skipped))
+                                                      body.durationSec, body.skipped, visual, speech))
 
 
 @router.post("/sessions/{session_id}/complete")

@@ -1,7 +1,8 @@
 """
 LLM output schemas of the mock interview (Module 8), validated in code; failed checks are reported by NAME only
 (client.NAMED_CHECKS): url_found, too_long, plan_mismatch, points_count, duplicate_question, points_not_from_expected,
-score_rules, reveals_points, followup_not_grounded, transition_reused, scaffold_reused, followup_repeated. The client gives one corrective retry, then
+score_rules, reveals_points, followup_not_grounded, transition_reused, scaffold_reused, followup_repeated,
+reply_too_long, strength_mentions_metrics, question_greeting. The client gives one corrective retry, then
 LLMInvalidOutput — or, for evaluations, salvage=LooseTurnEvaluation: an unacceptable follow-up is dropped (the
 interview moves on) and an unacceptable transition becomes "" (the caller uses a neutral line).
 
@@ -25,7 +26,21 @@ FEEDBACK_MAX = 600
 SUMMARY_MAX, ITEM_MAX, MIN_ITEMS, MAX_ITEMS = 800, 200, 3, 5
 FOLLOWUP_MAX, TRANSITION_MAX, NOTE_MAX, TOPIC_MAX = 300, 120, 200, 80
 QUOTE_MIN_WORDS, QUOTE_MAX_WORDS = 2, 12
-ANSWER_TYPES = ("good", "partial", "off_topic", "dont_know", "clarify_request", "non_answer")
+ANSWER_TYPES = ("good", "partial", "off_topic", "dont_know", "clarify_request", "candidate_question", "non_answer")
+REPLY_MAX_SENTENCES = 2  # the interviewer's brief reply to a candidate's question
+STRENGTHS_MIN, STRENGTHS_MAX = 1, 4
+_METRIC_WORDS = re.compile(r"\bscores?\b|%|\bmetrics?\b|\bpercent", re.I)
+_GREETING = re.compile(r"^\W*(hi|hello|hey|welcome|good (morning|afternoon|evening)|thanks for (joining|coming)|"
+                       r"thank you for (joining|coming)|nice to meet|great to (have|meet))\b|\bwelcome to\b", re.I)
+
+
+def sentence_count(text: Optional[str]) -> int:
+    return len([p for p in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if p.strip()])
+
+
+def is_greeting(text: Optional[str]) -> bool:
+    """A question that starts with a greeting or welcome (the opening line comes from code)."""
+    return bool(_GREETING.search(text or ""))
 GROUNDED_TYPES = ("partial", "good")  # a probe / a curiosity follow-up refers to what the candidate said
 
 
@@ -125,6 +140,8 @@ class InterviewPlan(_Strict):
 
     @model_validator(mode="after")
     def _against_the_order(self, info: ValidationInfo):
+        if is_greeting(self.question.text):
+            raise PydanticCustomError("question_greeting", "question 1 must not greet or welcome the candidate")
         order = (info.context or {}).get("order")
         if order is not None and [s.category for s in self.plan] != list(order):
             raise PydanticCustomError("plan_mismatch", "the plan must have exactly the categories in ORDER")
@@ -186,6 +203,8 @@ def follow_up_problem(follow_up: str, based_on: Optional[str], answer_type: str,
         return "scaffold_reused"
     if prompt_key(follow_up) in {prompt_key(p) for p in ctx.get("asked_on_question") or ()}:
         return "followup_repeated"
+    if answer_type == "candidate_question" and sentence_count(follow_up) > REPLY_MAX_SENTENCES:
+        return "reply_too_long"
     return None
 
 
@@ -204,8 +223,9 @@ class TurnEvaluation(AnswerEvaluation):
     answerType (good / partial / off_topic / dont_know / clarify_request / non_answer), followUp (a probe, a redirect,
     a curiosity follow-up, a scaffold, a rephrased question — or null), basedOn (the quote a probe / curiosity
     follow-up builds on), a short transition, a private note and nextQuestion (validated separately by the caller)."""
-    answerType: Literal["good", "partial", "off_topic", "dont_know", "clarify_request", "non_answer"]
+    answerType: Literal["good", "partial", "off_topic", "dont_know", "clarify_request", "candidate_question", "non_answer"]
     followUp: Optional[str] = None
+    containsAnswer: bool = False  # candidate_question: the reply also contained a (part) answer → evaluated too
     basedOn: Optional[str] = None
     transition: str = ""
     note: Optional[str] = None
@@ -294,7 +314,18 @@ class InterviewReport(_Strict):
             raise ValueError("the summary is empty")
         return value
 
-    @field_validator("strengths", "improvements")
+    @field_validator("strengths")
+    @classmethod
+    def _strengths(cls, value: List[str]) -> List[str]:
+        """1-4 strengths based on what the candidate said or did — never on system scores or metrics."""
+        items = [x for x in (text_checks.check_text(i, ITEM_MAX, "an item") for i in value) if x]
+        if not STRENGTHS_MIN <= len(items) <= STRENGTHS_MAX:
+            raise ValueError("1 to 4 strengths")
+        if any(_METRIC_WORDS.search(i) for i in items):
+            raise PydanticCustomError("strength_mentions_metrics", "a strength must describe what the candidate did, not a score")
+        return items
+
+    @field_validator("improvements")
     @classmethod
     def _items(cls, value: List[str]) -> List[str]:
         items = [x for x in (text_checks.check_text(i, ITEM_MAX, "an item") for i in value) if x]

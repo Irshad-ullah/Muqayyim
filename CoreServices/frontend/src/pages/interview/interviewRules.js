@@ -23,6 +23,9 @@ const MESSAGES = {
   INTERVIEW_EXPIRED: 'This interview expired (it was open for more than 2 hours).',
   INTERVIEW_NOT_FOUND: 'This interview was not found.',
   EVALUATION_PENDING: 'Some answers still need to be evaluated. Retry them first.',
+  INTERVIEWER_BUSY: 'The interviewer needs a moment. Please try again shortly — your answer is saved.',
+  LLM_UNAVAILABLE: 'The AI service is temporarily unavailable. Please try again in a moment — your answer is saved.',
+  CLIENT_TIMEOUT: 'This is taking too long. Please try again — your answer is saved.',
   ROLE_NOT_SELECTED: 'This career is no longer one of your selected careers. Choose another one, or select it again in Career Matches.',
   MATCHING_UNAVAILABLE: 'Career matching is temporarily unavailable. Please try again shortly.',
   EMBEDDINGS_PENDING: 'Your profile skills are still being processed. Please try again in a minute.',
@@ -42,7 +45,8 @@ export const errorMessage = (err) => {
 export const openingLine = (roleTitle, count = 7) => `Hi, I'll be interviewing you for the ${roleTitle} role today. `
   + `We'll go through about ${count} questions — answer as you would in a real interview.`;
 export const CLOSING_LINE = "That's all from me — thanks for your time. Your report is ready.";
-const ASK_KIND = { main: 'question', followup: 'followup', clarify: 'clarify', scaffold: 'scaffold', rephrase: 'rephrase', offer: 'offer' };
+const ASK_KIND = { main: 'question', followup: 'followup', clarify: 'clarify', scaffold: 'scaffold', rephrase: 'rephrase',
+  offer: 'offer', reply: 'reply' };
 
 /**
  * The conversation so far as chat bubbles, in order: the interviewer's opening line (when `opening` is given), for
@@ -75,7 +79,7 @@ export const transcript = (questions, current, { opening, finished = false } = {
 export const applyStep = (questions, qIdx, t, answer, step) => questions.map((q) => {
   if (q.idx !== qIdx) return q;
   const turns = q.turns.map((x, i) => (i === t ? { ...x, answer, remainingSec: null } : x));
-  if (['followup', 'clarify', 'scaffold', 'rephrase', 'offer'].includes(step.next)) {
+  if (['followup', 'clarify', 'scaffold', 'rephrase', 'offer', 'reply'].includes(step.next)) {
     return { ...q, evalStatus: 'done', turns: [...turns, { t: step.turn, kind: step.next, prompt: step.prompt,
       timeLimitSec: null, startedAt: null, remainingSec: null, answer: null }] };
   }

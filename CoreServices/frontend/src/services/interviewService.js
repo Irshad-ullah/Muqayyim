@@ -1,20 +1,35 @@
 // Mock interview (Module 8) — InterviewService /api/interview via the API Gateway. The signed-in user's own interviews
 // only (the user id comes from the token on the server). Answers are sent as text; expected points never come back.
-// Timeouts: like skillVerificationService there is no browser timeout — the gateway allows 120 s for creating a
-// session, submitting an answer and completing (POST /api/interview/sessions*), so slow AI calls are not cut off.
+// Timeouts: every request is cut off in the browser after REQUEST_TIMEOUT_MS (error code CLIENT_TIMEOUT) so the room
+// never spins forever; the service itself answers within its turn budget (503 INTERVIEWER_BUSY with a retry delay).
 import { apiError, apiFetch } from './apiErrors.js';
 import { API_BASE_URL } from '../config/api.js';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' });
 
+export const REQUEST_TIMEOUT_MS = 60000;
+
 const call = async (method, path, body, fallback) => {
-  const res = await apiFetch(`${API_BASE_URL}/api/interview${path}`, {
-    method, headers: authHeaders(), ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+  let res;
+  try {
+    res = await apiFetch(`${API_BASE_URL}/api/interview${path}`, {
+      method, headers: authHeaders(), ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw Object.assign(new Error('The request took too long.'), { status: 0, code: 'CLIENT_TIMEOUT' });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const error = apiError(res, data, fallback);
-    error.retryAfterSeconds = data?.retryAfterSeconds || Number(res.headers.get('Retry-After')) || undefined;
+    error.retryAfterSeconds = data?.retryAfterSec || data?.retryAfterSeconds || Number(res.headers.get('Retry-After')) || undefined;
     error.data = data?.data;
     throw error;
   }

@@ -6,7 +6,11 @@ import Badge from '../../components/Badge.jsx';
 import { interviewService } from '../../services/interviewService.js';
 import InterviewShell, { ConfirmDialog, isConsentError, useAiConsent } from './InterviewShell.jsx';
 import { STATUS_LABELS, errorMessage, formatDate, trendPoints } from './interviewRules.js';
-import { openCamera, stopStream, voiceSupported } from './voice.js';
+import {
+  SAMPLE_SENTENCE, englishVoices, loadVoices, openCamera, pickVoice, speak, stopStream, storeVoiceName, storedVoiceName,
+  voiceSupported,
+} from './voice.js';
+import { setVisualEnabled, visualEnabled } from './visual/faceAnalyzer.js';
 
 export const VOICE_UNAVAILABLE = 'Voice interviews need Chrome or Edge and microphone access.';
 export const VIDEO_NOTICE = "Your camera is shown only to you and is never recorded. Your spoken answers are converted to text by "
@@ -39,6 +43,9 @@ function InterviewHome({ onConsentRequired }) {
   // Video mode: the browser must support speech recognition + synthesis and allow camera and microphone. The preview
   // stream is only shown here (never recorded) and is released when leaving video mode, starting or leaving the page.
   const [video, setVideo] = useState({ status: 'idle', error: '' }); // idle | checking | ready | unavailable
+  const [voices, setVoices] = useState([]); // English voices, best first
+  const [voiceName, setVoiceName] = useState('');
+  const [visualOn, setVisualOn] = useState(visualEnabled);
   const preview = useRef(null);
   const previewEl = useRef(null);
   const releasePreview = useCallback(() => { stopStream(preview.current); preview.current = null; }, []);
@@ -56,6 +63,10 @@ function InterviewHome({ onConsentRequired }) {
       return;
     }
     setVideo({ status: 'checking', error: '' });
+    loadVoices().then((list) => {  // voices may load asynchronously ("voiceschanged")
+      setVoices(englishVoices(list));
+      setVoiceName(pickVoice(list, storedVoiceName())?.name || '');
+    });
     try {
       preview.current = await openCamera(true); // asks for the camera AND the microphone once
       setVideo({ status: 'ready', error: '' });
@@ -194,6 +205,29 @@ function InterviewHome({ onConsentRequired }) {
                 {video.status === 'ready' && (
                   <video ref={previewEl} autoPlay muted playsInline className="w-40 rounded-lg border border-slate-200 bg-slate-900"
                     data-testid="video-preview" aria-label="Your camera preview" />
+                )}
+                {video.status === 'ready' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor="interviewer-voice" className="text-sm text-slate-700">Interviewer voice</label>
+                      <select id="interviewer-voice" className="rounded-lg border border-slate-300 px-2 py-1 text-sm" value={voiceName}
+                        onChange={(e) => { setVoiceName(e.target.value); storeVoiceName(e.target.value); }} data-testid="voice-picker">
+                        {voices.length === 0 && <option value="">Browser default</option>}
+                        {voices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
+                      </select>
+                      <button type="button" className="btn-secondary text-sm" data-testid="test-voice"
+                        onClick={() => { storeVoiceName(voiceName); speak(SAMPLE_SENTENCE); }}>
+                        Test voice
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-500">For the most natural voice, use Microsoft Edge.</p>
+                    <label className="flex items-center gap-2 text-sm text-slate-700">
+                      <input type="checkbox" checked={visualOn} data-testid="visual-toggle"
+                        onChange={(e) => { setVisualOn(e.target.checked); setVisualEnabled(e.target.checked); }} />
+                      Visual analysis
+                      <span className="text-xs text-slate-500">— analysed on your device; video is never uploaded.</span>
+                    </label>
+                  </div>
                 )}
                 <p className="text-xs text-slate-500" data-testid="video-notice">{VIDEO_NOTICE}</p>
               </div>

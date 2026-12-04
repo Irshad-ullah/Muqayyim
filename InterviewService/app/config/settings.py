@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     # Provider limits for the interview key's project (same defaults as AIServices); the limiter allows
     # LLM_LIMIT_FRACTION of them.
     LLM_RPM: int = int(os.getenv("LLM_RPM", "5"))
+    # Module 8: an optional second model tried ONCE when the primary one is overloaded (503) or times out (empty = off).
+    LLM_FALLBACK_MODEL: str = os.getenv("LLM_FALLBACK_MODEL", "").strip()
+    # Module 8: one interview turn request gives the LLM at most this long in total (retries included); after that the
+    # room gets 503 INTERVIEWER_BUSY with a retry delay (the answer is saved first, so nothing is lost).
+    TURN_LLM_BUDGET_S: float = float(os.getenv("TURN_LLM_BUDGET_S", "40"))
     LLM_TPM: int = int(os.getenv("LLM_TPM", "100000"))
     LLM_RPD: int = int(os.getenv("LLM_RPD", "100"))
     LLM_LIMIT_FRACTION: float = float(os.getenv("LLM_LIMIT_FRACTION", "0.8"))
