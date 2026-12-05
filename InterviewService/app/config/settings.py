@@ -7,6 +7,7 @@ GEMINI_API_KEY_INTERVIEW) are never logged.
 import os
 
 from dotenv import load_dotenv
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
@@ -69,7 +70,16 @@ class Settings(BaseSettings):
     INTERVIEW_USER_DAILY_QUOTA: int = int(os.getenv("INTERVIEW_USER_DAILY_QUOTA", str(DEFAULT_USER_DAILY_QUOTA)))
     # Module 8: the daily limits (MAX_INTERVIEWS_PER_DAY per Asia/Karachi day and the per-user daily AI quota). On by
     # default (Phase 6); the one-in-progress rule and the per-minute / per-key limiter always apply.
+    # INTERVIEW_LIMITS_ENABLED=false (development) also skips the local per-key DAILY counter (rpd); per-minute pacing
+    # stays on. AI_LIMITS_ENABLED=false (the same variable as AIServices) is an alias: either one false turns them off.
     INTERVIEW_LIMITS_ENABLED: bool = os.getenv("INTERVIEW_LIMITS_ENABLED", "true").strip().lower() in ("1", "true", "yes")
+    AI_LIMITS_ENABLED: bool = os.getenv("AI_LIMITS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+    @model_validator(mode="after")
+    def _ai_limits_alias(self):
+        if not self.AI_LIMITS_ENABLED:
+            self.INTERVIEW_LIMITS_ENABLED = False
+        return self
     # Module 8: block paste / drag-drop in the interview answer box (the frontend reads it from the API).
     INTERVIEW_BLOCK_PASTE: bool = os.getenv("INTERVIEW_BLOCK_PASTE", "false").strip().lower() in ("1", "true", "yes")
 

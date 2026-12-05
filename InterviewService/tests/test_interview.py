@@ -295,7 +295,8 @@ async def test_with_limits_off_there_is_no_daily_limit_and_no_user_quota(env, mo
         await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
     ids = [d["_id"] async for d in env.db.llm_limits.find({}, {"_id": 1})]
     assert not any(str(i).startswith("user:") for i in ids)  # the per-user daily quota is not counted
-    assert any(str(i).startswith(("rpm", "minute", "global", "key")) or ":" in str(i) for i in ids)  # the per-minute limiter is
+    assert not any(":rpd:" in str(i) or str(i).startswith("rpd:") for i in ids)  # nor the local per-key daily counter
+    assert any("rpm:" in str(i) for i in ids)  # the per-minute limiter is
 
 
 async def test_with_limits_on_the_daily_limit_and_user_quota_apply(env, monkeypatch):
@@ -307,6 +308,7 @@ async def test_with_limits_on_the_daily_limit_and_user_quota_apply(env, monkeypa
     assert (limited.status_code, limited.json()["code"]) == (429, "INTERVIEW_DAILY_LIMIT")
     ids = [str(d["_id"]) async for d in env.db.llm_limits.find({}, {"_id": 1})]
     assert any(i.startswith("user:") for i in ids)
+    assert any("rpd:" in i for i in ids)  # the local per-key daily counter
     env.now.advance(14 * 3600)  # past midnight in Karachi
     assert (await new_interview(env, role=CLOUD))["status"] == "in_progress"
 
@@ -324,6 +326,28 @@ def test_limits_are_on_by_default_and_the_user_quota_is_3_times_the_worst_case_i
     example = (_Path(settings_module.__file__).parents[2] / ".env.example").read_text(encoding="utf8")
     lines = example.splitlines()
     assert "INTERVIEW_LIMITS_ENABLED=true" in lines and "INTERVIEW_USER_DAILY_QUOTA=276" in lines
+    assert "AI_LIMITS_ENABLED=true" in lines
+    assert 'os.getenv("AI_LIMITS_ENABLED", "true")' in source
+
+
+def test_ai_limits_enabled_false_is_an_alias_and_logs_one_warning(monkeypatch, caplog):
+    """AI_LIMITS_ENABLED=false (the AIServices variable) turns the interview limits off too; either one false wins."""
+    from app import main
+    from app.config import settings as settings_module
+    cases = [({"INTERVIEW_LIMITS_ENABLED": "true", "AI_LIMITS_ENABLED": "true"}, True),
+             ({"INTERVIEW_LIMITS_ENABLED": "true", "AI_LIMITS_ENABLED": "false"}, False),
+             ({"INTERVIEW_LIMITS_ENABLED": "false", "AI_LIMITS_ENABLED": "true"}, False),
+             ({"INTERVIEW_LIMITS_ENABLED": "false", "AI_LIMITS_ENABLED": "false"}, False)]
+    for env_values, expected in cases:
+        for name, value in env_values.items():
+            monkeypatch.setenv(name, value)
+        assert settings_module.Settings().INTERVIEW_LIMITS_ENABLED is expected, env_values
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(main.settings, "INTERVIEW_LIMITS_ENABLED", True)
+    assert main.warn_if_ai_limits_disabled() is False and "AI limits disabled" not in caplog.text
+    monkeypatch.setattr(main.settings, "INTERVIEW_LIMITS_ENABLED", False)
+    assert main.warn_if_ai_limits_disabled() is True
+    assert caplog.text.count("AI limits disabled — development only") == 1
 
 # ── datetimes / remaining time ────────────────────────────────────────────────
 async def test_api_datetimes_are_timezone_aware_and_remaining_sec_is_computed_on_the_server(env):

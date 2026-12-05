@@ -105,10 +105,11 @@ async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optio
     if user_ref:
         checks.append((f"user:{user_ref}:{day}", "count", 1, settings.INTERVIEW_USER_DAILY_QUOTA, day_expiry,
                        LLMQuotaExceeded(retry_after=to_midnight)))
-    checks += [
-        (f"{prefix}rpd:{day}", "count", 1, effective(settings.LLM_RPD), day_expiry, LLMRateLimited(
+    if settings.INTERVIEW_LIMITS_ENABLED:  # off (development, or AI_LIMITS_ENABLED=false): no local per-key daily counter
+        checks.append((f"{prefix}rpd:{day}", "count", 1, effective(settings.LLM_RPD), day_expiry, LLMRateLimited(
             "AI assistance has reached today's limit for the whole service. It resets at midnight (US Pacific time).",
-            retry_after=to_midnight)),
+            retry_after=to_midnight)))
+    checks += [
         (f"{prefix}rpm:{minute}", "count", 1, effective(settings.LLM_RPM), minute_expiry, LLMRateLimited(retry_after=to_next_minute)),
         (f"{prefix}tpm:{minute}", "tokens", max(1, estimated_tokens), effective(settings.LLM_TPM), minute_expiry,
          LLMRateLimited(retry_after=to_next_minute)),
