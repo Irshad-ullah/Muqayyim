@@ -7,6 +7,7 @@ import { handleServerError } from '../../utils/serverError.js';
 import { deleteUserEmbeddings } from '../../services/skillEmbeddingSync.js';
 import QuizAttempt from '../../models/QuizAttempt.js';
 import LearningPath from '../../models/LearningPath.js';
+import { deleteUserInterviews } from '../../services/interviewClient.js';
 import { deleteUserLlmData } from '../../services/aiLlmClient.js';
 
 const SAFE_FIELDS = '-password -resetToken -resetTokenExpiry';
@@ -267,6 +268,7 @@ export const deleteUser = async (req, res) => {
     ]);
     deleteUserEmbeddings(user._id); // AIServices skill profile; background, retried
     deleteUserLlmData(user._id); // 12: the user's cached AI outputs; background, retried
+    deleteUserInterviews(user._id); // Module 8: mock interviews in InterviewService; background, best effort
 
     return res.json({ success: true, message: 'User deleted successfully' });
   } catch (error) {

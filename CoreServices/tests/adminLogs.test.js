@@ -10,9 +10,10 @@ const { default: ErrorLog } = await import('../backend/models/ErrorLog.js');
 const { default: SecurityEvent } = await import('../backend/models/SecurityEvent.js');
 const { default: AdminLog } = await import('../backend/admin/models/AdminLog.js');
 
-// ── Fake AIServices log endpoints ───────────────────────────────────────────
-const aiState = { up: true, entries: [], acks: [], lastQuery: null };
-const ai = http.createServer((req, res) => {
+// ── Fake AIServices / InterviewService log endpoints (same /internal/logs contract) ──
+const aiState = { up: true, entries: [], acks: [], lastQuery: null, stack: 'Traceback: ai stack' };
+const ivState = { up: true, entries: [], acks: [], lastQuery: null, stack: 'ValueError\n  File interview' };
+const fakeLogs = (aiState) => http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const json = (status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -28,7 +29,7 @@ const ai = http.createServer((req, res) => {
   const detail = url.pathname.match(/^\/internal\/logs\/errors\/([^/]+)$/);
   if (detail) {
     const e = aiState.entries.find((x) => x.id === detail[1]);
-    return e ? json(200, { data: { ...e, stack: 'Traceback: ai stack' } }) : json(404, {});
+    return e ? json(200, { data: { ...e, stack: aiState.stack } }) : json(404, {});
   }
   const ack = url.pathname.match(/^\/internal\/logs\/errors\/([^/]+)\/acknowledge$/);
   if (ack && req.method === 'PATCH') {
@@ -41,9 +42,12 @@ const ai = http.createServer((req, res) => {
     });
     return undefined;
   }
-  if (url.pathname === '/internal/logs/summary') return json(200, { counts: { warning: 4, error: 1, critical: 0 } });
+  if (url.pathname === '/internal/logs/summary') return json(200, { counts: aiState.counts || { warning: 4, error: 1, critical: 0 } });
   return json(404, {});
 });
+const ai = fakeLogs(aiState);
+const iv = fakeLogs(ivState);
+ivState.counts = { warning: 2, error: 0, critical: 0 };
 
 let admin;
 let adminToken;
@@ -55,6 +59,8 @@ const minutesAgo = (m) => new Date(Date.now() - m * 60000);
 beforeAll(async () => {
   await new Promise((r) => ai.listen(0, r));
   process.env.AI_SERVICE_URL = `http://localhost:${ai.address().port}`;
+  await new Promise((r) => iv.listen(0, r));
+  process.env.INTERVIEW_SERVICE_URL = `http://localhost:${iv.address().port}`;
   await connectTestDb();
   await ErrorLog.init();
   admin = await User.create({ name: 'Log Admin', email: 'logs-admin@example.com', password: 'admin1234', role: 'Admin' });
@@ -72,6 +78,9 @@ beforeAll(async () => {
     { id: 'a1', timestamp: minutesAgo(2).toISOString(), level: 'warning', service: 'ai', module: 'cv-parsing', errorType: 'EMPTY_TEXT', message: 'empty pdf', acknowledged: false },
     { id: 'a2', timestamp: minutesAgo(4).toISOString(), level: 'error', service: 'ai', module: 'cv-parsing', errorType: 'ValueError', message: 'bad', acknowledged: false },
   ];
+  ivState.entries = [
+    { id: 'i1', timestamp: minutesAgo(6).toISOString(), level: 'warning', service: 'interview', module: 'interview', errorType: 'INTERVIEWER_BUSY', message: 'Interviewer busy: cause=LLM_UNAVAILABLE count=1', acknowledged: false },
+  ];
   await SecurityEvent.insertMany([
     { timestamp: minutesAgo(1), event: 'Account locked', userId: 'u1', ip: '1.2.3.4', requestId: 'sec-0001-abcd' },
     { timestamp: minutesAgo(2), event: 'Password changed', userId: 'u2', ip: '1.2.3.5' },
@@ -81,10 +90,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await dropTestDb();
   await new Promise((r) => ai.close(r));
+  await new Promise((r) => iv.close(r));
 });
 
 beforeEach(() => {
   aiState.up = true;
+  ivState.up = true;
 });
 
 describe('access', () => {
@@ -96,17 +107,18 @@ describe('access', () => {
 });
 
 describe('GET /api/admin/logs/errors', () => {
-  test('merges Core, Gateway and AI entries newest first, without stacks', async () => {
+  test('merges Core, Gateway, AI and Interview entries newest first, without stacks', async () => {
     const res = await asAdmin('/api/admin/logs/errors');
     expect(res.status).toBe(200);
     expect(res.body.partial).toBe(false);
-    expect(res.body.pagination.total).toBe(6);
+    expect(res.body.pagination.total).toBe(7);
     expect(res.body.data.map((r) => `${r.service}:${r.errorType}`)).toEqual([
       'core:TypeError',
       'ai:EMPTY_TEXT',
       'core:MongoNetworkError',
       'ai:ValueError',
       'gateway:UPSTREAM_TIMEOUT',
+      'interview:INTERVIEWER_BUSY',
       'core:Error',
     ]);
     expect(res.body.data.every((r) => r.stack === undefined && r.id)).toBe(true);
@@ -117,7 +129,7 @@ describe('GET /api/admin/logs/errors', () => {
     const p2 = await asAdmin('/api/admin/logs/errors?limit=2&page=2');
     expect(p1.body.data.map((r) => r.errorType)).toEqual(['TypeError', 'EMPTY_TEXT']);
     expect(p2.body.data.map((r) => r.errorType)).toEqual(['MongoNetworkError', 'ValueError']);
-    expect(p2.body.pagination.pages).toBe(3);
+    expect(p2.body.pagination.pages).toBe(4);
   });
 
   test('filters: service, level, module, search, acknowledged, date range', async () => {
@@ -146,6 +158,11 @@ describe('GET /api/admin/logs/errors', () => {
 
     const aiOnly = await asAdmin('/api/admin/logs/errors?service=ai');
     expect(aiOnly.body.data.every((r) => r.service === 'ai')).toBe(true);
+    expect(ivState.lastQuery).toMatchObject({ level: 'warning', module: 'cv-parsing', search: 'pdf', acknowledged: 'false' });
+
+    const ivOnly = await asAdmin('/api/admin/logs/errors?service=interview');
+    expect(ivOnly.body.data.map((r) => `${r.service}:${r.id}`)).toEqual(['interview:i1']);
+    expect(ivState.lastQuery).toMatchObject({ page: '1', limit: '20' }); // not merging: InterviewService paginates
   });
 
   test('limit is capped at 100', async () => {
@@ -160,7 +177,7 @@ describe('GET /api/admin/logs/errors', () => {
     expect(res.body.partial).toBe(true);
     expect(res.body.notice).toMatch(/AIServices logs are unavailable/);
     expect(res.body.data.every((r) => r.service !== 'ai')).toBe(true);
-    expect(res.body.data).toHaveLength(4);
+    expect(res.body.data).toHaveLength(5);
     const { waitFor } = await import('./logHelpers.js');
     const warning = await waitFor(() => ErrorLog.findOne({ module: 'internal-client' }).lean());
     expect(warning).toMatchObject({ level: 'warning', service: 'core', path: '/api/admin/logs/errors' });
@@ -177,6 +194,20 @@ describe('detail and acknowledge', () => {
     expect(aiRes.body.data).toMatchObject({ id: 'a1', service: 'ai', stack: 'Traceback: ai stack' });
     expect((await asAdmin('/api/admin/logs/errors/core/507f1f77bcf86cd799439011')).status).toBe(404);
     expect((await asAdmin('/api/admin/logs/errors/gateway/' + core._id)).status).toBe(404); // wrong service
+    const ivRes = await asAdmin('/api/admin/logs/errors/interview/i1');
+    expect(ivRes.body.data).toMatchObject({ id: 'i1', service: 'interview', stack: 'ValueError\n  File interview' });
+    expect((await asAdmin('/api/admin/logs/errors/interview/nope')).status).toBe(404);
+  });
+
+  test('InterviewService down → partial with its own notice; detail → 503 INTERVIEW_LOGS_UNAVAILABLE', async () => {
+    ivState.up = false;
+    const res = await asAdmin('/api/admin/logs/errors');
+    expect([res.status, res.body.partial]).toEqual([200, true]);
+    expect(res.body.notice).toMatch(/InterviewService logs are unavailable/);
+    expect(res.body.data.some((r) => r.service === 'interview')).toBe(false);
+    const detail = await asAdmin('/api/admin/logs/errors/interview/i1');
+    expect([detail.status, detail.body.code]).toEqual([503, 'INTERVIEW_LOGS_UNAVAILABLE']);
+    await ErrorLog.deleteMany({ module: 'internal-client', message: /InterviewService/ }); // keep the summary counts below
   });
 
   test('acknowledge marks the entry and writes an AdminLog entry', async () => {
@@ -196,7 +227,10 @@ describe('detail and acknowledge', () => {
     const aiAck = await request(app).patch('/api/admin/logs/errors/ai/a2/acknowledge').set('Authorization', `Bearer ${adminToken}`);
     expect(aiAck.status).toBe(200);
     expect(aiState.acks.at(-1)).toEqual({ id: 'a2', acknowledgedBy: String(admin._id) });
-    expect(await AdminLog.countDocuments({ action: 'ACK_ERROR_LOG' })).toBe(2);
+    const ivAck = await request(app).patch('/api/admin/logs/errors/interview/i1/acknowledge').set('Authorization', `Bearer ${adminToken}`);
+    expect([ivAck.status, ivAck.body.data.service, ivAck.body.data.acknowledged]).toEqual([200, 'interview', true]);
+    expect(ivState.acks.at(-1)).toEqual({ id: 'i1', acknowledgedBy: String(admin._id) });
+    expect(await AdminLog.countDocuments({ action: 'ACK_ERROR_LOG' })).toBe(3);
   });
 });
 
@@ -219,7 +253,8 @@ describe('security events and summary', () => {
     expect(res.body.byService.core).toEqual({ warning: 1, error: 1, critical: 1 }); // 30-hour-old entry excluded
     expect(res.body.byService.gateway).toEqual({ warning: 1, error: 0, critical: 0 });
     expect(res.body.byService.ai).toEqual({ warning: 4, error: 1, critical: 0 });
-    expect(res.body.totals).toEqual({ warning: 6, error: 2, critical: 1 });
+    expect(res.body.byService.interview).toEqual({ warning: 2, error: 0, critical: 0 });
+    expect(res.body.totals).toEqual({ warning: 8, error: 2, critical: 1 });
     expect(res.body.partial).toBe(false);
 
     aiState.up = false;

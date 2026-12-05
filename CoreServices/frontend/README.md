@@ -223,3 +223,19 @@ Open **http://localhost:5174** in your browser.
 5. **Logout** → `localStorage` is cleared and the user is sent to `/login`.
 
 The JWT is never decoded on the frontend — only the backend validates it. The `user` object in `localStorage` is the plain JSON from the API (name, email, role, cvStatus) used only for display purposes.
+
+---
+
+## Mock interview — on-device visual analysis (Module 8, Phase 5)
+
+Video interviews can measure simple on-camera indicators (face in frame, eye contact, head stability, blink rate) with
+MediaPipe Face Landmarker **in the browser**; only per-answer numbers are sent, never images or video. The runtime loads
+everything locally (no CDN):
+
+- `public/mediapipe/wasm/` — **not in git**: `npm run setup:mediapipe` copies it from
+  `node_modules/@mediapipe/tasks-vision/wasm/` (package pinned in `package.json`) when files are missing or outdated.
+  It runs automatically before `npm run dev` and `npm run build` (`predev` / `prebuild`).
+- `public/mediapipe/face_landmarker.task` — the float16 model from Google's MediaPipe model storage:
+  `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
+
+If the model cannot load or the device is too slow, the interview continues without visual metrics.

@@ -1,5 +1,5 @@
 import {
-  Activity, BarChart3, Compass, FileText, FileUp, GraduationCap, LayoutDashboard, Network, PenSquare, ScrollText, ShieldCheck,
+  Activity, BarChart3, Compass, FileText, FileUp, GraduationCap, LayoutDashboard, Mic, Network, PenSquare, ScrollText, ShieldCheck,
   User, Users,
 } from 'lucide-react';
 
@@ -29,7 +29,10 @@ export const NAV_GROUPS = [
   },
   {
     id: 'assessment', label: 'Assessment',
-    items: [{ label: 'Skill Verification', path: '/skill-verification', icon: ShieldCheck }],
+    items: [
+      { label: 'Skill Verification', path: '/skill-verification', icon: ShieldCheck },
+      { label: 'Mock Interview', path: '/interview', icon: Mic },
+    ],
   },
   {
     id: 'admin', label: 'Admin', roles: ['Admin'],

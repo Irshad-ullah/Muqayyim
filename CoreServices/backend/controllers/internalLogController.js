@@ -59,7 +59,7 @@ export const ingestLogs = async (req, res) => {
 // @access  Internal (X-Internal-Key)
 export const receiveAlert = async (req, res) => {
   const { service, module, errorType, message, requestId, timestamp } = req.body || {};
-  if (!['ai', 'gateway'].includes(service) || !errorType) {
+  if (!['ai', 'gateway', 'interview'].includes(service) || !errorType) {
     return res.status(400).json({ success: false, code: 'INVALID_ALERT', message: 'service and errorType are required' });
   }
   const result = await sendCriticalAlert({

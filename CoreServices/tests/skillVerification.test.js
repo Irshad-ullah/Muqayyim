@@ -24,6 +24,7 @@ const { flushQuizGradingRetries, karachiDayStart, GRACE_MS, resumeGrading, resum
 const scoring = await import('../backend/services/quizScoring.js');
 const { flushLlmDeletes } = await import('../backend/services/aiLlmClient.js');
 const { flushEmbeddingSync } = await import('../backend/services/skillEmbeddingSync.js');
+const { flushInterviewDeletes } = await import('../backend/services/interviewClient.js');
 
 // ── the fake AIServices ───────────────────────────────────────────────────────
 const SUBTOPICS = ['Hooks', 'State', 'Rendering', 'Testing'];
@@ -75,6 +76,7 @@ const server = http.createServer((req, res) => {
     }
     if (req.url.startsWith('/internal/embeddings/users/')) return json(200, { success: true });
     if (req.url === '/internal/llm/user-data') return json(200, { success: true, data: { cache_entries_deleted: 0 } });
+    if (/^\/internal\/users\/[^/]+\/interviews$/.test(req.url)) return json(200, { success: true, data: { deleted: 1 } });
     return json(404, { success: false });
   });
 });
@@ -120,6 +122,7 @@ afterAll(async () => {
   await flushQuizGradingRetries();
   await flushLlmDeletes(); // the admin-delete test's background AIServices calls, before the fake AI closes
   await flushEmbeddingSync();
+  await flushInterviewDeletes();
   process.env.AI_SERVICE_URL = 'http://127.0.0.1:9';
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
@@ -517,7 +520,8 @@ describe('grading recovery', () => {
 });
 
 describe('account deletion', () => {
-  test('deleting a user (admin) also deletes their quiz attempts and learning paths; other users keep theirs', async () => {
+  test('deleting a user (admin) also deletes their quiz attempts and learning paths (and asks InterviewService); other users keep theirs', async () => {
+    process.env.INTERVIEW_SERVICE_URL = process.env.AI_SERVICE_URL; // the fake AI answers the interview delete too
     const admin = await User.create({ name: 'Admin Test', email: 'sv-admin@example.com', password: 'admin1234', role: 'Admin' });
     const carol = await User.create({ name: 'Carol Test', email: 'sv-carol@example.com', password: 'abcd1234' });
     await Profile.create({ userId: carol._id, skills: { manual: ['React'] } });
@@ -532,5 +536,22 @@ describe('account deletion', () => {
     expect(await LearningPath.countDocuments({ userId: carol._id })).toBe(0);
     expect(await QuizAttempt.countDocuments({ userId: alice._id })).toBe(1);
     expect(await LearningPath.countDocuments({ userId: alice._id })).toBe(1);
+    await flushInterviewDeletes();
+    const del = ai.calls.find((c) => c.path === `/internal/users/${carol._id}/interviews`);
+    expect(del).toBeTruthy();
+    expect(del.headers['x-internal-key']).toBe(process.env.INTERNAL_API_KEY);
+    process.env.INTERVIEW_SERVICE_URL = 'http://127.0.0.1:9';
+  });
+
+  test('InterviewService down: the account is still deleted; the failure is logged without details', async () => {
+    const admin = await User.create({ name: 'Admin Two', email: 'sv-admin2@example.com', password: 'admin1234', role: 'Admin' });
+    const dave = await User.create({ name: 'Dave Test', email: 'sv-dave@example.com', password: 'abcd1234' });
+    const res = await as(request(app).delete(`/api/admin/users/${dave._id}`), admin);
+    expect(res.status).toBe(200);
+    expect(await User.exists({ _id: dave._id })).toBeNull();
+    await flushInterviewDeletes();
+    const { default: ErrorLog } = await import('../backend/models/ErrorLog.js');
+    const entry = await ErrorLog.findOne({ errorType: 'INTERVIEW_DELETE_FAILED' }).lean();
+    expect(entry.message).toBe("Could not delete the user's mock interviews: unreachable");
   });
 });

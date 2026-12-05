@@ -16,11 +16,11 @@ import {
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
 import { adminService } from '../../services/adminService.js';
 
-// Admin → Error Logs: errors from all services (Core, AI, Gateway) and
+// Admin → Error Logs: errors from all services (Core, AI, Gateway, Interview) and
 // security events. Stacks are only loaded in the detail drawer.
 
 const PAGE_SIZE = 20;
-const SERVICES = ['core', 'ai', 'gateway'];
+const SERVICES = ['core', 'ai', 'gateway', 'interview'];
 const LEVELS = ['critical', 'error', 'warning'];
 
 const LEVEL_STYLES = {
@@ -28,7 +28,7 @@ const LEVEL_STYLES = {
   error: 'bg-red-100 text-red-700',
   warning: 'bg-amber-100 text-amber-800',
 };
-const SERVICE_LABELS = { core: 'Core', ai: 'AI', gateway: 'Gateway' };
+const SERVICE_LABELS = { core: 'Core', ai: 'AI', gateway: 'Gateway', interview: 'Interview' };
 
 const formatTime = (value) =>
   value

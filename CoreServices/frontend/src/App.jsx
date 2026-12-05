@@ -20,6 +20,9 @@ import LearningPathsPage from './pages/LearningPathsPage.jsx';
 import LearningPathPage from './pages/learning/LearningPathPage.jsx';
 import SkillVerificationPage from './pages/skillVerification/SkillVerificationPage.jsx';
 import QuizPage from './pages/skillVerification/QuizPage.jsx';
+import InterviewPage from './pages/interview/InterviewPage.jsx';
+import InterviewRoomPage from './pages/interview/InterviewRoomPage.jsx';
+import InterviewReportPage from './pages/interview/InterviewReportPage.jsx';
 
 // Admin pages
 import AdminDashboardPage from './pages/admin/AdminDashboardPage.jsx';
@@ -117,6 +120,9 @@ export default function App() {
       {/* Module 7 — Skill Verification */}
       <Route path="/skill-verification" element={<ProtectedRoute><SkillVerificationPage /></ProtectedRoute>} />
       <Route path="/skill-verification/quiz/:id" element={<ProtectedRoute><QuizPage /></ProtectedRoute>} />
+      <Route path="/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
+      <Route path="/interview/session/:id" element={<ProtectedRoute><InterviewRoomPage /></ProtectedRoute>} />
+      <Route path="/interview/report/:id" element={<ProtectedRoute><InterviewReportPage /></ProtectedRoute>} />
 
       {/* Module 4 — CV Generator (new CV, or reopen a saved one by id) */}
       {['/cv-generator', '/cv-generator/:id'].map((path) => (

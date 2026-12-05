@@ -78,8 +78,20 @@ describe('GET /internal/users/:userId/auth-state', () => {
       isActive: false,
       role: 'JobSeeker',
       passwordChangedAt: changedAt.toISOString(),
+      aiConsent: false,
     });
     expect(res.body.password).toBeUndefined();
+  });
+
+  test('aiConsent is true only for a consent to the current notice version (Module 8)', async () => {
+    const { AI_CONSENT_VERSION } = await import('../backend/constants/aiConsent.js');
+    const state = async () => (await request(app).get(url(user._id)).set('X-Internal-Key', INTERNAL_KEY)).body.aiConsent;
+    await User.updateOne({ _id: user._id }, { $set: { aiConsent: { granted: true, version: AI_CONSENT_VERSION } } });
+    expect(await state()).toBe(true);
+    await User.updateOne({ _id: user._id }, { $set: { aiConsent: { granted: true, version: '2026-10-18' } } });
+    expect(await state()).toBe(false);
+    await User.updateOne({ _id: user._id }, { $set: { aiConsent: { granted: false, version: AI_CONSENT_VERSION } } });
+    expect(await state()).toBe(false);
   });
 
   test('unknown or malformed id → 404 { exists: false }', async () => {
