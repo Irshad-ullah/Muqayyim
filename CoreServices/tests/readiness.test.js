@@ -130,6 +130,13 @@ describe('recommendations', () => {
     for (const r of recs) expect(Object.keys(r).sort()).toEqual(['action', 'reason', 'title', 'type']);
   });
 
+  test('no "Verify X" for skills strong in the latest role assessment; partial / gap still recommended', () => {
+    const recs = recommendationsOf({ role, member: { ...MEMBER, required: MEMBER.required.filter((r) => r.status === 'matched') },
+      path: null, progress: null, verifiedSkills: [], interview: ivNone,
+      assessment: assessment(70, [{ skill: 'JavaScript', label: 'strong' }, { skill: 'Vue', label: 'strong' }, { skill: 'SQL', label: 'partial' }]) });
+    expect(recs.filter((r) => r.type === 'verify_skill').map((r) => r.title)).toEqual(['Verify SQL']);
+  });
+
   test('no path → Learn X creates one; assessment and interview advice when there is room', () => {
     const member = { ...MEMBER, required: [row('Docker', 'missing'), row('SQL', 'matched', { via: { name: 'SQL' } })] };
     const recs = recommendationsOf({ role, member, path: null, progress: null, verifiedSkills: [verified('SQL')],

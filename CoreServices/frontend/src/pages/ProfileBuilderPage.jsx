@@ -298,8 +298,8 @@ export default function ProfileBuilderPage() {
       <div className="min-h-screen bg-slate-50">
         <Navbar />
         <main
-          className="pt-16 flex items-center justify-center"
-          style={{ minHeight: "calc(100vh - 4rem)" }}
+          className="flex items-center justify-center"
+          style={{ minHeight: "calc(100vh - var(--topbar-height))" }}
         >
           <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
         </main>
@@ -313,7 +313,7 @@ export default function ProfileBuilderPage() {
     <div className="min-h-screen bg-slate-50">
       <Navbar />
 
-      <main className="pt-16">
+      <main>
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {/* Header */}
           <div className="flex items-center justify-between mb-6 flex-wrap gap-4">

@@ -90,10 +90,18 @@ export const skillAction = (row) => {
   if (row.gradingAttemptId) return { action: 'grading', label: 'See grading', disabled: false };
   const used = row.verified || row.lastFull;
   const base = used ? { action: 'retry', label: 'Try again' } : { action: 'verify', label: 'Verify' };
+  // Strong in a role assessment but not verified: only a skill quiz gives the badge (a role result never verifies).
+  if (!row.verified && row.roleAssessment?.label === 'strong') base.label = 'Verify for a full badge';
   if (row.attemptsLeft.full <= 0) {
     return { ...base, disabled: true, reason: "No full quizzes left today for this skill. Try again tomorrow." };
   }
   return { ...base, disabled: false };
+};
+
+/** "Role assessment: Strong (3/3)" for a role-assessment result of one skill. */
+export const roleResultText = (r) => {
+  const counts = Number.isFinite(r?.earned) && Number.isFinite(r?.total) ? ` (${+r.earned.toFixed(1)}/${+r.total.toFixed(1)})` : '';
+  return `Role assessment: ${ROLE_LABELS[r?.label]?.text || r?.label || ''}${counts}`;
 };
 
 export const verifiedText = (percent) => (percent >= VERIFIED_PERCENT

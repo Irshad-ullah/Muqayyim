@@ -4,11 +4,14 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { BrainCircuit, ChevronDown, ChevronsLeft, ChevronsRight, LogOut, Menu, User, X } from 'lucide-react';
 import { isActivePath, navFor } from '../config/navigation.js';
 
-// App navigation: a slim fixed top bar (logo, menu button, user menu) and a side navigation built from
-// config/navigation.js. Desktop (md and up): a fixed left sidebar, collapsible to icons (with tooltips), the state kept
-// in localStorage. Mobile: the menu button opens an off-canvas drawer (backdrop; closes on Esc, backdrop click and route
-// change; focus stays inside while open). Pages keep rendering <Navbar /> and their pt-16: the top bar is still 64 px
-// high, and the content is shifted by a body class (index.css: body.has-sidebar / body.sidebar-collapsed).
+// App navigation: a slim top bar (logo, menu button, user menu) and a side navigation built from config/navigation.js.
+// The top bar is STICKY and part of the normal layout: it takes its own height (--topbar-height, index.css) at the top
+// of the page, so content always starts below it with no padding on the pages. Pages render <Navbar /> first, then
+// their <main>; a page-level sticky element uses top: var(--topbar-height). Desktop (md and up): a fixed left sidebar,
+// collapsible to icons (with tooltips), the state kept in localStorage; the content (and the top bar with it) is
+// shifted by a body class (index.css: body.has-sidebar / body.sidebar-collapsed). Mobile: the menu button opens an
+// off-canvas drawer (backdrop; closes on Esc, backdrop click and route change; focus stays inside while open).
+// Layers: top bar and sidebar z-40; interview self-view z-[45]; modals / drawer z-50; toasts above (react-hot-toast).
 
 export const COLLAPSE_KEY = 'muqayyim.sidebar.collapsed';
 
@@ -154,8 +157,8 @@ export default function Navbar() {
   return (
     <>
       {/* Slim top bar */}
-      <header className={`fixed top-0 right-0 left-0 z-40 h-16 bg-white border-b border-slate-100 shadow-sm
-        transition-[left] duration-200 ${collapsed ? 'md:left-16' : 'md:left-64'}`} data-testid="top-bar">
+      <header className="sticky top-0 z-40 h-[var(--topbar-height)] bg-white border-b border-slate-100 shadow-sm"
+        data-testid="top-bar">
         <div className="h-full px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button ref={menuButtonRef} type="button" className="md:hidden p-2 rounded-lg hover:bg-slate-100"
@@ -205,7 +208,7 @@ export default function Navbar() {
       <aside className={`hidden md:flex fixed inset-y-0 left-0 z-40 flex-col bg-white border-r border-slate-100
         transition-[width] duration-200 ${collapsed ? 'w-16' : 'w-64'}`} data-testid="sidebar"
         data-collapsed={collapsed ? 'true' : 'false'}>
-        <div className={`h-16 flex items-center border-b border-slate-100 ${collapsed ? 'justify-center px-2' : 'px-4'}`}>
+        <div className={`h-[var(--topbar-height)] flex items-center border-b border-slate-100 ${collapsed ? 'justify-center px-2' : 'px-4'}`}>
           <Logo compact={collapsed} />
         </div>
         <nav aria-label="Main navigation" className={`flex-1 py-4 ${collapsed ? 'px-2 overflow-visible' : 'px-3 overflow-y-auto'}`}>
@@ -229,7 +232,7 @@ export default function Navbar() {
           <div ref={drawerRef} id="mobile-nav" role="dialog" aria-modal="true" aria-label="Main navigation"
             className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-white shadow-xl flex flex-col animate-slide-up"
             data-testid="mobile-drawer">
-            <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100">
+            <div className="h-[var(--topbar-height)] flex items-center justify-between px-4 border-b border-slate-100">
               <Logo />
               <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu"
                 className="p-2 rounded-lg hover:bg-slate-100">

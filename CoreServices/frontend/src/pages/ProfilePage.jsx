@@ -151,7 +151,7 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-slate-50">
       <Navbar />
 
-      <main className="pt-16">
+      <main>
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
           {/* Page heading */}
           <div className="mb-8">

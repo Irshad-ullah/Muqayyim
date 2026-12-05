@@ -162,7 +162,7 @@ function SelfView({ videoRef, debug = false, debugFrame = null, baseline = null 
 
   return (
     <div ref={box} data-testid="self-view-box" data-corner={pref.corner} data-minimised={pref.minimised}
-      className={`absolute z-10 touch-none select-none ${drag ? '' : CORNER_CLASSES[pref.corner]} ${pref.minimised ? '' : 'cursor-move'}`}
+      className={`absolute z-[45] touch-none select-none ${drag ? '' : CORNER_CLASSES[pref.corner]} ${pref.minimised ? '' : 'cursor-move'}`}
       style={drag ? { left: drag.x, top: drag.y } : undefined}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
       {/* the video keeps playing when minimised (tiny, invisible) so the on-device analysis can continue */}

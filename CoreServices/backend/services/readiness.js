@@ -34,7 +34,7 @@ export const roleMember = (detail, professionId) =>
   (detail?.members || []).find((m) => m.profession_id === professionId) || (detail?.members || [])[0] || null;
 
 // Every skill name that satisfies a requirement row: the row, the user's skill that matched it, a group's options.
-const rowNames = (row) => [row.name, row.via?.name, ...(row.group?.alternatives || [])].filter(Boolean);
+export const rowNames = (row) => [row.name, row.via?.name, ...(row.group?.alternatives || [])].filter(Boolean);
 const heldName = (row) => row.via?.name || row.name;
 
 export const matchComponent = ({ listEntry, detail, available, gone = false }) => {
@@ -136,7 +136,7 @@ const CATEGORY_LABELS = { technical: 'technical accuracy', communication: 'commu
  * Rule-based advice for one career, in this order, at most MAX_RECOMMENDATIONS:
  *  1. a missing required skill → Learn X (open the learning path, or create one from the career matches)
  *  2. a learning path that is not complete → Continue your learning path (c of t done)
- *  3. a held required skill that is not verified → Verify X
+ *  3. a held required skill that is not verified (and not "strong" in the latest role assessment) → Verify X
  *  4. no role assessment → Take the role assessment
  *  5. no interview for the career → Practise an interview for {role}; else the lowest latest category < 50 →
  *     Practise an interview — focus on {category}. Skipped while interview results are unavailable.
@@ -155,8 +155,11 @@ export const recommendationsOf = ({ role, member, path, progress, verifiedSkills
     out.push({ type: 'continue_learning', title: `Continue your learning path (${progress.completed} of ${progress.total} done)`,
       reason: 'Finishing the modules closes the skill gaps for this career.', action: pathAction });
   }
+  // Skills already rated "strong" in this career's latest role assessment get no "Verify X" (partial / gap still do).
+  // This changes advice only: a role assessment never counts as a verified skill.
+  const strong = new Set((assessment?.result?.bySkill || []).filter((s) => s.label === 'strong').map((s) => keyOf(s.skill)));
   const unverified = (member?.required || [])
-    .filter((r) => r.status === 'matched' && !rowNames(r).some((n) => verified.has(keyOf(n))));
+    .filter((r) => r.status === 'matched' && !rowNames(r).some((n) => verified.has(keyOf(n)) || strong.has(keyOf(n))));
   for (const row of unverified.slice(0, MAX_PER_SKILL_RULE)) {
     const skill = heldName(row);
     out.push({ type: 'verify_skill', title: `Verify ${skill}`, reason: 'A skill quiz turns a listed skill into proof.',
