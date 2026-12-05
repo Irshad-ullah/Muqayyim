@@ -3,7 +3,7 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
+# package-lock.json files are tracked (reproducible installs).
 
 # ── Python ────────────────────────────────────────────────────
 venv/
@@ -51,6 +51,19 @@ uploads/
 *.doc
 *.docx
 *.docm
+# Exception: the fictional evaluation CVs (Module 5 career-matching evaluation) are tracked.
+!AIServices/eval/career_matching/test-cvs/
+!AIServices/eval/career_matching/test-cvs/**
+# Personal / scratch documents — always ignored, also if the document rules above change.
+*Resume*.pdf
+*resume*.pdf
+test_cv.*
+test_valid_cv.*
+AIServices/backend/rt.docx
+AIServices/backend/test.docx
+/MUQAYYIM Scope*.docx
+/Muqayyim SRS*.docx
+/Muqqayim SDS*.pdf
 
 # ── IDE ───────────────────────────────────────────────────────
 .vscode/
@@ -85,7 +98,11 @@ AIServices/data/index/
 # Raw console output of scripts/run_all_tests (kept locally, not committed)
 docs/testing/runs/raw/
 
-models/
+# Downloaded AI model folders only (Hugging Face caches / weights); source folders named "models" are tracked.
+/models/
+AIServices/eval/**/models/
+*.safetensors
+*.onnx
 
 # ── MediaPipe wasm runtime (copied from node_modules by `npm run setup:mediapipe`; the model stays tracked) ──
 CoreServices/frontend/public/mediapipe/wasm/
