@@ -158,14 +158,14 @@ describe('profile writes notify AIServices only when skills change', () => {
 });
 
 describe('account deletion', () => {
-  test('admin deleting a user → DELETE /internal/embeddings/users/:id', async () => {
+  test('admin deleting a user → DELETE /internal/users/:id/data (all their AIServices data, incl. the skill profile)', async () => {
     const admin = await User.create({ name: 'Admin', email: `adm${Date.now()}@example.com`, password: 'admin1234', role: 'Admin' });
     const adminToken = jwt.sign({ userId: String(admin._id), id: String(admin._id), role: 'Admin' }, process.env.JWT_SECRET);
     const res = await request(app).delete(`/api/admin/users/${user._id}`).set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    await flushEmbeddingSync();
-    expect(embedCalls()).toEqual([
-      expect.objectContaining({ method: 'DELETE', url: `/internal/embeddings/users/${user._id}`, key: INTERNAL_KEY }),
+    expect(res.body.cleanup).toMatchObject({ core: 'done', ai: 'done' });
+    expect(calls.filter((c) => c.url === `/internal/users/${user._id}/data`)).toEqual([
+      expect.objectContaining({ method: 'DELETE', key: INTERNAL_KEY }),
     ]);
   });
 });

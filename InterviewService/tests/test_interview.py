@@ -979,7 +979,7 @@ async def test_internal_routes_need_the_key_and_report_the_summary(env):
         res = (await c.get(url, headers={"X-Internal-Key": settings.INTERNAL_API_KEY})).json()["data"]
         assert res["completed"] == 2 and res["latest"]["roleTitle"] == "Web Developer"
         deleted = await c.delete(f"/internal/users/{USER}/interviews", headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
-        assert deleted.json()["data"] == {"deleted": 2}
+        assert deleted.json()["data"]["deleted"] == 2
 
 
 def _done(user, role_id, title, total, minutes, **cats):
@@ -1611,3 +1611,28 @@ async def test_the_fallback_model_is_tried_once_and_recorded(real_db, monkeypatc
     with pytest.raises(llm_errors.LLMUnavailable):  # no fallback configured (the default)
         await without.generate_text("interview_report", "interview_report", user_id="u3", values={"interview": "{}", "results": "[2]"})
     assert settings.LLM_FALLBACK_MODEL == "" or isinstance(settings.LLM_FALLBACK_MODEL, str)
+
+
+async def test_account_deletion_removes_interviews_and_user_linked_llm_records_only(env):
+    """Audit 2026-12-05 batch 1: interviews, LLM cache, usage and the user's quota counters go; another user's stay."""
+    from app.services.llm import cache as llm_cache
+    db = env.db
+    for user in (USER, OTHER):
+        ref = llm_cache.user_ref(user)
+        await db.interview_sessions.insert_one(_done(user, "esco:web", "Web Developer", 50, 1))
+        await db.llm_cache.insert_one({"user_ref": ref, "key": f"k-{user}", "value": "x"})
+        await db.llm_usage.insert_one({"user_ref": ref, "feature": "interview_plan"})
+        await db.llm_limits.insert_one({"_id": f"user:{ref}:2026-12-05", "count": 4})
+    await db.llm_limits.insert_one({"_id": "rpd:2026-12-05", "count": 40})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        res = await c.delete(f"/internal/users/{USER}/interviews", headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
+        again = await c.delete(f"/internal/users/{USER}/interviews", headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
+    assert res.json()["data"] == {"deleted": 1, "llm_cache": 1, "llm_usage": 1, "llm_limits": 1}
+    assert again.json()["data"] == {"deleted": 0, "llm_cache": 0, "llm_usage": 0, "llm_limits": 0}
+    ref, other = llm_cache.user_ref(USER), llm_cache.user_ref(OTHER)
+    assert await db.interview_sessions.count_documents({"userId": USER}) == 0
+    assert await db.llm_cache.count_documents({"user_ref": ref}) == 0 and await db.llm_usage.count_documents({"user_ref": ref}) == 0
+    assert await db.interview_sessions.count_documents({"userId": OTHER}) == 1
+    assert await db.llm_cache.count_documents({"user_ref": other}) == 1 and await db.llm_usage.count_documents({"user_ref": other}) == 1
+    assert await db.llm_limits.count_documents({"_id": {"$regex": f"^user:{other}:"}}) == 1
+    assert await db.llm_limits.count_documents({"_id": "rpd:2026-12-05"}) == 1

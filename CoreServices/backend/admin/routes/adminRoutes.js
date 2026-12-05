@@ -4,7 +4,8 @@ import { adminAuthMiddleware } from '../middleware/adminMiddleware.js';
 
 import { createAdminUser } from '../controllers/adminAuthController.js';
 import { getDashboardMetrics, getDashboardSummary } from '../controllers/adminDashboardController.js';
-import { listUsers, getUserById, updateUser, toggleUserStatus, updateUserRole, deleteUser, unlockUser } from '../controllers/adminUserController.js';
+import { listUsers, getUserById, updateUser, toggleUserStatus, updateUserRole, deleteUser, unlockUser,
+  listPendingDeletions, retryPendingDeletions } from '../controllers/adminUserController.js';
 import { getSystemHealth, getSystemStatus, getAdminLogs } from '../controllers/adminSystemController.js';
 import {
   listErrorLogs, getErrorLog, acknowledgeErrorLog, listSecurityEvents, getLogSummary,
@@ -32,6 +33,9 @@ router.get('/dashboard/summary', adminAuthMiddleware, getDashboardSummary);
 
 // ─── User Management ──────────────────────────────────────────────────────────
 router.get('/users', adminAuthMiddleware, listUsers);
+// Account deletion follow-up (declared before '/users/:id')
+router.get('/users/deletions/pending', adminAuthMiddleware, listPendingDeletions);
+router.post('/users/deletions/retry', adminAuthMiddleware, retryPendingDeletions);
 router.get('/users/:id', adminAuthMiddleware, getUserById);
 router.put('/users/:id', adminAuthMiddleware, updateUser);
 router.patch('/users/:id/status', adminAuthMiddleware, toggleUserStatus);

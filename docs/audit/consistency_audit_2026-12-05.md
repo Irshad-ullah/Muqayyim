@@ -25,10 +25,10 @@ Same concept ("is this requirement met?"), two rule sets → finding H1.
 
 | ID | Severity | Area | Inconsistency | Evidence | User impact | Suggested fix | Effort |
 |---|---|---|---|---|---|---|---|
-| C1 | critical | Data integrity / privacy | Admin user deletion does not delete the user's **generated CVs** (Module 4) in `core_db`. | `CoreServices/backend/admin/controllers/adminUserController.js:263–271` (no `GeneratedCv.deleteMany`); `models/GeneratedCv.js:119` (userId) | Personal CV content of deleted users remains stored. | Add `GeneratedCv.deleteMany({ userId })` to the cascade + test. | S |
-| C2 | critical | Data integrity / privacy | Account deletion does not delete the user's **parsed CV data** (`ai_db.cv_parsed_data`) or uploaded CV files; `DELETE /internal/embeddings/users/{id}` removes only the skill profile and `quiz_seen`. | `AIServices/backend/app/routes/internal_routes.py:68–77`; `cv_routes.py:61` (`cv_parsed_data`); upload folder **to verify** | Full CV text/PII of deleted users remains. | Delete `cv_parsed_data` (and stored files) in the same internal delete; test. | S–M |
+| C1 | critical · **fixed (batch 1)** | Data integrity / privacy | **Fixed:** admin delete now removes generated CVs (`services/userDeletion.js` `deleteCoreData`). — was: Admin user deletion does not delete the user's **generated CVs** (Module 4) in `core_db`. | `CoreServices/backend/admin/controllers/adminUserController.js:263–271` (no `GeneratedCv.deleteMany`); `models/GeneratedCv.js:119` (userId) | Personal CV content of deleted users remains stored. | Add `GeneratedCv.deleteMany({ userId })` to the cascade + test. | S |
+| C2 | critical · **fixed (batch 1)** | Data integrity / privacy | **Fixed:** AIServices `DELETE /internal/users/{id}/data` (`app/services/user_data.py`) removes `cv_parsed_data` and the uploaded files; every upload is now recorded in `cv_uploads` so unparsed files are found too. Files uploaded **before** this fix that were never linked to a user cannot be attributed (see note below). — was: Account deletion does not delete the user's **parsed CV data** (`ai_db.cv_parsed_data`) or uploaded CV files; `DELETE /internal/embeddings/users/{id}` removes only the skill profile and `quiz_seen`. | `AIServices/backend/app/routes/internal_routes.py:68–77`; `cv_routes.py:61` (`cv_parsed_data`); upload folder **to verify** | Full CV text/PII of deleted users remains. | Delete `cv_parsed_data` (and stored files) in the same internal delete; test. | S–M |
 | H1 | high | Same concept, two rules | Readiness gaps vs My Skills for any-of requirements: readiness lists a strong-but-removed option as a gap even when another option satisfies the requirement (the React case). | `services/readiness.js:127–137` vs `MySkillsTab.jsx:245–257` | Readiness says "missing React" while My Skills says 0 missing. | Make `strengthsAndGaps` requirement-aware: only add strong-not-held gaps for requirements that are not matched; share one requirement evaluator between Core readiness and My Skills. | M |
-| H2 | high | Data integrity / privacy | `ai_db.career_matches` (per-user cached matches incl. matched skill names) is never deleted: `delete_matches` exists but nothing calls it. | `AIServices/backend/app/services/matching/service.py:197`; not called from `internal_routes.py:68–77` | Skill data of deleted users remains. | Call `delete_matches` in the account delete route; test. | S |
+| H2 | high · **fixed (batch 1)** | Data integrity / privacy | **Fixed:** the same AIServices deletion removes `career_matches` (plus skill profile, `quiz_seen`, LLM cache / usage / quota counters). — was: `ai_db.career_matches` (per-user cached matches incl. matched skill names) is never deleted: `delete_matches` exists but nothing calls it. | `AIServices/backend/app/services/matching/service.py:197`; not called from `internal_routes.py:68–77` | Skill data of deleted users remains. | Call `delete_matches` in the account delete route; test. | S |
 | H3 | high | Same concept, two rules | "Related only" requirements (`status: related`): My Skills counts them **missing** (Learn); readiness treats them as neither strength nor gap and gives no "Learn" advice; match % (scoring mode off) gives 0 credit. | `MySkillsTab.jsx:251–258`; `readiness.js:132` (`status === 'missing'` only) and `recommendationsOf` (missing only) | The same requirement is "missing" on one page and absent on the other. | Decide one rule (treat related as missing everywhere when related credit is off) and apply in readiness gaps / recommendations. | S |
 | H4 | high | Held rule | Readiness **proof** (verified-skills source) counts quiz verifications of skills the user has since removed, while strengths, My Skills and "Proven" use the held rule. | `readiness.js:64` (`verifiedKeys` from all `verifiedSkills`); controller passes all verified skills | Proof % can include removed skills; inconsistent with strengths. | Filter `verifiedKeys` by held keys (score change → decide explicitly; it was kept unchanged on request). | S |
 | H5 | high | Duplication drift | InterviewService's copy of the LLM client has fixes AIServices lacks: a 200 with an unreadable body is a retryable provider error (AIServices: unhandled → 500), the fallback model, and LLM-failure error logging (`report_failure`). | `AIServices/backend/app/services/llm/providers/gemini.py:73–74` vs `InterviewService/app/services/llm/providers/gemini.py:74–78`; `client.py` (103 differing lines, `build_fallback`, `report_failure`) | AIServices AI features can fail with 500 / unlogged errors where InterviewService recovers. | Port the gemini fix + `report_failure` back to AIServices (fallback optional); add a "copies in sync" check. | M |
@@ -50,6 +50,25 @@ Same concept ("is this requirement met?"), two rule sets → finding H1.
 | L5 | low | Frontend contract | Some backend error codes have no specific frontend text (fall back to the server message): Skill Verification `AI_UNREACHABLE`, `NOT_GRADABLE`; Interview `TURN_NOT_CURRENT`, `TURN_NOT_STARTED`, `TURN_NOT_FOUND`, `INTERVIEW_COMPLETED`, `INTERVIEW_ABANDONED`, `LLM_INVALID_OUTPUT`, `DATABASE_UNAVAILABLE`. | code scan of controllers vs `quizRules.js` / `pages/interview/*` | Messages are understandable but inconsistent in tone. | Map them explicitly (to verify which can reach users). | S |
 | L6 | low | Staleness | Selected careers / learning paths / interviews keep references to professions that become inactive; readiness handles it (null with a note), the learning-paths list does not mark it (to verify). | `targetRoles.js`; `readinessController.js` (`gone`) | A path for a retired career looks normal. | Mark retired careers on the Learning Paths page. | S |
 
+### Batch 1 (2026-12-05): user-deletion cascade — fixed C1, C2, H2
+
+Deleting a user (admin delete; there is no self-delete) now removes their data everywhere:
+- **Core (core_db):** user, profile (incl. verified skills and selected careers), generated CVs, quiz attempts, learning
+  paths, pending LLM deletion; error logs and security events lose the user id; earlier admin audit entries about the
+  user lose their personal details; the DELETE_USER entry keeps a masked email only.
+- **AIServices (ai_db + disk):** skill profile, quiz seen-records, career-match cache, parsed CV data, upload records and
+  files, LLM cache, LLM usage records, the user's quota counters (`DELETE /internal/users/{id}/data`, X-Internal-Key).
+- **InterviewService (interview_db):** interviews (already), now also the user's LLM cache, usage records and quota
+  counters (`DELETE /internal/users/{id}/interviews`).
+- Both remote deletes are awaited; a failed part is logged (no personal data), reported in the admin response
+  (`cleanup`), queued in `pending_user_deletions` and retried from Users → "Retry pending deletions"
+  (`POST /api/admin/users/deletions/retry`).
+- **Not fixable automatically:** CV files uploaded before this fix that were never parsed (or replaced by a later upload)
+  have no link to a user (random file names); at the audit there were 29 files in the upload folder and 9 parsed-CV
+  records. They can only be removed by a one-off clean-up of files not referenced by `cv_parsed_data` / `cv_uploads`
+  (needs a decision; not done).
+- Shared data stays (skill vectors, quiz question bank, professions) and global AI counters (no user link).
+
 ### Checked and consistent (no finding)
 
 - All AIServices and InterviewService `/internal/*` routers require `X-Internal-Key` (router-level dependency); the
@@ -64,4 +83,4 @@ Same concept ("is this requirement met?"), two rule sets → finding H1.
 
 ## Counts
 
-critical 2 · high 6 · medium 10 · low 6 (24 findings; 3 marked "to verify": C2 file storage, H6 display, M4).
+critical 2 · high 6 · medium 10 · low 6 (24 findings; fixed in batch 1: C1, C2, H2; 3 marked "to verify": C2 file storage, H6 display, M4).

@@ -15,6 +15,10 @@ USER_ID = "507f1f77bcf86cd799439011"
 class FakeCollection:
     def __init__(self):
         self.docs = {}
+        self.inserted = []
+
+    async def insert_one(self, doc):
+        self.inserted.append(doc)
 
     async def update_one(self, query, update, upsert=False):
         doc = self.docs.setdefault(query["user_id"], {"user_id": query["user_id"]})
@@ -123,6 +127,9 @@ def test_upload_notifies_uploaded(env):
     )
     assert res.status_code == 200
     assert statuses(env["notify"]) == ["uploaded"]
+    # The upload is recorded against the user, so account deletion can remove the file (audit C2).
+    [record] = env["db"]["cv_uploads"].inserted
+    assert record["user_id"] == USER_ID and record["file_name"].endswith(".pdf") and record["uploaded_at"].tzinfo
 
 
 def test_verify_notifies_verified(env):

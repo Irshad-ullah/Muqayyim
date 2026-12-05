@@ -943,3 +943,19 @@ def _by_role(completed: List[dict]) -> List[dict]:
 
 async def delete_user(db, user_id: str) -> int:
     return (await db[SESSIONS].delete_many({"userId": user_id})).deleted_count
+
+
+async def delete_account(db, user_id: str) -> dict:
+    """Account deleted (audit 2026-12-05 batch 1): the user's interviews and every user-linked LLM record in
+    interview_db — cached outputs, usage records, the user's quota counters. Global counters stay. Idempotent."""
+    from app.services.llm import cache as llm_cache
+    from app.services.llm.limits import LIMITS
+    from app.services.llm.usage import USAGE
+
+    ref = llm_cache.user_ref(user_id)
+    return {
+        "deleted": await delete_user(db, user_id),
+        "llm_cache": await llm_cache.delete_user(db, ref),
+        "llm_usage": (await db[USAGE].delete_many({"user_ref": ref})).deleted_count,
+        "llm_limits": (await db[LIMITS].delete_many({"_id": {"$regex": f"^user:{ref}:"}})).deleted_count,
+    }

@@ -119,13 +119,13 @@ describe('consent', () => {
     expect((await assist({ target: 'summary', mode: 'generate' })).body.code).toBe('AI_CONSENT_REQUIRED');
   });
 
-  test('deleting the account (admin) also deletes the cached AI outputs', async () => {
+  test('deleting the account (admin) also deletes the cached AI outputs (part of DELETE /internal/users/:id/data)', async () => {
     const admin = await User.create({ name: 'Admin Test', email: 'ai-admin@example.com', password: 'admin1234', role: 'Admin' });
     const bob = await User.create({ name: 'Bob Test', email: 'ai-bob@example.com', password: 'abcd1234' });
     const res = await as(request(app).delete(`/api/admin/users/${bob._id}`), admin);
     expect(res.status).toBe(200);
-    await flushLlmDeletes();
-    expect(llmCalls('/internal/llm/user-data').map((c) => c.headers['x-user-id'])).toContain(String(bob._id));
+    expect(llmCalls(`/internal/users/${bob._id}/data`)).toHaveLength(1);
+    expect(llmCalls(`/internal/users/${bob._id}/data`)[0].headers['x-internal-key']).toBe(process.env.INTERNAL_API_KEY);
   });
 
   test('status says whether AI is available, without details', async () => {

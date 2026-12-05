@@ -275,7 +275,7 @@ async def test_empty_list_deletes_and_delete_endpoint(db):
         res = await c.delete(f"/internal/embeddings/users/{USER_A}", headers=KEY)
         missing = await c.delete(f"/internal/embeddings/users/{USER_A}", headers=KEY)
         no_key = await c.delete(f"/internal/embeddings/users/{USER_A}")
-    assert res.json() == {"success": True, "deleted": True}
+    assert res.json()["success"] is True and res.json()["deleted"] is True  # now the full account-data deletion
     assert missing.json()["deleted"] is False
     assert no_key.status_code == 401
     assert await db.skill_vectors.count_documents({}) == 3  # shared cache stays

@@ -118,6 +118,31 @@ export default function AdminUsersPage() {
     fetchUsers(1);
   }, [fetchUsers]);
 
+  // Account deletion: data in another service that could not be deleted yet (that service was down).
+  const [pendingDeletions, setPendingDeletions] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const loadPendingDeletions = useCallback(async () => {
+    try {
+      setPendingDeletions((await adminService.getPendingDeletions())?.count || 0);
+    } catch {
+      setPendingDeletions(0);
+    }
+  }, []);
+  useEffect(() => { loadPendingDeletions(); }, [loadPendingDeletions]);
+  const retryDeletions = async () => {
+    setRetrying(true);
+    try {
+      const r = await adminService.retryPendingDeletions();
+      if (r.stillPending) toast.error(`${r.stillPending} deletion(s) still pending — a service is still unreachable`);
+      else toast.success('All pending deletions completed');
+      setPendingDeletions(r.stillPending);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Retry failed');
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const handleSearch = (e) => {
     e.preventDefault();
     setSearch(searchInput);
@@ -172,9 +197,12 @@ export default function AdminUsersPage() {
 
     setActionLoading(user._id);
     try {
-      await adminService.deleteUser(user._id);
-      toast.success('User deleted');
+      const result = await adminService.deleteUser(user._id);
+      const failed = Object.entries(result?.cleanup || {}).filter(([, v]) => v !== 'done').map(([k]) => k);
+      if (failed.length) toast.error(result.message || `User deleted; still to delete: ${failed.join(', ')}`);
+      else toast.success('User deleted');
       fetchUsers(pagination.page);
+      loadPendingDeletions();
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Failed to delete user');
     } finally {
@@ -184,6 +212,16 @@ export default function AdminUsersPage() {
 
   return (
     <AdminLayout title="User Management">
+      {pendingDeletions > 0 && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900"
+          role="status" data-testid="pending-deletions">
+          <span>{pendingDeletions} deleted user(s) still have data in another service (it was unreachable).</span>
+          <button type="button" onClick={retryDeletions} disabled={retrying}
+            className="rounded-lg bg-amber-600 px-3 py-1.5 text-white text-xs font-medium hover:bg-amber-700 disabled:opacity-60">
+            {retrying ? 'Retrying…' : 'Retry pending deletions'}
+          </button>
+        </div>
+      )}
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5">
         {/* Search */}

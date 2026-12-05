@@ -42,6 +42,9 @@ export const adminService = {
     adminAPI.patch(`/users/${id}/role`, { role }).then((r) => r.data),
   deleteUser: (id) => adminAPI.delete(`/users/${id}`).then((r) => r.data),
   unlockUser: (id) => adminAPI.post(`/users/${id}/unlock`).then((r) => r.data),
+  // Account deletion follow-up: deleted users whose data in another service is still to be deleted, and a retry.
+  getPendingDeletions: () => adminAPI.get('/users/deletions/pending').then((r) => r.data.data),
+  retryPendingDeletions: () => adminAPI.post('/users/deletions/retry').then((r) => r.data.data),
 
   // ── Admin accounts ─────────────────────────────────────────────────────────
   createAdmin: (data) => adminAPI.post('/auth/create-admin', data).then((r) => r.data),

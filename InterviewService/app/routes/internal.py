@@ -6,7 +6,8 @@ Internal routes (X-Internal-Key; never proxied by the API Gateway, which blocks 
                                                       roleId: count, last date, mean of the last 3 totals, latest
                                                       categories) and history (last 20, oldest first;
                                                       sessionId, difficulty, mode)
-  DELETE /internal/users/{userId}/interviews          the user's interviews (account deletion)
+  DELETE /internal/users/{userId}/interviews          account deletion: the user's interviews and their LLM cache /
+                                                      usage records / quota counters (idempotent)
 """
 
 import re
@@ -43,4 +44,4 @@ async def delete_interviews(user_id: str):
     bad = _check(user_id)
     if bad:
         return bad
-    return {"success": True, "data": {"deleted": await sessions.delete_user(get_database(), user_id)}}
+    return {"success": True, "data": await sessions.delete_account(get_database(), user_id)}
