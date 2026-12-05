@@ -107,10 +107,18 @@ test('each skill lists the selected careers that need it; each career its missin
   expect(rows.Docker.neededFor).toEqual([{ professionId: FE, title: 'Frontend Developer', kind: 'optional' }]);
   expect(rows.Excel.neededFor).toEqual([]);
   // The career no longer in the matches (404) is left out; Bob's learning path is not Alice's.
+  const extra = { roleAssessment: null };
   expect(res.body.careers).toEqual([
-    { professionId: FE, title: 'Frontend Developer', missingRequired: ['Vue / Svelte'], learningPathId: expect.any(String) },
-    { professionId: BE, title: 'Backend Developer', missingRequired: ['Go', 'SQL'], learningPathId: null },
-    { professionId: QA, title: 'QA Engineer', missingRequired: ['Testing'], learningPathId: null },
+    { professionId: FE, title: 'Frontend Developer', missingRequired: ['Vue / Svelte'], learningPathId: expect.any(String), ...extra,
+      requirements: [ // each any-of group is ONE requirement, with its options
+        { name: 'Python', options: ['Python'], status: 'matched', via: 'Python' },
+        { name: 'React / Angular', options: ['React', 'Angular'], status: 'matched', via: 'angular' },
+        { name: 'Vue / Svelte', options: ['Vue', 'Svelte'], status: 'missing', via: null },
+      ] },
+    { professionId: BE, title: 'Backend Developer', missingRequired: ['Go', 'SQL'], learningPathId: null, ...extra,
+      requirements: [{ name: 'Go', options: ['Go'], status: 'missing', via: null }, { name: 'SQL', options: ['SQL'], status: 'missing', via: null }] },
+    { professionId: QA, title: 'QA Engineer', missingRequired: ['Testing'], learningPathId: null, ...extra,
+      requirements: [{ name: 'Testing', options: ['Testing'], status: 'missing', via: null }] },
   ]);
   // The existing fields are unchanged.
   expect(rows.Python).toMatchObject({ skillKey: 'python', source: 'manual', verified: null, attemptsLeft: { full: 3, practice: 5 } });
@@ -125,7 +133,7 @@ test('matching unavailable → skills without neededFor and matching "unavailabl
   expect(res.body.matching).toBe('unavailable');
   expect(res.body.data.map((r) => r.skill)).toEqual(['Python', 'angular', 'Docker', 'Excel']);
   expect(res.body.data.every((r) => !('neededFor' in r))).toBe(true);
-  expect(res.body.careers.every((c) => c.missingRequired === null)).toBe(true);
+  expect(res.body.careers.every((c) => c.missingRequired === null && c.requirements === null)).toBe(true);
 });
 
 test('an error from AIServices on a career detail is also "unavailable" (no partial answer)', async () => {
@@ -160,6 +168,12 @@ test('each skill gets the result of the MOST RECENT graded role assessment that 
     expect(rows.Docker.roleAssessment).toMatchObject({ label: 'gap', roleTitle: 'Frontend Developer', attemptId: String(older._id) });
     expect(rows.Excel.roleAssessment).toBeNull();
     expect(rows.angular.roleAssessment).toBeNull();
+    // Per career: that career's latest graded role assessment (bySkill), for the My Skills career sections.
+    const careers = Object.fromEntries((await skills()).body.careers.map((c) => [c.professionId, c]));
+    expect(careers[FE].roleAssessment).toEqual({ attemptId: String(older._id), gradedAt: '2026-12-01T10:00:00.000Z',
+      bySkill: [{ skill: 'Python', label: 'strong', earned: 3, total: 3, percent: 100 }, { skill: 'docker', label: 'gap', earned: 0, total: 3, percent: 0 }] });
+    expect(careers[BE].roleAssessment.attemptId).toBe(String(newer._id));
+    expect(careers[QA].roleAssessment).toBeNull(); // only an in-progress attempt
     // A role assessment never verifies a skill.
     expect(Object.values(rows).every((r) => r.verified === null)).toBe(true);
     expect((await Profile.findOne({ userId: alice._id }).lean()).verifiedSkills).toEqual([]);

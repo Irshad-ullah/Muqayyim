@@ -15,6 +15,15 @@ export const requirementKinds = (member) => {
   return kinds;
 };
 
+/** One required row for the My Skills page: { name, options: [names], status, via } (options = the any-of
+ *  alternatives, else the requirement itself). */
+export const requirementView = (row) => ({
+  name: row.name,
+  options: row.group?.alternatives?.length ? [...row.group.alternatives] : [row.name],
+  status: row.status,
+  via: row.status === 'matched' ? row.via?.name || null : null,
+});
+
 /**
  * For the selected careers `targets` ([{ professionId, title }]):
  *   { matching: 'ok' | 'unavailable', careers: [{ professionId, title, missingRequired: [names] | null }],
@@ -42,7 +51,9 @@ export const careerNeeds = async (req, targets) => {
   return {
     matching: available ? 'ok' : 'unavailable',
     careers: kinds.map((c) => ({ professionId: c.professionId, title: c.title,
-      missingRequired: available ? (c.member?.required || []).filter((row) => row.status === 'missing').map((row) => row.name) : null })),
+      missingRequired: available ? (c.member?.required || []).filter((row) => row.status === 'missing').map((row) => row.name) : null,
+      // Each required requirement once (an any-of group is ONE requirement): its options and the match status.
+      requirements: available ? (c.member?.required || []).map(requirementView) : null })),
     neededFor: (skillName) => kinds.filter((c) => c.kinds.has(keyOf(skillName)))
       .map((c) => ({ professionId: c.professionId, title: c.title, kind: c.kinds.get(keyOf(skillName)) })),
   };

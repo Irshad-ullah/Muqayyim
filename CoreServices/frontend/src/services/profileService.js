@@ -61,7 +61,20 @@ export const extractSkills = async (
   return res.json();
 };
 
+// Module 9 "Add to my skills": one skill into skills.manual (only when the user clicks). → { added, skill }
+export const addSkill = async (skill) => {
+  const res = await apiFetch(`${API_BASE}/api/profile/skills`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({ skill }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw apiError(res, body, "Could not add the skill");
+  return body;
+};
+
 export const profileService = {
+  addSkill,
   getProfile,
   saveProfile,
   fetchGitHub,

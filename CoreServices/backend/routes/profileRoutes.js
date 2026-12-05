@@ -4,6 +4,7 @@ import {
   upsertProfile,
   fetchGitHubRepos,
   extractSkills,
+  addSkill,
 } from "../controllers/profileController.js";
 import authMiddleware from "../middleware/auth.js";
 
@@ -15,5 +16,6 @@ router.put("/", upsertProfile);
 router.post("/save", upsertProfile);
 router.post("/github", fetchGitHubRepos);
 router.post("/extract-skills", extractSkills);
+router.post("/skills", addSkill); // Module 9: "Add to my skills"
 
 export default router;

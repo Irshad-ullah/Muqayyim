@@ -4,13 +4,15 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Compass, Gauge, GraduationCap, Lightbulb, Mic, RefreshCw, Target,
 } from 'lucide-react';
 import {
-  CartesianGrid, Legend, Line, LineChart, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  PolarAngleAxis, RadialBar, RadialBarChart,
 } from 'recharts';
 import Navbar from '../../components/Navbar.jsx';
+import InterviewHistoryChart, { pointsFromHistory } from '../../components/interview/InterviewHistoryChart.jsx';
 import Badge, { levelVariant as skillLevelVariant } from '../../components/Badge.jsx';
 import { readinessService } from '../../services/readinessService.js';
+import { profileService } from '../../services/profileService.js';
 import {
-  COMPONENTS, FORMULA, INTERVIEW_CATEGORIES, detailText, historyRows, levelVariant, nullReason, percentText, startAction,
+  COMPONENTS, FORMULA, INTERVIEW_CATEGORIES, detailText, levelVariant, nullReason, percentText, startAction,
   statusText,
 } from './readinessRules.js';
 
@@ -147,7 +149,21 @@ function NextSteps({ recommendations }) {
   );
 }
 
-function StrengthsGaps({ strengths, gaps, matchesOk }) {
+function StrengthsGaps({ strengths, gaps, matchesOk, onAdded }) {
+  const [adding, setAdding] = useState(null);
+  const [addError, setAddError] = useState('');
+  const add = async (skill) => {
+    setAdding(skill);
+    setAddError('');
+    try {
+      await profileService.addSkill(skill); // only on click; never verifies the skill
+      await onAdded?.();
+    } catch (err) {
+      setAddError(err?.message || 'Could not add the skill.');
+    } finally {
+      setAdding(null);
+    }
+  };
   return (
     <Widget title="Strengths and gaps" icon={Target} testId="strengths-gaps">
       {!matchesOk && <WidgetError testId="strengths-error">Career skills are unavailable right now; this list may be incomplete.</WidgetError>}
@@ -168,12 +184,23 @@ function StrengthsGaps({ strengths, gaps, matchesOk }) {
         </div>
         <div>
           <h3 className="text-sm font-semibold text-rose-700 mb-2">Gaps</h3>
+          {addError && <p className="text-xs text-red-700" role="alert">{addError}</p>}
           {!gaps.length ? <p className="text-sm text-slate-500">No gaps found.</p> : (
             <ul className="space-y-1.5" data-testid="gaps">
               {gaps.map((g) => (
-                <li key={g.skill} className="flex items-center gap-2 text-sm text-slate-800">
-                  <AlertTriangle className="w-4 h-4 text-rose-500" aria-hidden="true" /> {g.skill}
-                  {g.source === 'missing' ? <Badge variant="not_yet">Missing</Badge> : <Badge variant="developing">{g.label === 'gap' ? 'Weak' : 'Partial'}</Badge>}
+                <li key={g.skill} className="text-sm text-slate-800" data-testid="gap">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-500" aria-hidden="true" /> {g.skill}
+                    {g.source === 'missing' || g.label === 'strong' ? <Badge variant="not_yet">Missing</Badge>
+                      : <Badge variant="developing">{g.label === 'gap' ? 'Weak' : 'Partial'}</Badge>}
+                  </span>
+                  {g.note && <span className="block text-xs text-teal-700 ml-6" data-testid="gap-note">{g.note}</span>}
+                  {g.action?.label === 'Add to my skills' && (
+                    <button type="button" className="btn-secondary text-xs py-1 px-2 ml-6 mt-1" disabled={Boolean(adding)}
+                      onClick={() => add(g.action.skill)} aria-label={`Add ${g.action.skill} to my skills`}>
+                      {adding === g.action.skill ? 'Adding…' : 'Add to my skills'}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -232,9 +259,7 @@ function LearningProgress({ paths }) {
   );
 }
 
-function InterviewPerformance({ interviews, ok, roleTitle }) {
-  const [shown, setShown] = useState(() => new Set());
-  const toggle = (key) => setShown((s) => { const next = new Set(s); next.has(key) ? next.delete(key) : next.add(key); return next; });
+function InterviewPerformance({ interviews, ok, roleTitle, roleId }) {
   let body;
   if (!ok) {
     body = <WidgetError testId="interviews-error">Mock interview results are unavailable right now. Please try again shortly.</WidgetError>;
@@ -246,7 +271,6 @@ function InterviewPerformance({ interviews, ok, roleTitle }) {
       </div>
     );
   } else {
-    const rows = historyRows(interviews.history);
     const latest = interviews.latest || {};
     body = (
       <div className="space-y-4">
@@ -261,28 +285,9 @@ function InterviewPerformance({ interviews, ok, roleTitle }) {
             ? <>Average for {roleTitle} (last {Math.min(3, interviews.role.completed)}): <strong>{percentText(interviews.role.avgLast3Total)}</strong></>
             : <>No mock interview for {roleTitle} yet.</>}
         </p>
-        <fieldset className="flex flex-wrap gap-3 text-xs">
-          <legend className="sr-only">Show categories</legend>
-          {INTERVIEW_CATEGORIES.map((c) => (
-            <label key={c.key} className="inline-flex items-center gap-1">
-              <input type="checkbox" checked={shown.has(c.key)} onChange={() => toggle(c.key)} /> {c.label}
-            </label>
-          ))}
-        </fieldset>
-        <div className="h-64" data-testid="interview-chart">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: -16 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-              <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-              <Tooltip />
-              <Legend />
-              <Line type="monotone" dataKey="total" name="Total" stroke="#4f46e5" strokeWidth={2} isAnimationActive={false} connectNulls />
-              {INTERVIEW_CATEGORIES.filter((c) => shown.has(c.key)).map((c) => (
-                <Line key={c.key} type="monotone" dataKey={c.key} name={c.label} stroke={c.colour} isAnimationActive={false} connectNulls />
-              ))}
-            </LineChart>
-          </ResponsiveContainer>
+        <div data-testid="interview-chart">
+          <InterviewHistoryChart points={pointsFromHistory(interviews.history)} careerFilter="toggle" roleId={roleId}
+            roleTitle={roleTitle} categoryToggles />
         </div>
       </div>
     );
@@ -390,11 +395,12 @@ export default function CareerReadinessPage() {
               {data.selected && <ScoreWidget data={data} />}
               <NextSteps recommendations={data.recommendations} />
               <div className="grid lg:grid-cols-2 gap-6">
-                <StrengthsGaps strengths={data.strengths || []} gaps={data.gaps || []} matchesOk={data.sections?.matches === 'ok'} />
+                <StrengthsGaps strengths={data.strengths || []} gaps={data.gaps || []} matchesOk={data.sections?.matches === 'ok'}
+                  onAdded={() => load(undefined, { quiet: true })} />
                 <TopMatches matches={data.topMatches || []} ok={data.sections?.matches === 'ok'} />
                 <LearningProgress paths={data.learningPaths || []} />
                 <InterviewPerformance interviews={data.interviews} ok={data.sections?.interviews === 'ok'}
-                  roleTitle={data.selected?.title} />
+                  roleTitle={data.selected?.title} roleId={data.selectedRoleId} />
               </div>
             </>
           )}

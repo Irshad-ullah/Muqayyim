@@ -51,10 +51,13 @@ export const matchComponent = ({ listEntry, detail, available, gone = false }) =
  * skills verified by a skill quiz (source verified_skills); none → 0 not_started. Without a role assessment the
  * required skills come from the career-match detail; when that is unavailable, proof is unavailable.
  */
-export const proofComponent = ({ assessment, member, verifiedKeys }) => {
+export const proofComponent = ({ assessment, member, verifiedKeys, skillsChangedAt = null }) => {
   if (assessment) {
+    // Shown only (the score is unchanged): the assessment predates the user's latest skill change.
+    const stale = skillsChangedAt && assessment.gradedAt && new Date(skillsChangedAt) > new Date(assessment.gradedAt);
     return { score: round(assessment.result?.percent ?? 0), status: MEASURED,
-      details: { source: 'role_assessment', assessedAt: assessment.gradedAt, attemptId: String(assessment._id) } };
+      details: { source: 'role_assessment', assessedAt: assessment.gradedAt, attemptId: String(assessment._id),
+        ...(stale ? { note: `assessment taken ${dayMonth(assessment.gradedAt)}, before your latest profile change` } : {}) } };
   }
   if (!member) return { score: null, status: UNAVAILABLE, details: { note: 'Career matching is temporarily unavailable.' } };
   const required = member.required || [];
@@ -101,33 +104,60 @@ const dedupe = (items, nameOf) => {
   });
 };
 
-/** Verified skills relevant to the role (with level), then held required skills not yet verified, then the
- *  role assessment's "strong" skills — deduplicated by skill key. */
-export const strengthsOf = ({ member, verifiedSkills, assessment }) => {
+const dayMonth = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Karachi' });
+const fraction = (s) => `${+Number(s.earned ?? 0).toFixed(1)}/${+Number(s.total ?? 0).toFixed(1)}`;
+
+/**
+ * Strengths and gaps of one career, consistent with each other (no skill in both). A skill counts as HELD only when
+ * it is in the user's CURRENT merged profile skills (`heldKeys`, skill keys); an old quiz or role-assessment result
+ * of a skill the user removed is not a strength.
+ *   gaps:      missing required skills; a role-assessment "strong" skill that is NOT held (with a note and an
+ *              "Add to my skills" action); role-assessment "gap" / "partial" skills (unless quiz-verified and held)
+ *   strengths: quiz-verified skills of the career that are held (with level); held required skills not yet verified;
+ *              role-assessment "strong" skills that are held — none of them already a gap
+ * `heldKeys` null = every skill counts as held (older callers).
+ */
+export const strengthsAndGaps = ({ member, verifiedSkills, assessment, heldKeys = null, roleTitle = '' }) => {
+  const held = (name) => !heldKeys || heldKeys.has(keyOf(name));
   const rows = [...(member?.required || []), ...(member?.optional || [])];
   const roleKeys = new Set(rows.flatMap(rowNames).map(keyOf));
-  const verified = new Map(verifiedSkills.map((v) => [v.skillKey || keyOf(v.skill), v]));
-  const out = [];
-  for (const v of verifiedSkills) {
-    if (roleKeys.has(v.skillKey || keyOf(v.skill))) out.push({ skill: v.skill, source: 'verified', level: v.level });
-  }
+  const verifiedHeld = verifiedSkills.filter((v) => held(v.skill) && roleKeys.has(v.skillKey || keyOf(v.skill)));
+  const verifiedKeys = new Set(verifiedHeld.map((v) => v.skillKey || keyOf(v.skill)));
+  const bySkill = assessment?.result?.bySkill || [];
+  const strongNotHeld = new Map(bySkill.filter((s) => s.label === 'strong' && !held(s.skill)).map((s) => [keyOf(s.skill), s]));
+  const addNote = (s) => ({ note: `not in your profile, but you scored Strong (${fraction(s)}) in the ${roleTitle || 'role'} assessment`,
+    action: { label: 'Add to my skills', skill: s.skill } });
+
+  const gaps = dedupe([
+    ...(member?.required || []).filter((r) => r.status === 'missing').map((r) => {
+      const strong = rowNames(r).map((n) => strongNotHeld.get(keyOf(n))).find(Boolean);
+      return { skill: r.name, source: 'missing', ...(strong ? addNote(strong) : {}) };
+    }),
+    ...[...strongNotHeld.values()].map((s) => ({ skill: s.skill, source: 'role_assessment', label: 'strong', percent: s.percent,
+      ...addNote(s) })),
+    ...bySkill.filter((s) => (s.label === 'gap' || s.label === 'partial') && !verifiedKeys.has(keyOf(s.skill)))
+      .map((s) => ({ skill: s.skill, source: 'role_assessment', label: s.label, percent: s.percent })),
+  ], (g) => g.skill);
+  // A missing any-of group that a strong-not-held skill belongs to is listed once (the group, with the note).
+  const covered = new Set(gaps.filter((g) => g.source === 'missing' && g.action).map((g) => keyOf(g.action.skill)));
+  const finalGaps = gaps.filter((g) => !(g.source === 'role_assessment' && g.label === 'strong' && covered.has(keyOf(g.skill))));
+  const gapKeys = new Set(finalGaps.flatMap((g) => [keyOf(g.skill), ...(g.action ? [keyOf(g.action.skill)] : [])]));
+
+  const strengths = [];
+  for (const v of verifiedHeld) strengths.push({ skill: v.skill, source: 'verified', level: v.level });
   for (const row of member?.required || []) {
-    if (row.status === 'matched' && !rowNames(row).some((n) => verified.has(keyOf(n)))) {
-      out.push({ skill: heldName(row), source: 'held' });
+    if (row.status === 'matched' && held(heldName(row)) && !rowNames(row).some((n) => verifiedKeys.has(keyOf(n)))) {
+      strengths.push({ skill: heldName(row), source: 'held' });
     }
   }
-  for (const s of assessment?.result?.bySkill || []) {
-    if (s.label === 'strong') out.push({ skill: s.skill, source: 'role_assessment', percent: s.percent });
-  }
-  return dedupe(out, (s) => s.skill);
+  for (const s of bySkill) if (s.label === 'strong' && held(s.skill)) strengths.push({ skill: s.skill, source: 'role_assessment', percent: s.percent });
+  return { strengths: dedupe(strengths, (x) => x.skill).filter((x) => !gapKeys.has(keyOf(x.skill))), gaps: finalGaps };
 };
 
-/** Missing required skills, then the role assessment's "gap" and "partial" skills — deduplicated. */
-export const gapsOf = ({ member, assessment }) => dedupe([
-  ...(member?.required || []).filter((r) => r.status === 'missing').map((r) => ({ skill: r.name, source: 'missing' })),
-  ...(assessment?.result?.bySkill || []).filter((s) => s.label === 'gap' || s.label === 'partial')
-    .map((s) => ({ skill: s.skill, source: 'role_assessment', label: s.label, percent: s.percent })),
-], (g) => g.skill);
+/** Strengths only (see strengthsAndGaps). */
+export const strengthsOf = (args) => strengthsAndGaps(args).strengths;
+/** Gaps only (see strengthsAndGaps). */
+export const gapsOf = (args) => strengthsAndGaps({ verifiedSkills: [], ...args }).gaps;
 
 const CATEGORY_LABELS = { technical: 'technical accuracy', communication: 'communication',
   problemSolving: 'problem solving', confidence: 'confidence' };

@@ -1,5 +1,5 @@
 import {
-  gapsOf, interviewComponent, learningComponent, levelOf, mapLimit, matchComponent, proofComponent, readinessOf,
+  gapsOf, interviewComponent, strengthsAndGaps, learningComponent, levelOf, mapLimit, matchComponent, proofComponent, readinessOf,
   recommendationsOf, roleMember, strengthsOf,
 } from '../backend/services/readiness.js';
 import { LEVELS, MAX_RECOMMENDATIONS, WEIGHTS } from '../backend/config/readiness.js';
@@ -113,6 +113,42 @@ describe('strengths and gaps', () => {
       { skill: 'SQL', label: 'partial', percent: 55 }, { skill: 'JavaScript', label: 'strong', percent: 90 }]) });
     expect(g.map((x) => [x.skill, x.source])).toEqual([['Docker', 'missing'], ['Testing', 'missing'], ['Git', 'missing'],
       ['SQL', 'role_assessment']]);
+  });
+});
+
+describe('held skills only (current profile)', () => {
+  const held = (...names) => new Set(names.map((n) => n.toLowerCase()));
+  const member = { ...MEMBER, required: [row('JavaScript', 'matched', { via: { name: 'JavaScript' } }), row('Docker', 'missing'),
+    row('SQL', 'matched', { via: { name: 'SQL' } })] };
+
+  test('a removed skill: not a strength (even if quiz-verified); strong role result → gap with note and "Add to my skills"', () => {
+    const { strengths, gaps } = strengthsAndGaps({ member, roleTitle: 'Web Developer', heldKeys: held('JavaScript', 'SQL'),
+      verifiedSkills: [verified('JavaScript', 'Advanced'), verified('Docker')], // Docker was verified, then removed
+      assessment: assessment(70, [{ skill: 'Docker', label: 'strong', earned: 3, total: 3 }, { skill: 'Kotlin', label: 'strong', earned: 2.5, total: 3 }]) });
+    expect(strengths).toEqual([{ skill: 'JavaScript', source: 'verified', level: 'Advanced' }, { skill: 'SQL', source: 'held' }]);
+    expect(gaps).toEqual([
+      { skill: 'Docker', source: 'missing', note: 'not in your profile, but you scored Strong (3/3) in the Web Developer assessment',
+        action: { label: 'Add to my skills', skill: 'Docker' } },
+      { skill: 'Kotlin', source: 'role_assessment', label: 'strong', percent: undefined,
+        note: 'not in your profile, but you scored Strong (2.5/3) in the Web Developer assessment', action: { label: 'Add to my skills', skill: 'Kotlin' } },
+    ]);
+  });
+
+  test('held + strong → strength; held + partial → gap only; never in both', () => {
+    const { strengths, gaps } = strengthsAndGaps({ member, roleTitle: 'Web Developer', heldKeys: held('JavaScript', 'SQL'),
+      verifiedSkills: [], assessment: assessment(70, [{ skill: 'JavaScript', label: 'strong' }, { skill: 'SQL', label: 'partial' }]) });
+    expect(strengths.map((s) => [s.skill, s.source])).toEqual([['JavaScript', 'held']]);
+    expect(gaps.map((g) => g.skill)).toEqual(['Docker', 'SQL']);
+    const keys = new Set(strengths.map((s) => s.skill.toLowerCase()));
+    expect(gaps.some((g) => keys.has(g.skill.toLowerCase()))).toBe(false);
+  });
+
+  test('proof: the score is unchanged; a note when the profile changed after the assessment', () => {
+    const a = { ...assessment(64), gradedAt: new Date('2026-12-03T05:00:00Z') };
+    expect(proofComponent({ assessment: a, verifiedKeys: new Set(), skillsChangedAt: new Date('2026-12-04T05:00:00Z') }))
+      .toMatchObject({ score: 64, details: { note: 'assessment taken 3 Dec, before your latest profile change' } });
+    expect(proofComponent({ assessment: a, verifiedKeys: new Set(), skillsChangedAt: new Date('2026-12-02T05:00:00Z') }).details.note)
+      .toBeUndefined();
   });
 });
 

@@ -355,6 +355,14 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
     }
   }
   const pathOf = new Map(paths.map((p) => [p.professionId, String(p._id)]));
+  // Per selected career: its latest graded role assessment (shown only; never verifies a skill).
+  const careerRole = new Map();
+  for (const a of gradedRoles) {
+    if (!careerRole.has(a.professionId)) {
+      careerRole.set(a.professionId, { attemptId: String(a._id), gradedAt: a.gradedAt, bySkill: (a.result?.bySkill || [])
+        .map((s) => ({ skill: s.skill, label: s.label, earned: s.earned, total: s.total, percent: s.percent })) });
+    }
+  }
   const verified = new Map((profile?.verifiedSkills || []).map((v) => [v.skillKey, v]));
   const latest = new Map();
   for (const a of gradedFull) if (!latest.has(a.skillKey)) latest.set(a.skillKey, a);
@@ -377,7 +385,8 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
   });
   return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
     timezone: 'Asia/Karachi' }, matching: needs.matching,
-  careers: needs.careers.map((c) => ({ ...c, learningPathId: pathOf.get(c.professionId) || null })) });
+  careers: needs.careers.map((c) => ({ ...c, learningPathId: pathOf.get(c.professionId) || null,
+    roleAssessment: careerRole.get(c.professionId) || null })) });
 }));
 
 // ── role assessment (Part 4b) ───────────────────────────────────────────────

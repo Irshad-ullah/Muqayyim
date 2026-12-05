@@ -158,10 +158,8 @@ test('three selected careers: formula, levels, closest, components and sections 
   expect(c.match).toMatchObject({ score: 72, status: 'measured' });
   expect(c.interview).toMatchObject({ score: 56, status: 'measured', details: { count: 4 } });
   expect(c.learning).toMatchObject({ score: 25, status: 'measured', details: { completed: 1, total: 4 } });
-  expect(d.strengths).toEqual([
-    { skill: 'JavaScript', source: 'verified', level: 'Advanced' },
-    { skill: 'SQL', source: 'held' },
-  ]);
+  // SQL is held but "partial" in the role assessment: a gap, not also a strength (no skill in both).
+  expect(d.strengths).toEqual([{ skill: 'JavaScript', source: 'verified', level: 'Advanced' }]);
   expect(d.gaps.map((g) => g.skill)).toEqual(['Docker', 'SQL']);
   expect(d.recommendations.map((r) => r.title)).toEqual(['Learn Docker', 'Continue your learning path (1 of 4 done)',
     'Verify SQL', 'Practise an interview — focus on problem solving']);
@@ -258,4 +256,40 @@ test('a selected career that is no longer in the matches → readiness null with
   } finally {
     await Profile.updateOne({ userId: carol._id }, { $set: { targetRoles: [] } });
   }
+});
+
+test('a removed skill with a strong role result is a gap with a note, never a strength; proof note when the profile changed', async () => {
+  const gradedAt = new Date('2026-12-04T05:00:00Z');
+  const strongDocker = await gradedRole(alice, WEB, 70, [{ skill: 'JavaScript', label: 'strong', percent: 90, earned: 3, total: 3 },
+    { skill: 'Docker', label: 'strong', percent: 100, earned: 3, total: 3 }], gradedAt); // Docker is not in Alice's profile
+  await Profile.updateOne({ userId: alice._id }, { $set: { skillsChangedAt: new Date('2026-12-05T05:00:00Z') } });
+  try {
+    const d = (await get(alice)).body.data;
+    expect(d.strengths.map((x) => x.skill)).toEqual(['JavaScript', 'SQL']); // Docker (strong, but removed) is not a strength
+    expect(d.gaps[0]).toEqual({ skill: 'Docker', source: 'missing',
+      note: 'not in your profile, but you scored Strong (3/3) in the Web Developer assessment',
+      action: { label: 'Add to my skills', skill: 'Docker' } });
+    const strengthKeys = new Set(d.strengths.map((x) => x.skill.toLowerCase()));
+    expect(d.gaps.every((g) => !strengthKeys.has(g.skill.toLowerCase()))).toBe(true);
+    expect(d.components.proof).toMatchObject({ score: 70, details: { source: 'role_assessment',
+      note: 'assessment taken 4 Dec, before your latest profile change' } }); // shown only: the score is unchanged
+  } finally {
+    await QuizAttempt.deleteOne({ _id: strongDocker._id });
+    await Profile.updateOne({ userId: alice._id }, { $unset: { skillsChangedAt: 1 } });
+  }
+});
+
+test('POST /api/profile/skills adds one skill to skills.manual (once, any case) and records the change time', async () => {
+  const add = (skill, user = carol) => request(app).post('/api/profile/skills').set('Authorization', `Bearer ${sign(user)}`).send({ skill });
+  expect((await request(app).post('/api/profile/skills').send({ skill: 'Docker' })).status).toBe(401);
+  expect((await add('')).status).toBe(400);
+  const first = await add('Docker');
+  expect(first.status).toBe(201);
+  expect(first.body).toMatchObject({ added: true, skill: 'Docker' });
+  expect((await add('docker')).body).toMatchObject({ added: false });
+  expect((await add('Go')).body).toMatchObject({ added: false }); // already a skill (manual)
+  const p = await Profile.findOne({ userId: carol._id }).lean();
+  expect(p.skills.manual).toEqual(['Go', 'Docker']);
+  expect(p.skillsChangedAt).toBeInstanceOf(Date);
+  expect(p.verifiedSkills).toEqual([]); // never verifies
 });

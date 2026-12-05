@@ -7,9 +7,10 @@ import { progressOf } from './learningPathController.js';
 import { getInterviewSummary } from '../services/interviewClient.js';
 import { ensureTargets } from '../services/targetRoles.js';
 import {
-  SELECT_CAREER, UNAVAILABLE, gapsOf, interviewComponent, learningComponent, levelOf, mapLimit, matchComponent,
-  proofComponent, readinessOf, recommendationsOf, roleMember, strengthsOf,
+  SELECT_CAREER, UNAVAILABLE, interviewComponent, keyOf, strengthsAndGaps, learningComponent, levelOf, mapLimit, matchComponent,
+  proofComponent, readinessOf, recommendationsOf, roleMember,
 } from '../services/readiness.js';
+import { mergedSkills } from '../services/skillEmbeddingSync.js';
 import { handleServerError } from '../utils/serverError.js';
 
 // ─── Career Readiness Dashboard (Module 9) ────────────────────────────────────
@@ -48,7 +49,7 @@ export const getReadiness = async (req, res) => {
       fetchMatches(req),
       mapLimit(ids, DETAIL_CONCURRENCY, (id) => loadDetail(req, id)),
       getInterviewSummary(userId, req),
-      Profile.findOne({ userId }).select('verifiedSkills').lean(),
+      Profile.findOne({ userId }).select('verifiedSkills skills skillsChangedAt').lean(),
       ids.length
         ? QuizAttempt.find({ userId, mode: 'role', status: 'graded', professionId: { $in: ids } }).sort({ gradedAt: -1 })
           .select('professionId gradedAt result.percent result.bySkill').lean()
@@ -69,6 +70,9 @@ export const getReadiness = async (req, res) => {
     const byRole = new Map((interviewsOk ? summary.data.byRole || [] : []).map((r) => [r.roleId, r]));
     const verifiedSkills = profileR.value?.verifiedSkills || [];
     const verifiedKeys = new Set(verifiedSkills.map((v) => v.skillKey));
+    // "Held" = in the CURRENT merged profile skills (a removed skill's old results are not strengths).
+    const heldKeys = new Set(mergedSkills(profileR.value).map((x) => keyOf(x.name)));
+    const skillsChangedAt = profileR.value?.skillsChangedAt || null;
     const latestAssessment = new Map();
     for (const a of attemptsR.value) if (!latestAssessment.has(a.professionId)) latestAssessment.set(a.professionId, a);
     const paths = pathsR.value;
@@ -85,7 +89,7 @@ export const getReadiness = async (req, res) => {
       const roleEntry = byRole.get(t.professionId) || null;
       const match = matchComponent({ listEntry, detail, available: matchesOk || d.ok, gone: Boolean(d.gone) });
       const components = {
-        proof: proofComponent({ assessment, member, verifiedKeys }),
+        proof: proofComponent({ assessment, member, verifiedKeys, skillsChangedAt }),
         match,
         interview: interviewComponent({ available: interviewsOk, roleEntry }),
         learning: learningComponent({ path, progress, matchScore: match.score }),
@@ -109,8 +113,8 @@ export const getReadiness = async (req, res) => {
       selectedRoleId,
       selected: sel ? { ...sel.role, readiness: sel.readiness, level: sel.level, components: sel.components } : null,
       components: sel ? sel.components : null,
-      strengths: sel ? strengthsOf({ member: sel.member, verifiedSkills, assessment: sel.assessment }) : [],
-      gaps: sel ? gapsOf({ member: sel.member, assessment: sel.assessment }) : [],
+      ...(sel ? strengthsAndGaps({ member: sel.member, verifiedSkills, assessment: sel.assessment, heldKeys, roleTitle: sel.role.title })
+        : { strengths: [], gaps: [] }),
       recommendations: sel
         ? recommendationsOf({ role: sel.role, member: sel.member, path: sel.path, progress: sel.progress, verifiedSkills,
           assessment: sel.assessment, interview: { available: interviewsOk, roleEntry: sel.roleEntry } })

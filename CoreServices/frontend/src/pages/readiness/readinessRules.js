@@ -41,7 +41,10 @@ export const detailText = (key, component) => {
   const d = component?.details || {};
   if (component?.status === 'unavailable') return d.note || '';
   if (key === 'proof') {
-    if (d.source === 'role_assessment') return `from role assessment, ${shortDate(d.assessedAt)}`;
+    if (d.source === 'role_assessment') {
+      // The note (e.g. "assessment taken 3 Dec, before your latest profile change") is shown only; the score is unchanged.
+      return d.note ? `from role assessment — ${d.note}` : `from role assessment, ${shortDate(d.assessedAt)}`;
+    }
     if (d.source === 'verified_skills') return `${d.verified} of ${d.required} required skills verified by a quiz`;
     return d.required ? `none of the ${d.required} required skills verified yet` : '';
   }

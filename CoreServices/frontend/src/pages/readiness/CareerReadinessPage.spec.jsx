@@ -11,9 +11,11 @@ vi.mock('recharts', async (importOriginal) => {
 });
 vi.mock('../../components/Navbar.jsx', () => ({ default: () => <nav data-testid="navbar" /> }));
 vi.mock('../../services/readinessService.js', () => ({ readinessService: { getReadiness: vi.fn() } }));
+vi.mock('../../services/profileService.js', () => ({ profileService: { addSkill: vi.fn() } }));
 
 const { readinessService } = await import('../../services/readinessService.js');
 const { default: CareerReadinessPage } = await import('./CareerReadinessPage.jsx');
+const { profileService } = await import('../../services/profileService.js');
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
@@ -207,5 +209,29 @@ describe('Career Readiness — page', () => {
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     await waitFor(() => expect(readinessService.getReadiness.mock.calls.length).toBe(calls + 1));
     expect(screen.queryByTestId('state-loading')).toBeNull(); // background refresh: no loading screen
+  });
+
+  test('a gap for a removed skill shows its note; "Add to my skills" adds it on click and refreshes', async () => {
+    const gap = { skill: 'Docker', source: 'missing', note: 'not in your profile, but you scored Strong (3/3) in the Web Developer assessment',
+      action: { label: 'Add to my skills', skill: 'Docker' } };
+    readinessService.getReadiness.mockResolvedValue(payload(WEB, { gaps: [gap] }));
+    profileService.addSkill.mockResolvedValue({ added: true, skill: 'Docker' });
+    renderPage();
+    const item = await screen.findByTestId('gap');
+    expect(within(item).getByTestId('gap-note').textContent).toBe(gap.note);
+    expect(profileService.addSkill).not.toHaveBeenCalled();
+    const calls = readinessService.getReadiness.mock.calls.length;
+    fireEvent.click(within(item).getByRole('button', { name: 'Add Docker to my skills' }));
+    await waitFor(() => expect(readinessService.getReadiness.mock.calls.length).toBe(calls + 1));
+    expect(profileService.addSkill).toHaveBeenCalledWith('Docker');
+  });
+
+  test('proof detail shows the "before your latest profile change" note (score unchanged)', async () => {
+    readinessService.getReadiness.mockResolvedValue(payload(WEB, { components: { ...webComponents,
+      proof: measured(64, { source: 'role_assessment', assessedAt: '2026-12-03T10:00:00Z', note: 'assessment taken 3 Dec, before your latest profile change' }) } }));
+    renderPage();
+    const proof = await screen.findByTestId('component-proof');
+    expect(proof.textContent).toContain('from role assessment — assessment taken 3 Dec, before your latest profile change');
+    expect(proof.textContent).toContain('64%');
   });
 });
