@@ -58,10 +58,14 @@ export const getSystemHealth = async (req, res) => {
   const aiServiceUrl = process.env.AI_SERVICE_URL || process.env.CV_SERVICE_URL || 'http://localhost:8000';
 
   // Run all checks concurrently
-  const [aiPing, userCount, profileCount] = await Promise.all([
+  const interviewServiceUrl = process.env.INTERVIEW_SERVICE_URL || 'http://127.0.0.1:8100';
+  const gatewayUrl = process.env.API_GATEWAY_URL || 'http://localhost:8080';
+  const [aiPing, userCount, profileCount, interviewPing, gatewayPing] = await Promise.all([
     pingService(`${aiServiceUrl}/health`),
     User.countDocuments().catch(() => null),
     Profile.countDocuments().catch(() => null),
+    pingService(`${interviewServiceUrl}/health`),
+    pingService(`${gatewayUrl}/health`),
   ]);
 
   // ── MongoDB ─────────────────────────────────────────────────────────────────
@@ -97,6 +101,20 @@ export const getSystemHealth = async (req, res) => {
       description: 'CV Parsing · NLP Extraction',
       modules: ['cvParsing'],
       url: aiServiceUrl,
+    },
+    interviewService: {
+      name: 'Interview Service',
+      ...interviewPing,
+      description: 'AI mock interviews (Module 8)',
+      modules: ['mockInterview'],
+      url: interviewServiceUrl,
+    },
+    apiGateway: {
+      name: 'API Gateway',
+      ...gatewayPing,
+      description: 'Routing · rate limits · request IDs',
+      modules: ['gateway'],
+      url: gatewayUrl,
     },
     mongodb: {
       name: 'MongoDB',

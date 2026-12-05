@@ -14,6 +14,7 @@ import {
   Shield,
   Clock,
   AlertTriangle,
+  Cpu,
 } from 'lucide-react';
 
 const navItems = [
@@ -42,6 +43,11 @@ const navItems = [
     to: '/admin/config',
     icon: Settings,
     soon: true,
+  },
+  {
+    label: 'AI Usage',
+    to: '/admin/ai-usage',
+    icon: Cpu,
   },
   {
     label: 'Professions & Skills',

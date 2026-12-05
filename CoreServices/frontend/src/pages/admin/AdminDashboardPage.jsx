@@ -13,6 +13,9 @@ import {
   ArrowRight,
   AlertCircle,
   AlertTriangle,
+  FilePlus2,
+  Mic,
+  ShieldCheck,
 } from 'lucide-react';
 
 const MODULE_LABELS = {
@@ -35,7 +38,8 @@ function StatCard({ icon: Icon, label, value, color, sub }) {
       </div>
       <div>
         <p className="text-2xl font-bold text-slate-800">
-          {value === 'not_available' ? '—' : value ?? '—'}
+          {value === 'unavailable' ? <span className="text-base font-semibold text-amber-700" data-testid="tile-unavailable">Unavailable</span>
+            : value === 'not_available' ? '—' : value ?? '—'}
         </p>
         <p className="text-sm text-slate-500 mt-0.5">{label}</p>
         {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
@@ -222,6 +226,27 @@ export default function AdminDashboardPage() {
             label="GitHub Connected"
             value={summary?.githubConnected}
             color="bg-slate-700"
+          />
+          {/* FR12.1: generated CVs (Module 4), mock interviews (Module 8), skill quizzes (Module 7) */}
+          <StatCard
+            icon={FilePlus2}
+            label="CVs Generated"
+            value={summary?.cvsGenerated}
+            color="bg-sky-600"
+          />
+          <StatCard
+            icon={Mic}
+            label="Interviews Conducted"
+            value={summary?.interviewsConducted}
+            color="bg-rose-600"
+            sub={typeof summary?.interviewsTotal === 'number' ? `completed · ${summary.interviewsTotal} started` : undefined}
+          />
+          <StatCard
+            icon={ShieldCheck}
+            label="Quizzes Passed"
+            value={summary?.quizzesPassed}
+            color="bg-teal-600"
+            sub={typeof summary?.quizzesTaken === 'number' ? `of ${summary.quizzesTaken} skill quizzes taken` : undefined}
           />
         </div>
       )}

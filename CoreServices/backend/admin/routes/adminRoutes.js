@@ -7,6 +7,7 @@ import { getDashboardMetrics, getDashboardSummary } from '../controllers/adminDa
 import { listUsers, getUserById, updateUser, toggleUserStatus, updateUserRole, deleteUser, unlockUser,
   listPendingDeletions, retryPendingDeletions } from '../controllers/adminUserController.js';
 import { getSystemHealth, getSystemStatus, getAdminLogs } from '../controllers/adminSystemController.js';
+import { getAiUsage } from '../controllers/adminAiUsageController.js';
 import {
   listErrorLogs, getErrorLog, acknowledgeErrorLog, listSecurityEvents, getLogSummary,
 } from '../controllers/adminLogController.js';
@@ -45,6 +46,8 @@ router.delete('/users/:id', adminAuthMiddleware, deleteUser);
 
 // ─── System Health & Monitoring ───────────────────────────────────────────────
 router.get('/system/health', adminAuthMiddleware, getSystemHealth);
+// Module 10: AI usage per key profile (read-only; never a key)
+router.get('/ai-usage', adminAuthMiddleware, getAiUsage);
 router.get('/system/status', adminAuthMiddleware, getSystemStatus);
 router.get('/system/logs', adminAuthMiddleware, getAdminLogs);
 

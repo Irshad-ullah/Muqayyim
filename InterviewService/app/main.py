@@ -16,6 +16,7 @@ from app.config.settings import settings
 from app.middleware.auth import register_auth_error_handler
 from app.routes.health import router as health_router
 from app.routes.internal import router as internal_router
+from app.routes.internal_admin import router as internal_admin_router
 from app.routes.internal_logs import router as internal_logs_router
 from app.routes.interview import router as interview_router
 from app.services.error_logger import is_db_connection_error, log_error, set_request_context
@@ -89,6 +90,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(health_router)
 app.include_router(interview_router)
 app.include_router(internal_router)  # X-Internal-Key; blocked at the gateway
+app.include_router(internal_admin_router)  # /internal/stats, /internal/llm for the Core admin panel (X-Internal-Key)
 app.include_router(internal_logs_router)  # /internal/logs for the Core admin log view (X-Internal-Key)
 
 

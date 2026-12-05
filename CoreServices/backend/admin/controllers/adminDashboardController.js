@@ -22,7 +22,8 @@ export const getDashboardMetrics = async (req, res) => {
 // @access  Admin
 export const getDashboardSummary = async (req, res) => {
   try {
-    const metrics = await metricsAggregator.aggregate(['users', 'cv', 'cvGenerator']);
+    const metrics = await metricsAggregator.aggregate(['users', 'cv', 'cvGenerator', 'interviews', 'quizzes']);
+    const available = (m) => m && !m.error;
 
     return res.json({
       success: true,
@@ -43,8 +44,15 @@ export const getDashboardSummary = async (req, res) => {
         // Module 4 — CV Generator
         cvsGenerated: metrics.cvGenerator?.totalGenerated ?? 0,
 
+        // Module 7 — skill verification (graded full quizzes; passed = skill verified)
+        quizzesTaken: available(metrics.quizzes) ? metrics.quizzes.taken : 'unavailable',
+        quizzesPassed: available(metrics.quizzes) ? metrics.quizzes.passed : 'unavailable',
+
+        // Module 8 — mock interviews (InterviewService; 'unavailable' when it is down — the page still loads)
+        interviewsConducted: available(metrics.interviews) ? metrics.interviews.completed : 'unavailable',
+        interviewsTotal: available(metrics.interviews) ? metrics.interviews.total : 'unavailable',
+
         // Future modules — graceful defaults (not hardcoded fake data)
-        interviewsConducted: 'not_available',
         learningProgress: 'not_available',
         careerMatches: 'not_available',
       },

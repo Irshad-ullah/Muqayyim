@@ -55,6 +55,9 @@ async def status():
     if db is not None:
         data["today"] = await limits.today(db)
         data["today_by_profile"] = {p: await limits.today(db, profile=p) for p in key_profiles.profiles()}
+        # Admin AI usage page (Module 10): this minute per key profile, and user-quota refusals since the Karachi day began.
+        data["minute_by_profile"] = {p: await limits.this_minute(db, profile=p) for p in key_profiles.profiles()}
+        data["user_quota_hits_today"] = await usage.quota_hits_today(db)
     return {"success": True, "data": data}
 
 

@@ -51,3 +51,11 @@ async def summary(db, days: int = 7, now: Optional[datetime] = None) -> list:
     ]
     return [{"feature": r.pop("_id"), **r, "mean_latency_ms": round(r["mean_latency_ms"] or 0)}
             async for r in db[USAGE].aggregate(pipeline)]
+
+
+async def quota_hits_today(db, now: Optional[datetime] = None) -> int:
+    """Calls refused by the per-user daily quota since the Asia/Karachi day began (admin AI usage page)."""
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(timezone.utc) + timedelta(hours=5)
+    day_start = datetime(local.year, local.month, local.day, tzinfo=timezone.utc) - timedelta(hours=5)
+    return await db[USAGE].count_documents({"status": "quota_exceeded", "at": {"$gte": day_start}})

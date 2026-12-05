@@ -35,6 +35,8 @@ export const adminService = {
   // ── Users ──────────────────────────────────────────────────────────────────
   getUsers: (params) => adminAPI.get('/users', { params }).then((r) => r.data),
   getUserById: (id) => adminAPI.get(`/users/${id}`).then((r) => r.data),
+  // Module 10: AI usage per key profile (never a key)
+  getAiUsage: (days = 7) => adminAPI.get('/ai-usage', { params: { days } }).then((r) => r.data.data),
   updateUser: (id, data) => adminAPI.put(`/users/${id}`, data).then((r) => r.data),
   toggleUserStatus: (id, isActive) =>
     adminAPI.patch(`/users/${id}/status`, { isActive }).then((r) => r.data),

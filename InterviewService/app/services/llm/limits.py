@@ -159,6 +159,13 @@ async def adjust_tokens(db, taken: Taken, actual_tokens: int) -> None:
             await db[LIMITS].update_one({"_id": _id}, {"$inc": {"tokens": actual_tokens - amount}})
 
 
+async def this_minute(db, now: Optional[datetime] = None, profile: str = DEFAULT) -> dict:
+    """Requests counted in the current UTC minute for a key profile (admin AI usage page)."""
+    now = now or datetime.now(timezone.utc)
+    doc = await db[LIMITS].find_one({"_id": f"{limit_prefix(profile)}rpm:{now.strftime('%Y%m%dT%H%M')}"}) or {}
+    return {"requests": int(doc.get("count", 0)), "limit": effective(settings.LLM_RPM)}
+
+
 async def today(db, now: Optional[datetime] = None, profile: str = DEFAULT) -> dict:
     now = now or datetime.now(timezone.utc)
     doc = await db[LIMITS].find_one({"_id": f"{limit_prefix(profile)}rpd:{pacific_day(now)}"}) or {}

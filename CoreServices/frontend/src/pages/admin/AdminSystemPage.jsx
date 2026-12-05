@@ -329,6 +329,24 @@ export default function AdminSystemPage() {
             <MetricRow label="Endpoint" value={services?.aiService?.url || '—'} />
           </ServiceCard>
 
+          {/* InterviewService (Module 8) and the API Gateway — same format as the AI Service */}
+          {[['interviewService', 'Interview Service', 'AI mock interviews (Module 8)'],
+            ['apiGateway', 'API Gateway', 'Routing · rate limits · request IDs']].map(([key, name, description]) => (
+              <ServiceCard
+                key={key}
+                name={name}
+                description={description}
+                status={services?.[key]?.status || 'unknown'}
+                modules={services?.[key]?.modules || []}
+                responseTimeMs={services?.[key]?.responseTimeMs}
+                error={services?.[key]?.error}
+                icon={Activity}
+              >
+                {services?.[key]?.statusCode && <MetricRow label="HTTP status" value={services[key].statusCode} />}
+                <MetricRow label="Endpoint" value={services?.[key]?.url || '—'} />
+              </ServiceCard>
+            ))}
+
           {/* MongoDB */}
           <ServiceCard
             name="MongoDB"

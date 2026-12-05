@@ -1660,3 +1660,24 @@ async def test_the_daily_interview_limit_message_gives_the_reset_time(env, monke
         await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
     limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
     assert limited.json()["message"] == "You have used today's 3 mock interviews. The limit resets at 12:00 AM Pakistan time."
+
+
+# ── Module 10 admin panel: internal stats and LLM status / usage (X-Internal-Key; never a key value) ────────────
+async def test_admin_interview_stats_and_llm_status_need_the_key_and_never_expose_a_key(env, monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY_INTERVIEW", "secret-test-key-value-123")
+    for status_ in ("completed", "completed", "abandoned", "in_progress"):
+        await env.db.interview_sessions.insert_one({"userId": USER, "status": status_})
+    key = {"X-Internal-Key": settings.INTERNAL_API_KEY}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        assert (await c.get("/internal/stats/interviews")).status_code == 401
+        assert (await c.get("/internal/llm/status")).status_code == 401
+        stats = (await c.get("/internal/stats/interviews", headers=key)).json()["data"]
+        status_res = await c.get("/internal/llm/status", headers=key)
+        usage_res = await c.get("/internal/llm/usage", headers=key)
+    assert stats == {"total": 4, "completed": 2, "inProgress": 1, "abandoned": 1, "expired": 0}
+    data = status_res.json()["data"]
+    assert "secret-test-key-value-123" not in status_res.text and "secret" not in status_res.text
+    assert set(data["today_by_profile"]) == {"interview"} and set(data["minute_by_profile"]) == {"interview"}
+    assert data["minute_by_profile"]["interview"]["limit"] >= 1 and data["user_quota_hits_today"] == 0
+    assert data["limits"]["daily_limits_enabled"] is True and data["limits"]["user_daily_quota"] == settings.INTERVIEW_USER_DAILY_QUOTA
+    assert usage_res.status_code == 200 and isinstance(usage_res.json()["data"], list)
