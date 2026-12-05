@@ -1575,9 +1575,18 @@ backend change (every field needed was already returned).
 - **Live tests (`llm_live`, real Gemini, interview key, dedicated test user, `interview_db_test`):** run several times
   during development; several runs failed with provider overload (503) and timeouts, not with test assertions. The
   per-run counts and the latest result were not recorded.
+  - 2026-12-04 (reported by the developer): the `llm_live` interview tests **passed** in several runs — end-to-end runs
+    took 6–22 Gemini calls and 16–127 s; the varied answer-type set scored **21/21 correct twice**; the other runs
+    failed only on Gemini 503 / timeouts, never on an assertion.
 - **Manual checks:** real text and video interviews in the browser (Chrome) during development; individual results not
   recorded except one: a video interview on 2026-12-04 recomputed from the stored numbers gave Confidence 60 from 3
   answered questions (per question 59 / 53 / 68) and an overall total of 27, matching the report.
+  - Browser checks in Edge, 2026-12-04 (reported by the developer), **all passed**: text interview end to end; rephrase
+    on request; follow-ups grounded in the answers; video mode with the spoken interviewer and a live transcript;
+    self-view drag / minimise; camera light off after leaving the room.
+  - Browser checks in Edge, 2026-12-05 (reported by the developer), **all passed**: scaffold question after "I don't
+    know"; visual metrics react to looking away (attention on screen dropped, tip shown); Confidence breakdown
+    (Delivery / Presence / Language, based on N answered questions) shown on the report.
 - **Problems found by testing, with their fixes:** naive datetimes shown 5 hours old in Karachi (Motor `tz_aware`, the
   timezone spec); attention always 0 % (gaze rule and fragile baseline replaced by per-blendshape change from a
   calibrated median); an unmapped `LLM_UNAVAILABLE`, an uncapped retry wait and no client timeout caused an endless
