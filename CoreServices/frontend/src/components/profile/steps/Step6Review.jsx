@@ -156,7 +156,7 @@ export default function Step6Review({ profile }) {
           <p className="text-sm text-slate-600">
             Parsed CV data imported on{" "}
             {profile.cvData.uploadDate
-              ? new Date(profile.cvData.uploadDate).toLocaleDateString()
+              ? new Date(profile.cvData.uploadDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Karachi' })
               : "Unknown date"}
             .
           </p>

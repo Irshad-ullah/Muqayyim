@@ -3,7 +3,7 @@ MongoDB Models and Schemas
 """
 
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 from bson import ObjectId
 
@@ -96,7 +96,7 @@ class CVParsedDataModel(BaseModel):
     user_id:        str
     file_name:      str
     file_path:      Optional[str] = None
-    upload_date:    datetime      = Field(default_factory=datetime.utcnow)
+    upload_date:    datetime      = Field(default_factory=lambda: datetime.now(timezone.utc))
     parsed_data:    ParsedDataModel
     verified_data:  Optional[ParsedDataModel] = None
     parsing_status: str = PARSED

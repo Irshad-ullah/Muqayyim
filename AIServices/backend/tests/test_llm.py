@@ -446,3 +446,79 @@ async def test_status_usage_and_user_data_routes(http, db, monkeypatch):
         assert (await c.delete("/internal/llm/user-data", headers={"X-Internal-Key": "k-llm"})).status_code == 400
         deleted = await c.delete("/internal/llm/user-data", headers={"X-Internal-Key": "k-llm", "X-User-Id": "u1"})
         assert deleted.json()["data"] == {"cache_entries_deleted": 1}
+
+
+# ── audit 2026-12-05 batch 3: LLM robustness (H5) and day boundaries (M1) ─────────────────────────────────────
+async def test_gemini_unreadable_200_is_a_retryable_provider_error_never_a_500():
+    for body in (b"<html>not json</html>", b'"just a string"'):
+        provider = gemini_with(lambda request, b=body: httpx.Response(200, content=b))
+        with pytest.raises(ProviderError) as err:
+            await provider.generate(LLMRequest(system="S", prompt="P", max_output_tokens=10, json_output=True), 5)
+        assert err.value.status == 502 and err.value.retryable is True
+
+
+async def test_llm_failures_are_logged_with_codes_and_check_names_only(db, monkeypatch):
+    from app.services import error_logger
+    logged = []
+    monkeypatch.setattr(error_logger, "log_error", lambda **kw: logged.append(kw))
+    client, fake, _ = make(db, ProviderError(503, retryable=True), ProviderError(503, retryable=True), ProviderError(503, retryable=True))
+    with pytest.raises(LLMUnavailable):
+        await client.generate_text("cv_assist", "echo", user_id="u-secret", values=values("my private text"))
+    [entry] = logged
+    assert entry["module"] == "llm" and entry["error_type"] == "LLM_UNAVAILABLE" and entry["stack"] == ""
+    assert entry["message"].startswith("LLM call failed: feature=cv_assist prompt=echo@v3 code=LLM_UNAVAILABLE providerStatus=503 attempts=3")
+    assert "my private text" not in str(entry) and "u-secret" not in str(entry) and "Improve this text" not in str(entry)
+
+
+async def test_the_fallback_model_is_tried_once_after_503_or_timeout_and_is_off_by_default(db, monkeypatch):
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 0)
+    assert settings.LLM_FALLBACK_MODEL == "" or isinstance(settings.LLM_FALLBACK_MODEL, str)
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODEL", "")
+    assert llm_client.build_fallback() is None  # empty by default → no fallback
+    client, fake, _ = make(db, ProviderTimeout())
+    fallback = FakeProvider(["from the fallback"], model="fallback-model")
+    client.fallbacks = {"default": fallback}
+    result = await client.generate_text("cv_assist", "echo", user_id="u1", values=values("a"))
+    assert result.text == "from the fallback" and len(fallback.requests) == 1 and result.attempts == 2
+    # Both fail → the error is raised and the fallback was tried only once.
+    client2, _, _ = make(db, ProviderError(503, retryable=True))
+    bad_fallback = FakeProvider([ProviderError(503, retryable=True), "never used"])
+    client2.fallbacks = {"default": bad_fallback}
+    with pytest.raises(LLMUnavailable):
+        await client2.generate_text("cv_assist", "echo", user_id="u2", values=values("b"))
+    assert len(bad_fallback.requests) == 1
+    # A non-retryable answer (e.g. invalid output) never uses the fallback.
+    client3, _, _ = make(db, "not json")
+    unused = FakeProvider(["{}"])
+    client3.fallbacks = {"default": unused}
+    with pytest.raises(LLMInvalidOutput):
+        await client3.generate_json("cv_assist", "shape", Shape, user_id="u3", values=values("c"))
+    assert unused.requests == []
+
+
+async def test_per_user_quota_uses_the_karachi_day_and_the_key_counter_the_pacific_day(db):
+    now = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)  # Karachi: 6 Dec 01:00 · Pacific: 5 Dec 12:00
+    await limits.acquire(db, "ref1", 10, now)
+    ids = {d["_id"] async for d in db[limits.LIMITS].find({}, {"_id": 1})}
+    assert "user:ref1:2026-12-06" in ids and "rpd:2026-12-05" in ids
+    assert limits.karachi_day(now) == "2026-12-06" and limits.pacific_day(now) == "2026-12-05"
+    assert limits.seconds_to_karachi_midnight(now) == 23 * 3600  # next 00:00 PKT = 19:00 UTC on 6 Dec
+
+
+async def test_limit_messages_give_the_reset_time_in_pakistan_time(db, monkeypatch):
+    winter = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
+    summer = datetime(2026, 7, 5, 6, 0, tzinfo=timezone.utc)
+    assert limits.pacific_reset_in_pakistan(winter) == "1:00 PM"  # 08:00 UTC (PST)
+    assert limits.pacific_reset_in_pakistan(summer) == "12:00 PM"  # 07:00 UTC (PDT)
+    monkeypatch.setattr(settings, "LLM_USER_DAILY_QUOTA", 1)
+    await limits.acquire(db, "ref2", 10, winter)
+    with pytest.raises(LLMQuotaExceeded) as user_limit:
+        await limits.acquire(db, "ref2", 10, winter)
+    assert user_limit.value.safe_message == "You have used today's AI assistance limit. It resets at 12:00 AM Pakistan time."
+    assert user_limit.value.retry_after == limits.seconds_to_karachi_midnight(winter)
+    monkeypatch.setattr(settings, "LLM_USER_DAILY_QUOTA", 1000)
+    monkeypatch.setattr(settings, "LLM_RPD", 2)  # effective 1, already used by ref2
+    with pytest.raises(LLMRateLimited) as key_limit:
+        await limits.acquire(db, "ref3", 10, winter)
+    assert key_limit.value.safe_message == ("AI assistance has reached today's limit for the whole service. "
+                                            "It resets at 1:00 PM Pakistan time.")

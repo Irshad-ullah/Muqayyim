@@ -57,7 +57,7 @@ async def _set_record_status(user_id: str, status_value: str, file_name: str | N
     update = {"$set": {"parsing_status": status_value}}
     if file_name:
         update["$set"]["file_name"] = file_name
-        update["$setOnInsert"] = {"parsed_data": EMPTY_PARSED_DATA, "upload_date": datetime.utcnow()}
+        update["$setOnInsert"] = {"parsed_data": EMPTY_PARSED_DATA, "upload_date": datetime.now(timezone.utc)}
     try:
         await db["cv_parsed_data"].update_one({"user_id": user_id}, update, upsert=bool(file_name))
     except Exception as exc:  # status bookkeeping must not break the request

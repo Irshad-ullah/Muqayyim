@@ -1636,3 +1636,27 @@ async def test_account_deletion_removes_interviews_and_user_linked_llm_records_o
     assert await db.llm_cache.count_documents({"user_ref": other}) == 1 and await db.llm_usage.count_documents({"user_ref": other}) == 1
     assert await db.llm_limits.count_documents({"_id": {"$regex": f"^user:{other}:"}}) == 1
     assert await db.llm_limits.count_documents({"_id": "rpd:2026-12-05"}) == 1
+
+
+# ── audit 2026-12-05 M1: per-user limits on the Asia/Karachi day, per-key counters on the Pacific day ─────────────
+async def test_user_quota_is_on_the_karachi_day_and_messages_give_pakistan_reset_times(env, monkeypatch):
+    from app.services.llm import errors as llm_err, limits
+    now = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)  # Karachi 6 Dec · Pacific 5 Dec
+    await limits.acquire(env.db, "refA", 10, now)
+    ids = {d["_id"] async for d in env.db.llm_limits.find({}, {"_id": 1})}
+    assert "user:refA:2026-12-06" in ids and "rpd:2026-12-05" in ids
+    monkeypatch.setattr(settings, "INTERVIEW_USER_DAILY_QUOTA", 1)
+    with pytest.raises(llm_err.LLMQuotaExceeded) as err:
+        await limits.acquire(env.db, "refA", 10, now)
+    assert err.value.safe_message == "You have used today's AI assistance limit. It resets at 12:00 AM Pakistan time."
+    assert err.value.retry_after == limits.seconds_to_karachi_midnight(now)
+    assert limits.pacific_reset_in_pakistan(now) == "1:00 PM"
+
+
+async def test_the_daily_interview_limit_message_gives_the_reset_time(env, monkeypatch):
+    monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", True)
+    for _ in range(3):
+        s = await new_interview(env, role=CLOUD)
+        await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
+    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    assert limited.json()["message"] == "You have used today's 3 mock interviews. The limit resets at 12:00 AM Pakistan time."

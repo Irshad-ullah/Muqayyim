@@ -21,7 +21,8 @@ database = None
 async def connect_to_mongo():
     """Connect to MongoDB"""
     global db_client, database
-    db_client = AsyncIOMotorClient(MONGODB_URL)
+    # tz_aware (audit H6): datetimes read back are UTC-aware, so every API returns times with an offset (+00:00).
+    db_client = AsyncIOMotorClient(MONGODB_URL, tz_aware=True)
     database = db_client[DATABASE_NAME]
     
     # Create indexes (first real round-trip: fails here if MongoDB is down)

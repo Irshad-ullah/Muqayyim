@@ -11,14 +11,14 @@ export const SCORE_CARDS = [
 ];
 
 const MESSAGES = {
-  INTERVIEW_DAILY_LIMIT: "You have used today's mock interviews. Try again tomorrow.",
+  INTERVIEW_DAILY_LIMIT: "You have used today's mock interviews. The limit resets at 12:00 AM Pakistan time.",
   INTERVIEW_IN_PROGRESS: 'You already have an interview in progress. Resume it or end it first.',
   INTERVIEW_GENERATION_FAILED: 'We could not prepare your interview questions right now. Please try again; this try was not counted.',
   INTERVIEW_EVALUATION_FAILED: "We couldn't evaluate this answer right now.",
   INTERVIEW_KEY_MISSING: 'Mock interviews are not available right now. Please try again later.',
   LLM_DISABLED: 'Mock interviews are not available right now. Please try again later.',
   LLM_RATE_LIMITED: 'Mock interviews are busy right now. Please try again in a minute.',
-  LLM_QUOTA_EXCEEDED: "You have used today's AI limit. It resets at midnight (US Pacific time).",
+  LLM_QUOTA_EXCEEDED: "You have used today's AI limit. It resets at 12:00 AM Pakistan time.",
   LLM_TIMEOUT: 'The AI took too long to respond. Please try again.',
   INTERVIEW_EXPIRED: 'This interview expired (it was open for more than 2 hours).',
   INTERVIEW_NOT_FOUND: 'This interview was not found.',

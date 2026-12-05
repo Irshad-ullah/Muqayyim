@@ -36,7 +36,7 @@ class LLMRateLimited(LLMError):
 
 class LLMQuotaExceeded(LLMError):
     status, code = 429, "LLM_QUOTA_EXCEEDED"
-    message = "You have used today's AI assistance limit. It resets at midnight (US Pacific time)."
+    message = "You have used today's AI assistance limit. It resets at 12:00 AM Pakistan time."
 
 
 class LLMInvalidOutput(LLMError):

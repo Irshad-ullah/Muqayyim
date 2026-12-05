@@ -150,7 +150,7 @@ describe('Role Assessment tab', () => {
     [{ status: 403, code: 'ROLE_NOT_SELECTED' }, /Select this career on Career Matches first/],
     [{ status: 502, code: 'ROLE_TOO_FEW_QUESTIONS' }, /not enough questions|could not prepare enough questions.*not counted/],
     [{ status: 503, code: 'EMBEDDINGS_PENDING', retryAfterSeconds: 20 }, /Your skills are still being processed\. Please try again in 20 seconds\./],
-    [{ status: 429, code: 'QUIZ_DAILY_LIMIT', message: "You have used today's 2 role assessments for Frontend Developer. Try again tomorrow." },
+    [{ status: 429, code: 'QUIZ_DAILY_LIMIT', message: "You have used today's 2 role assessments for Frontend Developer. The limit resets at 12:00 AM Pakistan time." },
       /used today's 2 role assessments/],
   ])('start error %o → a clear message', async (err, message) => {
     const user = userEvent.setup();
@@ -272,6 +272,13 @@ describe('verified badges and links', () => {
     render(<MemoryRouter><Step6Review profile={profile} /></MemoryRouter>);
     const skills = screen.getAllByTestId('profile-skill');
     expect(skills.map((s) => s.textContent)).toEqual(['ReactVerified · Advanced', 'Python']);
+  });
+
+  test('the CV import date is shown in Pakistan time (an AIServices UTC time with an offset, audit H6)', () => {
+    const profile = { personalInfo: {}, skills: { manual: [], cv: [], extracted: [] }, experience: [], education: [], projects: {},
+      certifications: [], cvData: { uploadDate: '2026-12-04T20:30:00+00:00' } }; // 5 Dec, 01:30 in Pakistan
+    render(<MemoryRouter><Step6Review profile={profile} /></MemoryRouter>);
+    expect(screen.getByText(/Parsed CV data imported on/).textContent).toContain('imported on 5 Dec 2026');
   });
 
   test('a completed learning-path module links to its skill quiz', async () => {

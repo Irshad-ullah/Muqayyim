@@ -71,7 +71,7 @@ const AI_ERRORS = {
     'We could not create your quiz right now. Please try again in a moment; this try was not counted.'],
   QUIZ_GRADING_FAILED: [502, 'QUIZ_GRADING_FAILED', 'We could not grade your written answers right now.'],
   LLM_RATE_LIMITED: [429, 'QUIZ_BUSY', 'Skill quizzes are busy right now. Please try again in a minute.'],
-  LLM_QUOTA_EXCEEDED: [429, 'AI_DAILY_LIMIT', "You have used today's AI limit. It resets at midnight (US Pacific time)."],
+  LLM_QUOTA_EXCEEDED: [429, 'AI_DAILY_LIMIT', "You have used today's AI limit. It resets at 12:00 AM Pakistan time."],
   VALIDATION_ERROR: [422, 'SKILL_NOT_QUIZZABLE', 'A quiz cannot be made for this skill.'],
 };
 
@@ -470,7 +470,7 @@ const createRoleQuiz = async (req, res, body) => {
   const count = await countsToday(userId);
   if (count(key, 'role') >= DAILY_LIMITS.role) {
     return res.status(429).json({ success: false, code: 'QUIZ_DAILY_LIMIT',
-      message: `You have used today's ${DAILY_LIMITS.role} role assessments for ${roleTitle}. Try again tomorrow.` });
+      message: `You have used today's ${DAILY_LIMITS.role} role assessments for ${roleTitle}. The limit resets at 12:00 AM Pakistan time.` });
   }
   const skills = selectRoleSkills(member);
   if (!skills.length) {
@@ -568,7 +568,7 @@ export const createQuiz = guarded('Could not start the quiz', withConsent(async 
   if (count(key, body.mode) >= DAILY_LIMITS[body.mode]) {
     const word = body.mode === 'full' ? 'full quizzes' : 'practice quizzes';
     return res.status(429).json({ success: false, code: 'QUIZ_DAILY_LIMIT',
-      message: `You have used today's ${DAILY_LIMITS[body.mode]} ${word} for ${owned.name}. Try again tomorrow.` });
+      message: `You have used today's ${DAILY_LIMITS[body.mode]} ${word} for ${owned.name}. The limit resets at 12:00 AM Pakistan time.` });
   }
 
   let weak;

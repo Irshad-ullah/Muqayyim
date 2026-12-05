@@ -233,6 +233,7 @@ describe('POST /quizzes', () => {
     const limited = await start({ skill: 'React', mode: 'full' });
     expect(limited.status).toBe(429);
     expect(limited.body.code).toBe('QUIZ_DAILY_LIMIT');
+    expect(limited.body.message).toMatch(/The limit resets at 12:00 AM Pakistan time\.$/); // Asia/Karachi day (audit M1)
     expect(callsTo('assemble')).toHaveLength(3);
     const graded = await QuizAttempt.findOne({ status: 'graded' });
     for (let i = 0; i < 5; i += 1) {

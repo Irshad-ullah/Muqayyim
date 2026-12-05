@@ -122,7 +122,7 @@ describe('review step', () => {
 
 describe('limits and outages leave the text untouched', () => {
   test.each([
-    ['LLM_QUOTA_EXCEEDED', 429, 'AI daily limit reached, try again tomorrow. Your text was not changed.'],
+    ['LLM_QUOTA_EXCEEDED', 429, 'AI daily limit reached; it resets at 12:00 AM Pakistan time. Your text was not changed.'],
     ['LLM_RATE_LIMITED', 429, 'AI is busy, try again in a minute. Your text was not changed.'],
     ['LLM_UNAVAILABLE', 503, 'AI is unavailable. Your text was not changed.'],
     ['LLM_TIMEOUT', 504, 'AI is unavailable. Your text was not changed.'],

@@ -119,7 +119,9 @@ class Settings(BaseSettings):
     # Off unless enabled AND (for a real provider) a key is set; features then degrade gracefully.
     LLM_ENABLED: bool = os.getenv("LLM_ENABLED", "false").lower() == "true"
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "gemini")  # gemini | fake
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")  # or gemini-3.8-flash
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
+    # Optional second model, tried ONCE after a timeout / 503 of the primary (empty = off), as in InterviewService.
+    LLM_FALLBACK_MODEL: str = os.getenv("LLM_FALLBACK_MODEL", "")  # or gemini-3.8-flash
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")
     # Module 7: a separate key (own Google project → own provider limits) for the assessment features
     # (app/services/llm/key_profiles.py). No fallback to LLM_API_KEY when it is missing.

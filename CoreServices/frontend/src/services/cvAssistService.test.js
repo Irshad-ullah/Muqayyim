@@ -17,7 +17,7 @@ test('the request carries the section, the action, allowed entry fields and the 
 });
 
 test('limit and outage messages are the agreed wording', () => {
-  assert.equal(assistErrorView({ code: 'LLM_QUOTA_EXCEEDED' }).message, 'AI daily limit reached, try again tomorrow.');
+  assert.equal(assistErrorView({ code: 'LLM_QUOTA_EXCEEDED' }).message, 'AI daily limit reached; it resets at 12:00 AM Pakistan time.');
   assert.equal(assistErrorView({ code: 'LLM_RATE_LIMITED' }).message, 'AI is busy, try again in a minute.');
   for (const code of ['LLM_UNAVAILABLE', 'LLM_TIMEOUT', 'LLM_DISABLED', 'LLM_INVALID_OUTPUT', undefined]) {
     assert.equal(assistErrorView({ code }).message, 'AI is unavailable.', String(code));

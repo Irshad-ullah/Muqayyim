@@ -308,7 +308,7 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
         today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": {"$gte": karachi_day_start(now())}})
         if today >= cfg.MAX_INTERVIEWS_PER_DAY:
             raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
-                                 f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. Try again tomorrow.")
+                                 f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. The limit resets at 12:00 AM Pakistan time.")
     role = await allowed_role(user_id, role_id)  # nothing sent to the AI for a career that is not selected
     avoid: List[str] = []
     async for d in db[SESSIONS].find({"userId": user_id, "roleId": role_id}, {"questions.text": 1}).sort("createdAt", -1):
