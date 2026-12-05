@@ -27,6 +27,28 @@ export const flushInterviewDeletes = async () => {
   while (pending.size) await Promise.allSettled([...pending]);
 };
 
+// ── Interview summary (Module 9 readiness dashboard) ─────────────────────────
+// { completed, lastCompletedAt, latest, trend, byRole[], history[] } → { ok: true, data } or { ok: false } when
+// InterviewService is unreachable, slow (5 s) or answers an error. Logs the status only.
+const summaryClient = axios.create({ timeout: 5000 });
+
+export const getInterviewSummary = async (userId, req) => {
+  try {
+    const { data } = await summaryClient.get(
+      `${baseURL()}/internal/users/${encodeURIComponent(String(userId))}/interview-summary`,
+      { headers: { 'X-Internal-Key': process.env.INTERNAL_API_KEY || '',
+        ...(req?.requestId ? { 'X-Request-Id': req.requestId } : {}) } },
+    );
+    if (!data?.success || !data.data) throw new Error('unexpected body');
+    return { ok: true, data: data.data };
+  } catch (error) {
+    logError({ level: 'warning', module: 'internal-client',
+      errorType: error.response ? `INTERVIEW_HTTP_${error.response.status}` : error.code || 'INTERVIEW_UNAVAILABLE',
+      message: `InterviewService interview summary failed: ${error.response?.status || error.code || 'unreachable'}`, req });
+    return { ok: false };
+  }
+};
+
 // ── Error-log endpoints (Module 10 admin log view; Module 8 Phase 6) ──────────
 // InterviewService keeps its own error_logs (service "interview"); same contract as AIServices' /internal/logs.
 // Each returns { ok: true, data } or { ok: false } when InterviewService is unreachable.

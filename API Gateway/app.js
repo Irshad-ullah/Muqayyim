@@ -220,7 +220,8 @@ export function createApp(config = loadConfig(), { errorReporter } = {}) {
   app.use('/api/ai', coreProxy);              // 12 — AI consent and CV assist (Core → AIServices)
   app.use('/api/learning-paths', coreProxy);  // Module 6 — Learning paths (Core → AIServices)
   app.use('/api/skill-verification', coreProxy); // Module 7 — Skill verification quizzes (Core → AIServices)
-  app.use('/api/cv', aiProxy);                // Module 2 — CV Parsing (AIServices)
+  app.use('/api/readiness', coreProxy);       // Module 9 — Career readiness (Core → AIServices, InterviewService)
+  app.use('/api/cv', aiProxy);               // Module 2 — CV Parsing (AIServices)
   app.use('/api/embeddings', aiProxy);        // Module 2 FE-4/FE-5 — skill embeddings (AIServices)
   app.use('/api/interview', interviewProxy);  // Module 8 — Mock interview (InterviewService)
   app.use('/api/admin', coreProxy);           // Module 10 — Admin Panel
@@ -239,7 +240,8 @@ export function createApp(config = loadConfig(), { errorReporter } = {}) {
         '/api/ai/*':      AUTH_SERVICE_URL,
         '/api/learning-paths/*': AUTH_SERVICE_URL,
         '/api/skill-verification/*': AUTH_SERVICE_URL,
-        '/api/cv/*':      CV_SERVICE_URL,
+        '/api/readiness': AUTH_SERVICE_URL,
+        '/api/cv/*':     CV_SERVICE_URL,
         '/api/embeddings/*': CV_SERVICE_URL,
         '/api/interview/*': INTERVIEW_SERVICE_URL,
         '/api/admin/*':   AUTH_SERVICE_URL,
@@ -252,7 +254,7 @@ export function createApp(config = loadConfig(), { errorReporter } = {}) {
     res.json({
       message: 'MUQAYYIM API Gateway',
       version: '1.0.0',
-      endpoints: ['/api/auth', '/api/profile', '/api/generated-cvs', '/api/career-matches', '/api/ai', '/api/learning-paths', '/api/skill-verification', '/api/cv', '/api/embeddings', '/api/interview', '/api/admin', '/health'],
+      endpoints: ['/api/auth', '/api/profile', '/api/generated-cvs', '/api/career-matches', '/api/ai', '/api/learning-paths', '/api/skill-verification', '/api/readiness', '/api/cv','/api/embeddings', '/api/interview', '/api/admin', '/health'],
     });
   });
 

@@ -212,6 +212,26 @@ Paths: Interview = `InterviewService/tests/`.
 | Gateway: `/api/interview/*` → InterviewService, 120 s for session POSTs, `/internal/*` blocked, 502 when down | GW `interviewRoute.test.js` (4) | integration | pass |
 | Live: end-to-end conversational interview and answer-type accuracy with the real interview key (opt-in, test user, `interview_db_test`) | Interview `test_interview_live.py` (`-m llm_live`) | integration (real API) | 2026-12-04: **pass** in several runs (end-to-end 6–22 Gemini calls, 16–127 s; answer-type set 21/21 correct twice); other runs failed only on Gemini 503 / timeouts, not assertions — see TEST_LOG |
 
+## Module 9 — Career Readiness Dashboard (FR11.1–FR11.9; Part 2: backend)
+
+Paths: Core = `CoreServices/tests/`, Interview = `InterviewService/tests/`, GW = `API Gateway/tests/`.
+
+| Requirement | Tests | Type | Status |
+|---|---|---|---|
+| FR11.1 — readiness score per selected career: proof .40 + match .20 + interview .25 + learning .15, rounded; levels at 80 / 60 / 40; closest career; missing parts 0 `not_started` | Core `readiness.test.js` (`readiness formula and levels`, `components`); `readinessApi.test.js::three selected careers: …`, `::missing parts are 0 not_started; …` | unit + integration | pass |
+| FR11.1 — proof source: latest role assessment over verified skills; share of required skills verified (any-of options count, optional skills do not) | Core `readiness.test.js::proof: the role assessment wins …`, `::proof: share of required skills verified …`; `readinessApi.test.js::?roleId= picks a selected career: …` | unit + integration | pass |
+| FR11.2 — strengths (verified with level, held unverified, role-assessment strong) and gaps (missing required, role-assessment gap / partial), deduplicated | Core `readiness.test.js` (`strengths and gaps`); `readinessApi.test.js::three selected careers: …` | unit + integration | pass |
+| FR11.3 — top 5 career matches with match % and a selected flag; match from the list, else from the detail | Core `readiness.test.js::match: from the list, else from the detail; …`; `readinessApi.test.js::three selected careers: …`, `::?roleId= …`, `::no selected careers …` | unit + integration | pass |
+| FR11.4 — learning progress: path completed / total, pending modules (max 5); no path → `not_needed` at match ≥ 90 | Core `readiness.test.js::learning: …`; `readinessApi.test.js::three selected careers: …`, `::?roleId= …` | unit + integration | pass |
+| FR11.5 — interview scores and trends: per role mean of the last 3 (that role only), latest categories, last 20 history oldest first | Interview `test_interview.py::test_summary_by_role_averages_the_last_3_of_that_role_only`, `::test_summary_history_is_the_last_20_oldest_first`; Core `readiness.test.js::interview: …`; `readinessApi.test.js::three selected careers: …` | unit + integration | pass |
+| FR11.6 — recommendations: rule order (learn, continue path, verify, role assessment, interview / weakest category < 50), max 2 per skill rule, max 5; existing frontend routes; "select a career" when none selected | Core `readiness.test.js` (`recommendations`, 4); `readinessApi.test.js::three selected careers: …`, `::?roleId= …`, `::no selected careers …` | unit + integration | pass |
+| FR11.7 — latest saved activity: computed on every request from current data (no cache in Core); widget refresh in the UI | Core `readinessApi.test.js` (latest of two role assessments used) | integration | backend pass; UI not built (Part 3) |
+| FR11.8 — navigation | — | — | not built (Part 3, frontend) |
+| FR11.9 — errors per widget: AIServices down → readiness `null`, matches section unavailable; InterviewService down → interview 0 `unavailable` with a note, readiness still computed; a career no longer matched → `null` with a note; one failure never fails the response | Core `readiness.test.js::match or proof unavailable → …`; `readinessApi.test.js::AIServices down …`, `::InterviewService down …`, `::a selected career that is no longer in the matches …` | unit + integration | pass |
+| **privacy** — auth required; the user only from the JWT (X-User-Id / own summary path); another user's paths, assessments, verified skills and interviews never used | Core `readinessApi.test.js::auth is required`, `::three selected careers: …` (calls checked), `::missing parts are 0 not_started; another user's results are never used` | integration | pass |
+| Performance — match details at most 3 at a time; 3 careers on stub services: 97 ms | Core `readiness.test.js::mapLimit …`; `readinessApi.test.js::three selected careers: …` | unit + integration | pass |
+| Gateway: `/api/readiness` → Core with the token and query, long AI timeout for `GET` only, `/health` entry | GW `readinessRoute.test.js` (4) | integration | pass |
+
 ## Module 10 — admin
 
 | Requirement | Tests | Type | Status |

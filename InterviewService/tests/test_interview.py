@@ -958,6 +958,49 @@ async def test_internal_routes_need_the_key_and_report_the_summary(env):
         assert deleted.json()["data"] == {"deleted": 2}
 
 
+def _done(user, role_id, title, total, minutes, **cats):
+    """A completed interview document (Module 9 summary tests insert these directly)."""
+    overall = {"technical": total, "communication": total, "problemSolving": total, "confidence": None, "total": total}
+    return {"userId": user, "status": "completed", "roleId": role_id, "roleTitle": title,
+            "completedAt": datetime(2026, 12, 1, tzinfo=timezone.utc) + timedelta(minutes=minutes),
+            "overall": {**overall, **cats}}
+
+
+async def test_summary_by_role_averages_the_last_3_of_that_role_only(env):
+    db = env.db
+    await db.interview_sessions.insert_many([
+        _done(USER, "esco:web", "Web Developer", 10, 1), _done(USER, "esco:web", "Web Developer", 40, 2),
+        _done(USER, "esco:web", "Web Developer", 50, 3), _done(USER, "esco:web", "Web Developer", 61, 4, technical=70),
+        _done(USER, "onet:data", "Data Analyst", 90, 5),
+        {"userId": USER, "status": "completed", "domain": "Legacy", "completedAt": datetime(2026, 11, 1, tzinfo=timezone.utc),
+         "overall": {"total": 5}},  # no roleId: counted, never in byRole
+        {**_done(USER, "esco:web", "Web Developer", 99, 6), "status": "abandoned"},  # not completed
+        _done(OTHER, "esco:web", "Web Developer", 100, 7),  # another user
+    ])
+    data = await sessions.summary_for(db, USER)
+    assert data["completed"] == 6 and data["latest"]["roleId"] == "onet:data"  # existing fields kept
+    assert data["trend"] == [10, 40, 50, 61, 90]
+    by = {r["roleId"]: r for r in data["byRole"]}
+    assert set(by) == {"esco:web", "onet:data"}
+    web = by["esco:web"]
+    assert web["completed"] == 4 and web["roleTitle"] == "Web Developer"
+    assert web["avgLast3Total"] == 50.3  # (40 + 50 + 61) / 3: the oldest (10) is not among the last 3
+    assert web["latest"] == {"technical": 70, "communication": 61, "problemSolving": 61, "confidence": None, "total": 61}
+    assert web["lastCompletedAt"] == datetime(2026, 12, 1, 0, 4, tzinfo=timezone.utc)
+    assert by["onet:data"]["avgLast3Total"] == 90 and by["onet:data"]["completed"] == 1
+
+
+async def test_summary_history_is_the_last_20_oldest_first(env):
+    await env.db.interview_sessions.insert_many([_done(USER, "esco:web", "Web Developer", i, i) for i in range(25)])
+    data = await sessions.summary_for(env.db, USER)
+    history = data["history"]
+    assert len(history) == 20 and [h["total"] for h in history] == list(range(5, 25))
+    assert set(history[0]) == {"completedAt", "roleId", "roleTitle", "technical", "communication", "problemSolving",
+                               "confidence", "total"}
+    empty = await sessions.summary_for(env.db, OTHER)
+    assert empty["byRole"] == [] and empty["history"] == [] and empty["latest"] is None
+
+
 # ── session isolation, repeats, prompting penalty, prompt rules ───────────────
 async def test_another_sessions_notes_and_questions_never_reach_the_prompt_as_context(env):
     first = await new_interview(env)

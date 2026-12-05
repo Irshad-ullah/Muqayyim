@@ -71,6 +71,8 @@ export const pathOf = (req) => (req.originalUrl || req.url || '').split('?')[0];
 
 // Module 7: POST /api/skill-verification/quizzes (build) and POST /api/skill-verification/quizzes/:id/submit (grade).
 // Module 8: POST /api/interview/sessions and everything below it (interview turns call the LLM).
-export const isLongAiRequest = (req) => req.method === 'POST'
+// Module 9: GET /api/readiness (Core waits for AIServices' career matches, which can be slow to compute).
+export const isLongAiRequest = (req) => (req.method === 'POST'
   && (/^\/api\/skill-verification\/quizzes(\/[^/]+\/submit)?\/?$/.test(pathOf(req))
-    || /^\/api\/interview\/sessions(\/.*)?$/.test(pathOf(req)));
+    || /^\/api\/interview\/sessions(\/.*)?$/.test(pathOf(req))))
+  || (req.method === 'GET' && /^\/api\/readiness\/?$/.test(pathOf(req)));
