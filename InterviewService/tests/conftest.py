@@ -45,3 +45,14 @@ def fresh_auth_cache():
     clear_auth_state_cache()
     yield
     clear_auth_state_cache()
+
+
+@pytest.fixture(autouse=True)
+def interview_limits_on_by_default(monkeypatch):
+    """Every test starts with the daily limits ON (the production default), whatever the developer's local .env says
+    (INTERVIEW_LIMITS_ENABLED=false / AI_LIMITS_ENABLED=false are development switches). Tests about the flags set them."""
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "AI_LIMITS_ENABLED", True)
+    monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", True)
+    yield

@@ -985,7 +985,7 @@ async def test_internal_routes_need_the_key_and_report_the_summary(env):
 def _done(user, role_id, title, total, minutes, **cats):
     """A completed interview document (Module 9 summary tests insert these directly)."""
     overall = {"technical": total, "communication": total, "problemSolving": total, "confidence": None, "total": total}
-    return {"userId": user, "status": "completed", "roleId": role_id, "roleTitle": title,
+    return {"userId": user, "status": "completed", "roleId": role_id, "roleTitle": title, "difficulty": "medium", "mode": "text",
             "completedAt": datetime(2026, 12, 1, tzinfo=timezone.utc) + timedelta(minutes=minutes),
             "overall": {**overall, **cats}}
 
@@ -1019,8 +1019,11 @@ async def test_summary_history_is_the_last_20_oldest_first(env):
     data = await sessions.summary_for(env.db, USER)
     history = data["history"]
     assert len(history) == 20 and [h["total"] for h in history] == list(range(5, 25))
-    assert set(history[0]) == {"completedAt", "roleId", "roleTitle", "technical", "communication", "problemSolving",
-                               "confidence", "total"}
+    assert set(history[0]) == {"sessionId", "completedAt", "roleId", "roleTitle", "difficulty", "mode", "technical",
+                               "communication", "problemSolving", "confidence", "total"}
+    newest = await env.db.interview_sessions.find_one({"overall.total": 24})
+    assert history[-1]["sessionId"] == str(newest["_id"]) and history[-1]["difficulty"] == "medium"
+    assert history[-1]["mode"] == "text"
     empty = await sessions.summary_for(env.db, OTHER)
     assert empty["byRole"] == [] and empty["history"] == [] and empty["latest"] is None
 

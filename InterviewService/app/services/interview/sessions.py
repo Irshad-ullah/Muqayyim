@@ -896,7 +896,8 @@ async def abandon(db, user_id: str, session_id: str) -> dict:
 async def summary_for(db, user_id: str) -> dict:
     await expire_stale(db, user_id)
     completed = [d async for d in db[SESSIONS].find({"userId": user_id, "status": "completed"},
-                                                    {"overall": 1, "completedAt": 1, "roleId": 1, "roleTitle": 1, "domain": 1})
+                                                    {"overall": 1, "completedAt": 1, "roleId": 1, "roleTitle": 1, "domain": 1,
+                                                     "difficulty": 1, "mode": 1})
                  .sort("completedAt", -1)]
     latest = completed[0] if completed else None
     return {
@@ -905,7 +906,8 @@ async def summary_for(db, user_id: str) -> dict:
         "latest": ({**_role(latest), **(latest.get("overall") or {})} if latest else None),
         "trend": [d["overall"]["total"] for d in reversed(completed[:5]) if d.get("overall")],
         "byRole": _by_role(completed),
-        "history": [{"completedAt": _aware(d["completedAt"]), **_role(d), **_categories(d)}
+        "history": [{"sessionId": str(d["_id"]), "completedAt": _aware(d["completedAt"]), **_role(d),
+                     "difficulty": d.get("difficulty"), "mode": d.get("mode"), **_categories(d)}
                     for d in reversed(completed[:SUMMARY_HISTORY])],
     }
 
