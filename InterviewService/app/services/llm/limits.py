@@ -6,7 +6,7 @@ LLM rate limits and the per-user quota (12), shared by every process through ai_
   rpm:<minute>        requests in this UTC minute   ≤ floor(LLM_RPM × LLM_LIMIT_FRACTION)
   tpm:<minute>        tokens in this UTC minute      ≤ floor(LLM_TPM × LLM_LIMIT_FRACTION)
   rpd:<pacific day>   requests today                 ≤ floor(LLM_RPD × LLM_LIMIT_FRACTION)
-  user:<ref>:<karachi day>  one user's calls today   ≤ INTERVIEW_USER_DAILY_QUOTA
+  user:<ref>:<karachi day>  one user's calls today   ≤ user_daily_quota() = interviews per day × 92
 
 Module 7: the rpm / tpm / rpd counters are kept per API key profile (key_profiles.py) with the same limit values;
 the default profile keeps the ids above, another profile prefixes them ("assessment:rpd:<day>"). The per-user
@@ -117,6 +117,20 @@ async def _take(db, _id: str, field: str, amount: int, limit: int, expires_at: d
         return result.modified_count == 1
 
 
+async def user_daily_quota() -> int:
+    """Module 10 batch 3: the per-user daily AI quota follows the "interviews per day" admin setting (Core, cached
+    ~60 s; the default 3 when Core is unreachable or the value is invalid) × the worst case of one interview (92)."""
+    from app.config.interview import worst_case_llm_calls
+    from app.services import admin_settings
+
+    values = await admin_settings.get_settings()
+    return values[admin_settings.MAX_PER_DAY] * worst_case_llm_calls()
+
+
+def user_counter_id(user_ref: str, now: datetime) -> str:
+    return f"user:{user_ref}:{karachi_day(now)}"
+
+
 async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optional[datetime] = None,
                   profile: str = DEFAULT) -> Taken:
     """Take one request (and the estimated tokens) from every limit, or raise LLMQuotaExceeded /
@@ -130,7 +144,7 @@ async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optio
     day_expiry, minute_expiry = now + timedelta(days=2), now + timedelta(minutes=2)
     checks = []
     if user_ref:
-        checks.append((f"user:{user_ref}:{karachi_day(now)}", "count", 1, settings.INTERVIEW_USER_DAILY_QUOTA, day_expiry,
+        checks.append((user_counter_id(user_ref, now), "count", 1, await user_daily_quota(), day_expiry,
                        LLMQuotaExceeded(USER_RESET_TEXT, retry_after=seconds_to_karachi_midnight(now))))
     if settings.INTERVIEW_LIMITS_ENABLED:  # off (development, or AI_LIMITS_ENABLED=false): no local per-key daily counter
         checks.append((f"{prefix}rpd:{day}", "count", 1, effective(settings.LLM_RPD), day_expiry, LLMRateLimited(

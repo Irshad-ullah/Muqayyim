@@ -17,10 +17,8 @@ import {
   listProfessions, createProfession, updateProfession, deleteProfession,
   listSkills, createSkill, updateSkill, deleteSkill,
 } from '../controllers/adminProfessionController.js';
-import {
-  listDomains, createDomain, updateDomain, deleteDomain,
-  listQuestions, createQuestion, updateQuestion, deleteQuestion,
-} from '../controllers/adminInterviewController.js';
+import { interviewOverview, listInterviewSessions, getInterviewSession, endInterviewSession, resetInterviewLimit }
+  from '../controllers/adminInterviewSessionsController.js';
 
 const router = express.Router();
 
@@ -108,15 +106,13 @@ router.post('/skills', adminAuthMiddleware, createSkill);
 router.put('/skills/:id', adminAuthMiddleware, updateSkill);
 router.delete('/skills/:id', adminAuthMiddleware, deleteSkill);
 
-// ─── Interview Domains & Question Bank ───────────────────────────────────────
-router.get('/interview-domains', adminAuthMiddleware, listDomains);
-router.post('/interview-domains', adminAuthMiddleware, createDomain);
-router.put('/interview-domains/:id', adminAuthMiddleware, updateDomain);
-router.delete('/interview-domains/:id', adminAuthMiddleware, deleteDomain);
-
-router.get('/questions', adminAuthMiddleware, listQuestions);
-router.post('/questions', adminAuthMiddleware, createQuestion);
-router.put('/questions/:id', adminAuthMiddleware, updateQuestion);
-router.delete('/questions/:id', adminAuthMiddleware, deleteQuestion);
+// ─── Mock interviews (Module 10 batch 3; data from InterviewService) ──────────
+// The old interview-domain / question-bank routes were removed: interview domains are the user's selected careers
+// and questions are AI-generated (FR12.6). Their MongoDB collections, if any, were left as they are (not dropped).
+router.get('/interviews/overview', adminAuthMiddleware, interviewOverview);
+router.get('/interviews', adminAuthMiddleware, listInterviewSessions);
+router.get('/interviews/:id', adminAuthMiddleware, getInterviewSession);
+router.post('/interviews/:id/end', adminAuthMiddleware, endInterviewSession);
+router.post('/users/:id/interview-limit/reset', adminAuthMiddleware, resetInterviewLimit);
 
 export default router;

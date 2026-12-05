@@ -54,10 +54,9 @@ const navItems = [
     icon: Briefcase,
   },
   {
-    label: 'Interview Bank',
+    label: 'Interviews',
     to: '/admin/interviews',
     icon: BookOpen,
-    soon: true,
   },
 ];
 

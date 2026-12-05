@@ -147,11 +147,13 @@ Datetimes are stored and returned timezone-aware (UTC). Deleting an account remo
 ## 8. Limits and busy handling
 
 - **Daily limits** (`INTERVIEW_LIMITS_ENABLED`, **on by default**):
-  - 3 interviews per Asia/Karachi day. A failed creation is not counted.
-  - Per-user daily AI quota `INTERVIEW_USER_DAILY_QUOTA` = 3 × the worst case of one interview (Asia/Karachi day;
+  - 3 interviews per Asia/Karachi day (admin Configuration page, 1–10). A failed creation is not counted. An admin can
+    reset one user's limit for today on the admin Interviews page (Module 10 batch 3).
+  - Per-user daily AI quota = interviews per day × the worst case of one interview (Module 10 batch 3: follows the
+    setting; no longer the `INTERVIEW_USER_DAILY_QUOTA` variable, which is ignored with a warning) (Asia/Karachi day;
     the per-key counters keep the US Pacific day of Google's reset — messages give reset times in Pakistan time).
   - Worst case = 1 plan + 7 × (1 main + 5 follow-ups + 2 rephrases + 1 offer + 1 clarification + 2 candidate
-    questions) + 6 next-question calls + 1 report = **92** calls, so the quota is **276**.
+    questions) + 6 next-question calls + 1 report = **92** calls, so the quota is **276** with the default 3 a day.
   - Always on, whatever the flag: one interview in progress, and the global per-minute/per-day limiter of the key.
 - **Turn budget**: one turn request gives the LLM at most `TURN_LLM_BUDGET_S` (40 s), retries included.
 - **Answer saved first**: the answer is stored (`evalStatus: pending`) before the LLM call, so a failure never loses

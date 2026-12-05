@@ -19,7 +19,7 @@ InterviewService carries a copy of the AIServices LLM client (`InterviewService/
 | `client.py` | named checks of CV assist, learning paths and quizzes | the same plus interview checks (`category_counts`, `followup_not_grounded`, `reply_too_long`, …) and their corrective hints | interview-only validation rules |
 | `client.py` | several key profiles (default, `assessment`); a fallback per profile (`fallbacks`) | one profile (`interview`); one `fallback`; a missing key is `INTERVIEW_KEY_MISSING` even for the default profile | InterviewService has its own single Gemini key |
 | `key_profiles.py` | `LLM_API_KEY`, `GEMINI_API_KEY_ASSESSMENT` | `GEMINI_API_KEY_INTERVIEW` only | separate keys and quotas per service |
-| `limits.py` | quota `LLM_USER_DAILY_QUOTA`, flag `AI_LIMITS_ENABLED` | quota `INTERVIEW_USER_DAILY_QUOTA` (276), flag `INTERVIEW_LIMITS_ENABLED` (alias `AI_LIMITS_ENABLED`) | per-service settings |
+| `limits.py` | quota `LLM_USER_DAILY_QUOTA`, flag `AI_LIMITS_ENABLED` | quota = interviews per day × 92 (`limits.user_daily_quota`, 276 by default; Module 10 batch 3), flag `INTERVIEW_LIMITS_ENABLED` (alias `AI_LIMITS_ENABLED`) | per-service settings |
 | `text_checks.py` | — | interview text checks | interview-only |
 | prompts | AIServices prompts | interview prompts | different features |
 

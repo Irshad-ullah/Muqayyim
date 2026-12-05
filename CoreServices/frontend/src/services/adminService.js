@@ -37,6 +37,12 @@ export const adminService = {
   getUserById: (id) => adminAPI.get(`/users/${id}`).then((r) => r.data),
   // Module 10: AI usage per key profile (never a key)
   getAiUsage: (days = 7) => adminAPI.get('/ai-usage', { params: { days } }).then((r) => r.data.data),
+  // Module 10 batch 3: Interviews page (data from InterviewService through Core)
+  getInterviewOverview: () => adminAPI.get('/interviews/overview').then((r) => r.data.data),
+  getInterviewSessions: (params) => adminAPI.get('/interviews', { params }).then((r) => r.data.data),
+  getInterviewSession: (id) => adminAPI.get(`/interviews/${id}`).then((r) => r.data.data),
+  endInterviewSession: (id) => adminAPI.post(`/interviews/${id}/end`).then((r) => r.data.data),
+  resetInterviewLimit: (userId) => adminAPI.post(`/users/${userId}/interview-limit/reset`).then((r) => r.data.data),
   // Module 10 batch 2: Configuration page
   getSettings: () => adminAPI.get('/settings').then((r) => r.data.data),
   saveSettings: (changes, expectedVersion) => adminAPI.put('/settings', { changes, expectedVersion }).then((r) => r.data.data),

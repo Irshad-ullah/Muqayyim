@@ -1783,3 +1783,30 @@ uncommitted) — **PASS**.
 - **Not done (listed):** the per-user interview AI quota (276 = 3 × 92 calls) still uses the code constant, not the
   configured interviews per day.
 
+## Module 10 batch 3 — admin Interviews page (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module10-admin-complete`, commit "feat(admin): module 10 batch 3 - interview
+sessions admin" (on top of `b4ad91f`) · test run `2026-12-05T215307-b4ad91f` (all suites, with the batch 3 changes
+uncommitted) — **PASS**.
+
+- **What changed:** the nav item "Interview Bank" (soon) became an "Interviews" page: overview, filtered and paginated
+  sessions list, read-only session detail (AdminLog on every view), end a stuck interview (abandoned, no score) and
+  reset a user's daily interview limit and interview AI quota for today (both confirmed, AdminLog). Data comes from
+  new InterviewService internal routes, called only through Core admin routes.
+- **Old question bank:** the Core interview-domain / question-bank routes, controller and models were removed (nothing
+  else used them); their MongoDB collections, if any exist, were left as they are (not dropped). FR12.6 correction
+  added to `docs/audit/srs_sds_corrections.md` (item 9).
+- **Batch 2 follow-up:** the per-user interview AI quota is now interviews per day × 92 (276 with the default), with
+  the same fallback to the defaults; `INTERVIEW_USER_DAILY_QUOTA` is no longer read (startup warning if set).
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 439 (36 suites); Gateway 101 (13 suites); frontend 380 (69 node + 311 Vitest).
+  `npm run build` passed.
+- **New test files:** Core `tests/adminInterviews.test.js`; FE `pages/admin/AdminInterviewsPage.spec.jsx`. Tests added
+  to Interview `test_interview.py` (listed in TEST_CATALOG, Module 10).
+- **Problems found by testing, with their fixes:**
+  - A reset at the same instant as an interview's creation still counted that interview (`$gte`); the count now starts
+    strictly after the reset time.
+  - The stored interview report carried its prompt reference; the admin detail leaves it out.
+  - Test fixtures that set the removed quota variable now set the quota function instead.
+- **Manual checks:** not recorded.
+

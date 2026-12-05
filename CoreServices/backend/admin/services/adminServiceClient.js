@@ -18,6 +18,24 @@ const get = async (url, params) => {
   }
 };
 
+// Module 10 batch 3: InterviewService admin routes. Unlike get(), keeps the service's own status and code (404, 409,
+// 422) so the admin sees why an action was refused; { ok: false, status: 0 } when the service cannot be reached.
+const call = async (method, url, params) => {
+  try {
+    const res = await client.request({ method, url, params, headers: headers(), validateStatus: () => true });
+    if (res.status === 200 && res.data?.success) return { ok: true, status: 200, data: res.data.data };
+    return { ok: false, status: res.status, code: res.data?.code, message: res.data?.message };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+};
+export const interviewAdminOverview = () => call('get', `${interviewUrl()}/internal/admin/interviews/overview`);
+export const interviewAdminList = (params) => call('get', `${interviewUrl()}/internal/admin/interviews`, params);
+export const interviewAdminDetail = (id) => call('get', `${interviewUrl()}/internal/admin/interviews/${encodeURIComponent(id)}`);
+export const interviewAdminEnd = (id) => call('post', `${interviewUrl()}/internal/admin/interviews/${encodeURIComponent(id)}/end`);
+export const interviewAdminResetLimit = (userId) =>
+  call('post', `${interviewUrl()}/internal/admin/users/${encodeURIComponent(userId)}/interview-limit/reset`);
+
 export const interviewStats = () => get(`${interviewUrl()}/internal/stats/interviews`);
 export const aiLlmStatus = () => get(`${aiUrl()}/internal/llm/status`);
 export const aiLlmUsage = (days = 7) => get(`${aiUrl()}/internal/llm/usage`, { days });

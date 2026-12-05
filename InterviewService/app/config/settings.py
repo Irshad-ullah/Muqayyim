@@ -14,6 +14,8 @@ load_dotenv()
 
 from app.config.interview import MAX_INTERVIEWS_PER_DAY, worst_case_llm_calls  # noqa: E402 — no imports of its own
 
+# The per-user daily AI quota for interview calls = interviews per day (admin setting, default MAX_INTERVIEWS_PER_DAY)
+# × the worst case of one interview (92 calls): llm/limits.user_daily_quota(). This is the value with the defaults.
 DEFAULT_USER_DAILY_QUOTA = MAX_INTERVIEWS_PER_DAY * worst_case_llm_calls()  # 3 × 92 = 276
 
 
@@ -65,9 +67,9 @@ class Settings(BaseSettings):
     LLM_RPD: int = int(os.getenv("LLM_RPD", "100"))
     LLM_LIMIT_FRACTION: float = float(os.getenv("LLM_LIMIT_FRACTION", "0.8"))
     LLM_CACHE_TTL_DAYS: int = int(os.getenv("LLM_CACHE_TTL_DAYS", "7"))
-    # Per-user daily LLM calls for mock interviews (Pacific day, like AIServices) = MAX_INTERVIEWS_PER_DAY (3) × the
-    # worst case of one interview (config/interview.worst_case_llm_calls() = 92) → 276; a test keeps them in step.
-    INTERVIEW_USER_DAILY_QUOTA: int = int(os.getenv("INTERVIEW_USER_DAILY_QUOTA", str(DEFAULT_USER_DAILY_QUOTA)))
+    # Per-user daily LLM calls for mock interviews (Asia/Karachi day): no longer a variable (Module 10 batch 3) — it
+    # follows the "interviews per day" admin setting × 92 (llm/limits.user_daily_quota). An old
+    # INTERVIEW_USER_DAILY_QUOTA line in .env is ignored (startup warning).
     # Module 8: the daily limits (MAX_INTERVIEWS_PER_DAY per Asia/Karachi day and the per-user daily AI quota). On by
     # default (Phase 6); the one-in-progress rule and the per-minute / per-key limiter always apply.
     # INTERVIEW_LIMITS_ENABLED=false (development) also skips the local per-key DAILY counter (rpd); per-minute pacing

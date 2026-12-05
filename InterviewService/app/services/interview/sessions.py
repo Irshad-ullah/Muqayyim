@@ -106,6 +106,20 @@ def now() -> datetime:  # tests pin the clock
 async def ensure_indexes(db) -> None:
     await db[SESSIONS].create_index([("userId", ASCENDING), ("createdAt", DESCENDING)])
     await db[SESSIONS].create_index([("userId", ASCENDING), ("status", ASCENDING)])
+    await db[SESSIONS].create_index([("createdAt", DESCENDING)])  # admin sessions list (Module 10 batch 3)
+    await db[LIMIT_RESETS].create_index("expiresAt", expireAfterSeconds=0)
+
+
+# Module 10 batch 3: an admin reset of a user's daily interview limit for today — interviews created before resetAt
+# no longer count toward today's limit. One document per user and Asia/Karachi day; removed after 2 days (TTL).
+LIMIT_RESETS = "interview_limit_resets"
+
+
+async def day_count_filter(db, user_id: str, at: datetime) -> dict:
+    """The createdAt filter of today's interview count: since the Karachi midnight, or after an admin reset today."""
+    start = karachi_day_start(at)
+    reset = await db[LIMIT_RESETS].find_one({"userId": user_id, "dayStart": start}, {"resetAt": 1})
+    return {"$gt": _aware(reset["resetAt"])} if reset else {"$gte": start}
 
 
 def karachi_day_start(at: datetime) -> datetime:
@@ -312,7 +326,7 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
         raise InterviewError(409, "INTERVIEW_IN_PROGRESS", "You already have an interview in progress. Finish or abandon it first.",
                              data={"id": str(running["_id"])})
     if settings.INTERVIEW_LIMITS_ENABLED:  # the daily limit is off for now (testing)
-        today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": {"$gte": karachi_day_start(now())}})
+        today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": await day_count_filter(db, user_id, now())})
         if today >= max_per_day:
             raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
                                  f"You have used today's {max_per_day} mock interviews. The limit resets at 12:00 AM Pakistan time.")
@@ -971,4 +985,5 @@ async def delete_account(db, user_id: str) -> dict:
         "llm_cache": await llm_cache.delete_user(db, ref),
         "llm_usage": (await db[USAGE].delete_many({"user_ref": ref})).deleted_count,
         "llm_limits": (await db[LIMITS].delete_many({"_id": {"$regex": f"^user:{ref}:"}})).deleted_count,
+        "limit_resets": (await db[LIMIT_RESETS].delete_many({"userId": user_id})).deleted_count,
     }
