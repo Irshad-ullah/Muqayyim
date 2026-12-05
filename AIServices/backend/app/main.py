@@ -211,6 +211,27 @@ register_auth_error_handler(app)
 register_validation_error_handler(app)
 
 
+# Every HTTPException (CV routes, internal routes, …) in the project's error shape (audit 2026-12-05 M7):
+# { success: false, code, message } — `detail` kept for older clients. AuthError keeps its own handler.
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
+
+HTTP_CODES = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED",
+              409: "CONFLICT", 413: "PAYLOAD_TOO_LARGE", 415: "UNSUPPORTED_MEDIA_TYPE", 422: "VALIDATION_ERROR",
+              429: "RATE_LIMITED", 500: "INTERNAL_ERROR", 502: "BAD_GATEWAY", 503: "SERVICE_UNAVAILABLE", 504: "TIMEOUT"}
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    detail = exc.detail
+    if isinstance(detail, dict):
+        code, message = detail.get("code"), detail.get("message")
+    else:
+        code, message = None, str(detail) if detail is not None else None
+    body = {"success": False, "code": code or HTTP_CODES.get(exc.status_code, f"HTTP_{exc.status_code}"),
+            "message": message or "Request failed", "detail": detail}
+    return JSONResponse(status_code=exc.status_code, content=body, headers=getattr(exc, "headers", None))
+
+
 # Global exception handler: log, then a clean 500 with a reference request ID.
 # Never sends the exception text or a traceback to the client.
 @app.exception_handler(Exception)

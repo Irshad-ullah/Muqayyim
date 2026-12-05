@@ -6,6 +6,38 @@ import { consentView, hasConsent } from './aiController.js';
 import { mergedSkills, syncSkillsIfChanged } from '../services/skillEmbeddingSync.js';
 import { requestEnrichment, requestMore, requestState, requestStructure } from '../services/aiLearningClient.js';
 import { handleServerError } from '../utils/serverError.js';
+import { fetchMatch } from './careerMatchController.js';
+import { roleMember } from '../services/readiness.js';
+import { evaluateRequirements, keyOf as reqKey, requirementContext, requirementsHash } from '../services/requirementStatus.js';
+
+// The career's current requirements (career-match detail member), or null when matching is unavailable.
+const careerMember = async (req, professionId) => {
+  try {
+    const r = await fetchMatch(req, professionId);
+    return r.status === 200 && r.data?.success ? roleMember(r.data.data, professionId) : null;
+  } catch {
+    return null;
+  }
+};
+
+// Audit M2: a module whose requirement is now met by ANOTHER held option (e.g. Angular for "React / Angular / Vue.js")
+// is shown as "Already covered by Angular" (coveredBy) instead of as something to learn. Shared rule: requirementStatus.js.
+const withCoverage = async (req, path, modules) => {
+  if (!modules.some((m) => m.status !== 'completed')) return modules;
+  const [member, profile] = await Promise.all([careerMember(req, path.professionId),
+    Profile.findOne({ userId: req.user.userId }).select('skills verifiedSkills').lean()]);
+  if (!member) return modules;
+  const heldKeys = new Set(mergedSkills(profile).map((s) => reqKey(s.name)));
+  const { required, optional } = evaluateRequirements(member, requirementContext({ heldKeys, verifiedSkills: profile?.verifiedSkills || [] }));
+  const requirements = [...required, ...optional];
+  return modules.map((m) => {
+    if (m.status === 'completed') return m;
+    const skill = reqKey(m.skill);
+    const r = requirements.find((x) => x.key === reqKey(m.requirement) || x.options.some((o) => reqKey(o) === skill));
+    if (!r || r.status === 'missing' || !r.primary || reqKey(r.primary) === skill) return m;
+    return { ...m, coveredBy: r.primary };
+  });
+};
 
 // ─── Learning paths (Module 6, FR8.1–FR8.9) ──────────────────────────────────
 // POST   /api/learning-paths                       { professionId, choices?, preferences? } → the saved path
@@ -168,6 +200,7 @@ export const buildPath = async (req, { professionId, choices, preferences }) => 
   }
   if (structure.status !== 200 || !structure.data?.success) return { error: 'ai', ai: structure };
   const s = structure.data.data;
+  const member = await careerMember(req, professionId); // its requirement set → snapshot.requirementsHash (M2)
   // A module whose skill was already completed in another path (a learning skill) starts as completed.
   const profile = await Profile.findOne({ userId: req.user.userId }).select('skills').lean();
   const learned = new Set((profile?.skills?.learning || []).map((x) => x.toLowerCase()));
@@ -205,7 +238,7 @@ export const buildPath = async (req, { professionId, choices, preferences }) => 
     fields: {
       professionId, title: s.title, source: s.source, sourceVersion: s.source_version || '', matchScore: s.match_score,
       preferences, choices, modules, more: s.more, totalHours, enrichment,
-      snapshot: { skillsHash: s.snapshot.skills_hash, datasetHash: s.snapshot.dataset_hash,
+      snapshot: { skillsHash: s.snapshot.skills_hash, datasetHash: s.snapshot.dataset_hash, requirementsHash: requirementsHash(member),
         scoringMode: s.snapshot.scoring_mode, algorithm: s.snapshot.algorithm },
     },
   };
@@ -250,7 +283,9 @@ export const listPaths = guarded('Could not load your learning paths', async (re
 export const getPath = guarded('Could not load the learning path', async (req, res) => {
   const path = await ownPath(req);
   if (!path) return res.status(404).json({ success: false, code: 'PATH_NOT_FOUND', message: 'Learning path not found.' });
-  return res.json({ success: true, data: view(path) });
+  const data = view(path);
+  data.modules = await withCoverage(req, path, data.modules);
+  return res.json({ success: true, data });
 });
 
 // Completing a module adds its skill to the profile as a learning skill (unless the profile already has it under
@@ -312,7 +347,20 @@ export const getFreshness = guarded('Could not check the learning path', async (
     return res.json({ success: true, data: { available: false, stale: false, profileChanged: false, dataChanged: false } });
   }
   const profileChanged = state.data.data.skills_hash !== path.snapshot?.skillsHash;
-  const dataChanged = state.data.data.dataset_hash !== path.snapshot?.datasetHash;
+  // Audit M2: the path is stale only when ITS career's requirements changed (not when any profession changed).
+  const current = requirementsHash(await careerMember(req, path.professionId)) || null;
+  let dataChanged;
+  if (path.snapshot?.requirementsHash) {
+    dataChanged = Boolean(current) && current !== path.snapshot.requirementsHash;
+  } else {
+    // Older paths (built before requirementsHash): the whole-dataset check; while the data is unchanged since the
+    // path was built, record this career's requirement hash so later checks are per career.
+    dataChanged = state.data.data.dataset_hash !== path.snapshot?.datasetHash;
+    if (!dataChanged && current) {
+      path.set('snapshot.requirementsHash', current);
+      await path.save();
+    }
+  }
   return res.json({ success: true, data: { available: true, stale: profileChanged || dataChanged, profileChanged, dataChanged } });
 });
 

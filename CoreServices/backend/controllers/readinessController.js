@@ -1,7 +1,7 @@
 import LearningPath from '../models/LearningPath.js';
 import Profile from '../models/Profile.js';
 import QuizAttempt from '../models/QuizAttempt.js';
-import { DETAIL_CONCURRENCY, MAX_PENDING_MODULES, MAX_ROLES, TOP_MATCHES } from '../config/readiness.js';
+import { DETAIL_CONCURRENCY, MAX_PENDING_MODULES, MAX_ROLES, TOP_MATCHES, WEIGHTS } from '../config/readiness.js';
 import { fetchMatch, fetchMatches, userRef } from './careerMatchController.js';
 import { progressOf } from './learningPathController.js';
 import { getInterviewSummary } from '../services/interviewClient.js';
@@ -89,7 +89,7 @@ export const getReadiness = async (req, res) => {
       const roleEntry = byRole.get(t.professionId) || null;
       const match = matchComponent({ listEntry, detail, available: matchesOk || d.ok, gone: Boolean(d.gone) });
       const components = {
-        proof: proofComponent({ assessment, member, verifiedKeys, skillsChangedAt }),
+        proof: proofComponent({ assessment, member, verifiedKeys, skillsChangedAt, heldKeys }),
         match,
         interview: interviewComponent({ available: interviewsOk, roleEntry }),
         learning: learningComponent({ path, progress, matchScore: match.score }),
@@ -117,7 +117,7 @@ export const getReadiness = async (req, res) => {
         : { strengths: [], gaps: [] }),
       recommendations: sel
         ? recommendationsOf({ role: sel.role, member: sel.member, path: sel.path, progress: sel.progress, verifiedSkills,
-          assessment: sel.assessment, interview: { available: interviewsOk, roleEntry: sel.roleEntry } })
+          assessment: sel.assessment, interview: { available: interviewsOk, roleEntry: sel.roleEntry }, heldKeys })
         : [SELECT_CAREER],
       topMatches: results.slice(0, TOP_MATCHES).map((r) => ({ professionId: r.profession_id, title: r.title, score: r.score,
         selected: selectedTargets.has(r.profession_id) })),
@@ -127,6 +127,8 @@ export const getReadiness = async (req, res) => {
           role: sel ? sel.roleEntry : null }
         : null,
       sections: { matches: matchesOk ? 'ok' : UNAVAILABLE, interviews: interviewsOk ? 'ok' : UNAVAILABLE },
+      // The weights the score uses (config/readiness.js), so the page shows them instead of a copy (audit L2).
+      weights: Object.fromEntries(Object.entries(WEIGHTS).map(([k, w]) => [k, Math.round(w * 100)])),
     };
     console.info(`[Readiness] user=${userRef(userId)} roles=${ids.length} matches=${data.sections.matches} `
       + `interviews=${data.sections.interviews} ms=${Date.now() - started}`);

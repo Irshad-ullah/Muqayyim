@@ -1707,3 +1707,48 @@ tests, see below).
   - A held skill could be both a strength and a gap (strengths exclude gap skills).
   - Duplicate `ROLE_LABELS` export broke three spec files; Python edit scripts turned `\b` into backspace characters in
     one regex (fixed with exact edits).
+
+## Consistency audit and fixes (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `data/curated-groups-v2`, commits `e956fa4`, `2736e67` (curated data and preview diff),
+`f72e01d` (audit), `d26ca3d` (batch 1), `874c2f7`, `0aac528` (git rules), `5fda4f7`, `3bca3fa` (batch 2), `bf72503`
+(batch 3), `5d12c7d` (batch 4) · test run `2026-12-05T194632-5d12c7d` (all suites, clean tree) — **PASS**.
+
+- **Curated career data v1.1.0:** wider either-or groups (Frontend React / Angular / Vue.js; Full-Stack framework,
+  backend language, database and cloud groups; DevOps cloud; Data Engineer PostgreSQL / MySQL; Backend Kafka /
+  RabbitMQ), Cloud Engineer Amazon EC2 / S3 optional (team decision); built with the existing pipeline (unchanged
+  requirements kept as before), validator OK, evaluation in a dropped sandbox database unchanged (production scoring:
+  old 8 top-3 / top-5 7/7 · 7/7, chef 0 %, new 6 6/6 · 6/6, test CVs 10/10 · 10/10, background check pass); published
+  by the admin. The build sources (`AIServices/data/curated/build/`) are now tracked.
+- **Taxonomy preview diff:** a role now counts as changed when a requirement's options or its required / optional flag
+  change with the same key ("Requirement options changed", "Required ↔ optional changed"); before, the v1.1.0 preview
+  showed 0 changes.
+- **Audit:** `docs/audit/consistency_audit_2026-12-05.md`, 24 findings (2 critical, 6 high, 10 medium, 6 low).
+  - Batch 1 (user-deletion cascade across all services): **C1, C2, H2** fixed.
+  - Batch 2 (one shared requirement rule for readiness, My Skills and learning paths; "Needs practice" follow-up):
+    **H1, H3, H4, M2** fixed.
+  - Batch 3 (AIServices LLM robustness, timezone-aware datetimes, Asia/Karachi day for per-user limits with reset times
+    in Pakistan time): **H5, H6, M1** fixed.
+  - Batch 4 (config, dead code, error formats, docs): **M5, M6, M7, M8, M9, M10, L1, L2, L3, L4, L5** fixed (M10 as a
+    list in `docs/audit/srs_sds_corrections.md` for a manual update; L1 checked, no user impact).
+  - **Left open (need a real behaviour change):** **M3** — role assessments would need the career-data version stored
+    and a "taken before the data changed" note; **M4** — "held" skills come from two stores that can lag after a profile
+    edit (architecture change); **L6** — marking retired careers on the Learning Paths list needs one matching call per
+    path.
+- **Automated tests (this run):** AI 764 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 117
+  passed, 2 deselected; Core 415 (33 suites); Gateway 101 (13 suites); frontend 353 (69 node + 284 Vitest).
+- **New test files:** Core `userDeletion.test.js`, `requirementConsistency.test.js`, `adminSystemHealth.test.js`;
+  AI `test_user_data_deletion.py`, `test_timezones.py`, `test_error_format.py`; FE
+  `components/interview/InterviewHistoryChart.spec.jsx` (earlier in this branch); further tests added to existing files
+  (listed in TEST_CATALOG, section "Consistency audit fixes").
+- **Problems found by testing, with their fixes:**
+  - Five AIServices quota tests failed when the local `.env` set `AI_LIMITS_ENABLED=false` (autouse fixtures now force
+    the limits on in both test suites).
+  - `adminLogs.test.js` failed 4 tests once, only while the Core and AIServices suites ran at the same time against the
+    shared MongoDB; it passed alone, in both orders with the new test, and in every full run since (including this one).
+    Not a product fault; the suites should not be run in parallel.
+  - The Core `models/` folder was hidden by a generic `.gitignore` rule (a new model was nearly left out of a commit);
+    the rule now names the AI model folders only.
+  - Git treated the evaluation CV PDFs as text (line-ending conversion on checkout); `.gitattributes` marks binaries.
+- **Manual checks:** not recorded in this round (the admin published curated v1.1.0 after the preview showed the
+  expected changes).

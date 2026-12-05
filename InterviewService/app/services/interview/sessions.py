@@ -308,7 +308,7 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
         today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": {"$gte": karachi_day_start(now())}})
         if today >= cfg.MAX_INTERVIEWS_PER_DAY:
             raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
-                                 f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. Try again tomorrow.")
+                                 f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. The limit resets at 12:00 AM Pakistan time.")
     role = await allowed_role(user_id, role_id)  # nothing sent to the AI for a career that is not selected
     avoid: List[str] = []
     async for d in db[SESSIONS].find({"userId": user_id, "roleId": role_id}, {"questions.text": 1}).sort("createdAt", -1):
@@ -943,3 +943,19 @@ def _by_role(completed: List[dict]) -> List[dict]:
 
 async def delete_user(db, user_id: str) -> int:
     return (await db[SESSIONS].delete_many({"userId": user_id})).deleted_count
+
+
+async def delete_account(db, user_id: str) -> dict:
+    """Account deleted (audit 2026-12-05 batch 1): the user's interviews and every user-linked LLM record in
+    interview_db — cached outputs, usage records, the user's quota counters. Global counters stay. Idempotent."""
+    from app.services.llm import cache as llm_cache
+    from app.services.llm.limits import LIMITS
+    from app.services.llm.usage import USAGE
+
+    ref = llm_cache.user_ref(user_id)
+    return {
+        "deleted": await delete_user(db, user_id),
+        "llm_cache": await llm_cache.delete_user(db, ref),
+        "llm_usage": (await db[USAGE].delete_many({"user_ref": ref})).deleted_count,
+        "llm_limits": (await db[LIMITS].delete_many({"_id": {"$regex": f"^user:{ref}:"}})).deleted_count,
+    }

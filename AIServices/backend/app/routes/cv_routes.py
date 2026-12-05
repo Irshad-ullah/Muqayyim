@@ -8,7 +8,7 @@ import logging
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from bson import ObjectId
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.middleware.validation import validation_error_response
 from app.services.cv_errors import CVProcessingError
@@ -39,6 +39,7 @@ from app.config.database import get_database
 from app.config.settings import settings
 from app.middleware.auth import get_current_user
 from app.services.core_client import push_cv_status
+from app.services.user_data import record_upload
 from app.services.error_logger import is_db_connection_error, log_error
 from app.constants.cv_status import UPLOADED, PROCESSING, PARSED, VERIFIED, FAILED
 
@@ -56,7 +57,7 @@ async def _set_record_status(user_id: str, status_value: str, file_name: str | N
     update = {"$set": {"parsing_status": status_value}}
     if file_name:
         update["$set"]["file_name"] = file_name
-        update["$setOnInsert"] = {"parsed_data": EMPTY_PARSED_DATA, "upload_date": datetime.utcnow()}
+        update["$setOnInsert"] = {"parsed_data": EMPTY_PARSED_DATA, "upload_date": datetime.now(timezone.utc)}
     try:
         await db["cv_parsed_data"].update_one({"user_id": user_id}, update, upsert=bool(file_name))
     except Exception as exc:  # status bookkeeping must not break the request
@@ -119,6 +120,11 @@ async def upload_cv(
             file_id,
             file.filename
         )
+        # Account deletion must be able to find every file of this user (also uploads that are never parsed).
+        try:
+            await record_upload(get_database(), current_user["user_id"], file_path, datetime.now(timezone.utc))
+        except Exception as exc:  # noqa: BLE001 — bookkeeping; logged without the user id or file name
+            logger.error("Failed to record the CV upload: %s", type(exc).__name__)
         
         logger.info(f"File uploaded successfully: {file_id} by user {current_user['user_id']}")
         await push_cv_status(current_user["user_id"], UPLOADED)

@@ -67,9 +67,16 @@ describe('components', () => {
     expect(p.details.assessedAt).toEqual(new Date('2026-12-01'));
   });
 
-  test('proof: share of required skills verified, joined on the skill key (any-of options count)', () => {
+  test('proof: share of REQUIREMENTS verified through an option the user holds (any-of counts once)', () => {
+    // React is verified but the group is held through Vue → not verified (audit H4); JavaScript is → 1 of 6.
     const p = proofComponent({ assessment: null, member: MEMBER, verifiedKeys: new Set(['javascript', 'react']) });
-    expect(p).toMatchObject({ score: 33, status: 'measured', details: { source: 'verified_skills', verified: 2, required: 6 } });
+    expect(p).toMatchObject({ score: 17, status: 'measured', details: { source: 'verified_skills', verified: 1, required: 6 } });
+    const viaVue = proofComponent({ assessment: null, member: MEMBER, verifiedKeys: new Set(['javascript', 'vue']) });
+    expect(viaVue.details).toMatchObject({ verified: 2, required: 6 });
+    // With the current profile: a verified skill the user removed does not count.
+    const removed = proofComponent({ assessment: null, member: MEMBER, verifiedKeys: new Set(['javascript', 'vue']),
+      heldKeys: new Set(['vue', 'sql']) });
+    expect(removed.details).toMatchObject({ verified: 1, required: 6 });
     expect(proofComponent({ assessment: null, member: MEMBER, verifiedKeys: new Set(['typescript']) }))
       .toMatchObject({ score: 0, status: 'not_started' }); // optional skills do not count
   });
@@ -103,16 +110,36 @@ describe('strengths and gaps', () => {
     expect(s).toEqual([
       { skill: 'JavaScript', source: 'verified', level: 'Advanced' }, // Python is not a skill of this role
       { skill: 'Vue', source: 'held' },
-      { skill: 'SQL', source: 'held' },
-      { skill: 'Kotlin', source: 'role_assessment', percent: 80 }, // SQL already listed
+      { skill: 'SQL', source: 'role_assessment', percent: 90 }, // proven strong; Kotlin is no requirement of this role
     ]);
   });
 
-  test('missing required, then role-assessment gap / partial — deduplicated', () => {
+  test('missing requirements, then held ones weak in the role assessment ("Needs practice", Verify — not a strength)', () => {
     const g = gapsOf({ member: MEMBER, assessment: assessment(40, [{ skill: 'docker', label: 'gap', percent: 10 },
-      { skill: 'SQL', label: 'partial', percent: 55 }, { skill: 'JavaScript', label: 'strong', percent: 90 }]) });
+      { skill: 'SQL', label: 'partial', percent: 55, earned: 2, total: 3 }, { skill: 'JavaScript', label: 'strong', percent: 90 }]) });
     expect(g.map((x) => [x.skill, x.source])).toEqual([['Docker', 'missing'], ['Testing', 'missing'], ['Git', 'missing'],
-      ['SQL', 'role_assessment']]);
+      ['SQL', 'practice']]);
+    expect(g.at(-1)).toEqual({ skill: 'SQL', source: 'practice', label: 'Needs practice (2/3 in role assessment)',
+      action: { label: 'Verify', skill: 'SQL', path: '/skill-verification?skill=SQL' } });
+    const s = strengthsOf({ member: MEMBER, verifiedSkills: [], assessment: assessment(40, [
+      { skill: 'SQL', label: 'partial', percent: 55, earned: 2, total: 3 }]) });
+    expect(s.find((x) => x.skill === 'SQL')).toBeUndefined();
+  });
+
+  test('a quiz-verified skill stays a strength even if weak in the role assessment (a full quiz outweighs 3 questions)', () => {
+    const { strengths, gaps } = strengthsAndGaps({ member: MEMBER, verifiedSkills: [verified('SQL', 'Intermediate')],
+      assessment: assessment(40, [{ skill: 'SQL', label: 'gap', percent: 20, earned: 0.5, total: 3 }]) });
+    expect(strengths.find((x) => x.skill === 'SQL')).toEqual({ skill: 'SQL', source: 'verified', level: 'Intermediate',
+      note: 'Gap (0.5/3) in the role assessment' });
+    expect(gaps.some((x) => x.skill === 'SQL')).toBe(false);
+  });
+
+  test('related only → a gap (with the related skill as a hint), never a strength', () => {
+    const member = { required: [row('SQL', 'related', { via: { name: 'MySQL', similarity: 0.8 } }), row('Git', 'matched', { via: { name: 'Git' } })] };
+    const { strengths, gaps } = strengthsAndGaps({ member, verifiedSkills: [], heldKeys: new Set(['mysql', 'git']) });
+    expect(gaps).toEqual([{ skill: 'SQL', source: 'related', related: 'MySQL',
+      note: 'you have MySQL, which is related but does not count for this requirement' }]);
+    expect(strengths.map((x) => x.skill)).toEqual(['Git']);
   });
 });
 
@@ -126,19 +153,21 @@ describe('held skills only (current profile)', () => {
       verifiedSkills: [verified('JavaScript', 'Advanced'), verified('Docker')], // Docker was verified, then removed
       assessment: assessment(70, [{ skill: 'Docker', label: 'strong', earned: 3, total: 3 }, { skill: 'Kotlin', label: 'strong', earned: 2.5, total: 3 }]) });
     expect(strengths).toEqual([{ skill: 'JavaScript', source: 'verified', level: 'Advanced' }, { skill: 'SQL', source: 'held' }]);
+    // Kotlin is no requirement of this role, so its result creates nothing.
     expect(gaps).toEqual([
       { skill: 'Docker', source: 'missing', note: 'not in your profile, but you scored Strong (3/3) in the Web Developer assessment',
         action: { label: 'Add to my skills', skill: 'Docker' } },
-      { skill: 'Kotlin', source: 'role_assessment', label: 'strong', percent: undefined,
-        note: 'not in your profile, but you scored Strong (2.5/3) in the Web Developer assessment', action: { label: 'Add to my skills', skill: 'Kotlin' } },
     ]);
   });
 
-  test('held + strong → strength; held + partial → gap only; never in both', () => {
+  test('held + strong → proven strength; held + partial → "Needs practice" gap; never in both', () => {
     const { strengths, gaps } = strengthsAndGaps({ member, roleTitle: 'Web Developer', heldKeys: held('JavaScript', 'SQL'),
       verifiedSkills: [], assessment: assessment(70, [{ skill: 'JavaScript', label: 'strong' }, { skill: 'SQL', label: 'partial' }]) });
-    expect(strengths.map((s) => [s.skill, s.source])).toEqual([['JavaScript', 'held']]);
-    expect(gaps.map((g) => g.skill)).toEqual(['Docker', 'SQL']);
+    expect(strengths.map((s) => [s.skill, s.source])).toEqual([['JavaScript', 'role_assessment']]);
+    expect(gaps.map((g) => [g.skill, g.source])).toEqual([['Docker', 'missing'], ['SQL', 'practice']]);
+    expect(recommendationsOf({ role: { professionId: 'x', title: 'Web Developer' }, member, path: null, verifiedSkills: [],
+      heldKeys: held('JavaScript', 'SQL'), assessment: assessment(70, [{ skill: 'JavaScript', label: 'strong' }, { skill: 'SQL', label: 'partial' }]),
+      interview: { available: false } }).filter((r) => r.type !== 'learn_skill').map((r) => r.title)).toEqual(['Verify SQL']);
     const keys = new Set(strengths.map((s) => s.skill.toLowerCase()));
     expect(gaps.some((g) => keys.has(g.skill.toLowerCase()))).toBe(false);
   });
@@ -149,6 +178,29 @@ describe('held skills only (current profile)', () => {
       .toMatchObject({ score: 64, details: { note: 'assessment taken 3 Dec, before your latest profile change' } });
     expect(proofComponent({ assessment: a, verifiedKeys: new Set(), skillsChangedAt: new Date('2026-12-02T05:00:00Z') }).details.note)
       .toBeUndefined();
+  });
+});
+
+describe('either-or groups (audit H1)', () => {
+  const group = row('React / Angular / Vue.js', 'matched', { via: { name: 'Angular' }, group: { alternatives: ['React', 'Angular', 'Vue.js'] } });
+  const member = { required: [group, row('HTML', 'matched', { via: { name: 'HTML' } }), row('Docker', 'missing')] };
+  const args = { member, roleTitle: 'Full-Stack Developer', heldKeys: new Set(['angular', 'html']),
+    verifiedSkills: [verified('Angular', 'Intermediate')],
+    assessment: assessment(80, [{ skill: 'React', label: 'strong', earned: 3, total: 3 }]) }; // React since removed
+
+  test('Angular verified + React removed + an old strong React result → no React gap; the result is a note only', () => {
+    const { strengths, gaps, requirements } = strengthsAndGaps(args);
+    expect(gaps.map((g) => g.skill)).toEqual(['Docker']);
+    expect(strengths[0]).toEqual({ skill: 'Angular', source: 'verified', level: 'Intermediate',
+      note: 'also Strong in React (3/3) in the Full-Stack Developer assessment — not in your profile' });
+    expect(requirements.map((r) => [r.name, r.status, r.primary])).toEqual([
+      ['React / Angular / Vue.js', 'verified', 'Angular'], ['HTML', 'held', 'HTML'], ['Docker', 'missing', null]]);
+  });
+
+  test('recommendations are per requirement: Learn Docker, Verify HTML — nothing about React', () => {
+    const recs = recommendationsOf({ role: { professionId: 'curated:full-stack', title: 'Full-Stack Developer' }, member,
+      path: null, verifiedSkills: args.verifiedSkills, assessment: args.assessment, heldKeys: args.heldKeys, interview: { available: false } });
+    expect(recs.map((r) => r.title)).toEqual(['Learn Docker', 'Verify HTML']);
   });
 });
 

@@ -81,7 +81,8 @@ def main():
                 if "O" not in req["evidence"]:
                     req["evidence"] = req["evidence"] + ["O"]
                     added += 1
-            req["importance"] = "essential" if len(source_types(req["evidence"])) >= 2 else "optional"
+            req["importance"] = ("optional" if req.get("importance_note")  # a team decision (build/groups.OPTIONAL)
+                                 else "essential" if len(source_types(req["evidence"])) >= 2 else "optional")
             if req["importance"] != before_importance or req["evidence"] != before_evidence:
                 changes.append([role["title"], req["skill"], " ".join(before_evidence), " ".join(req["evidence"]),
                                 before_importance, req["importance"], "; ".join(matched)])

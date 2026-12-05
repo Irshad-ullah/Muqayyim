@@ -1,6 +1,6 @@
 {
   "dataset": "muqayyim-curated-modern-roles",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "created": "2026-10-17",
   "status": "1.0.0 - adopted in Module 5.2 (2026-10-17); per-requirement team review (review.csv) still pending",
   "method": "Roles chosen where O*NET IT occupations have no specific equivalent and at least one independent source describes the role. Skill evidence: R=listed in that role's roadmap.sh roadmap; S=used by >=10% of professional developers (SO 2025); P=listed for that role in a Pakistan in-demand jobs guide; C=named in an official certification outline. importance=essential when evidence comes from >=2 different source types, else optional. Alternatives (e.g. React or Angular) form one requirement satisfied by any member (any_of). Skills must be mapped to Muqayyim skill keys before import; from_onet is computed locally from O*NET software_skills.csv.",
@@ -104,10 +104,11 @@
           ]
         },
         {
-          "skill": "React / Angular",
+          "skill": "React / Angular / Vue.js",
           "any_of": [
             "React",
-            "Angular"
+            "Angular",
+            "Vue.js"
           ],
           "kind": "tool",
           "evidence": [
@@ -117,12 +118,14 @@
           ],
           "roadmap_topics": [
             "frontend:react",
-            "frontend:angular"
+            "frontend:angular",
+            "frontend:vuejs"
           ],
           "importance": "essential",
           "from_onet": [
             "Google Angular",
-            "React"
+            "React",
+            "Vue.js"
           ]
         },
         {
@@ -458,21 +461,24 @@
           ]
         },
         {
-          "skill": "Apache Kafka",
+          "skill": "Apache Kafka / RabbitMQ",
+          "any_of": [
+            "Apache Kafka",
+            "RabbitMQ"
+          ],
           "kind": "tool",
           "evidence": [
             "R",
             "O"
           ],
           "roadmap_topics": [
-            "backend:kafka"
+            "backend:kafka",
+            "backend:rabbitmq"
           ],
           "importance": "essential",
-          "any_of": [
-            "Apache Kafka"
-          ],
           "from_onet": [
-            "Apache Kafka"
+            "Apache Kafka",
+            "RabbitMQ"
           ]
         },
         {
@@ -560,7 +566,12 @@
           ]
         },
         {
-          "skill": "React",
+          "skill": "React / Angular / Vue.js",
+          "any_of": [
+            "React",
+            "Angular",
+            "Vue.js"
+          ],
           "kind": "tool",
           "evidence": [
             "P",
@@ -572,15 +583,19 @@
             "full-stack:react"
           ],
           "importance": "essential",
-          "any_of": [
-            "React"
-          ],
           "from_onet": [
-            "React"
+            "Google Angular",
+            "React",
+            "Vue.js"
           ]
         },
         {
-          "skill": "Node.js",
+          "skill": "Node.js / Python / Java",
+          "any_of": [
+            "Node.js",
+            "Python",
+            "Java"
+          ],
           "kind": "tool",
           "evidence": [
             "P",
@@ -592,11 +607,10 @@
             "full-stack:nodejs"
           ],
           "importance": "essential",
-          "any_of": [
-            "Node.js"
-          ],
           "from_onet": [
-            "Node.js"
+            "Node.js",
+            "Oracle Java",
+            "Python"
           ]
         },
         {
@@ -615,9 +629,11 @@
           ]
         },
         {
-          "skill": "PostgreSQL / SQL",
+          "skill": "PostgreSQL / MySQL / MongoDB / SQL",
           "any_of": [
             "PostgreSQL",
+            "MySQL",
+            "MongoDB",
             "SQL"
           ],
           "kind": "tool",
@@ -632,6 +648,8 @@
           ],
           "importance": "essential",
           "from_onet": [
+            "MongoDB",
+            "MySQL",
             "PostgreSQL",
             "Structured query language SQL"
           ]
@@ -754,7 +772,12 @@
           ]
         },
         {
-          "skill": "Amazon Web Services (AWS)",
+          "skill": "Amazon Web Services (AWS) / Microsoft Azure / Google Cloud",
+          "any_of": [
+            "Amazon Web Services (AWS)",
+            "Microsoft Azure",
+            "Google Cloud"
+          ],
           "kind": "tool",
           "evidence": [
             "R",
@@ -765,11 +788,10 @@
             "full-stack:basic-aws-services"
           ],
           "importance": "essential",
-          "any_of": [
-            "Amazon Web Services (AWS)"
-          ],
           "from_onet": [
-            "Amazon Web Services AWS software"
+            "Amazon Web Services AWS software",
+            "Google Cloud software",
+            "Microsoft Azure software"
           ]
         }
       ]
@@ -1788,7 +1810,12 @@
           "importance": "essential"
         },
         {
-          "skill": "Amazon Web Services (AWS)",
+          "skill": "Amazon Web Services (AWS) / Microsoft Azure / Google Cloud",
+          "any_of": [
+            "Amazon Web Services (AWS)",
+            "Microsoft Azure",
+            "Google Cloud"
+          ],
           "kind": "tool",
           "evidence": [
             "R",
@@ -1796,14 +1823,14 @@
             "O"
           ],
           "roadmap_topics": [
-            "devops:aws"
+            "devops:aws",
+            "devops:azure",
+            "devops:google-cloud"
           ],
           "importance": "essential",
-          "any_of": [
-            "Amazon Web Services (AWS)"
-          ],
           "from_onet": [
-            "Amazon Web Services AWS software"
+            "Amazon Web Services AWS software",
+            "Microsoft Azure software"
           ]
         },
         {
@@ -1896,10 +1923,11 @@
           "roadmap_topics": [
             "aws:ec2"
           ],
-          "importance": "essential",
+          "importance": "optional",
           "any_of": [
             "Amazon EC2"
           ],
+          "importance_note": "team decision: AWS-specific service; the role accepts AWS, Azure or Google Cloud",
           "from_onet": [
             "Amazon Elastic Compute Cloud EC2"
           ]
@@ -1914,10 +1942,11 @@
           "roadmap_topics": [
             "aws:s3"
           ],
-          "importance": "essential",
+          "importance": "optional",
           "any_of": [
             "Amazon S3"
           ],
+          "importance_note": "team decision: AWS-specific service; the role accepts AWS, Azure or Google Cloud",
           "from_onet": [
             "Amazon Simple Storage Service S3"
           ]
@@ -2672,7 +2701,11 @@
           ]
         },
         {
-          "skill": "PostgreSQL",
+          "skill": "PostgreSQL / MySQL",
+          "any_of": [
+            "PostgreSQL",
+            "MySQL"
+          ],
           "kind": "tool",
           "evidence": [
             "R",
@@ -2680,13 +2713,12 @@
             "O"
           ],
           "roadmap_topics": [
-            "data-engineer:postgresql"
+            "data-engineer:postgresql",
+            "data-engineer:mysql"
           ],
           "importance": "essential",
-          "any_of": [
-            "PostgreSQL"
-          ],
           "from_onet": [
+            "MySQL",
             "PostgreSQL"
           ]
         },
@@ -4151,6 +4183,7 @@
       ]
     }
   ],
-  "onet_evidence": "O applied 2026-10-17 by eval/curated_roles/add_onet_evidence.py from data/raw/onet/software_skills.csv (related_onet_code; importer cleaning + skill keys)",
-  "skill_list_note": "Module 5.2 adoption (2026-10-17): every any_of skill is in the Muqayyim skill list (eval/curated_roles/apply_skill_proposals.py); 'Container image scanning' merged into 'Container security'; 'Composer' / 'Combine' renamed to 'PHP Composer' / 'Combine Framework'."
+  "onet_evidence": "O applied 2026-12-05 by eval/curated_roles/add_onet_evidence.py from data/raw/onet/software_skills.csv (related_onet_code; importer cleaning + skill keys)",
+  "skill_list_note": "Module 5.2 adoption (2026-10-17): every any_of skill is in the Muqayyim skill list (eval/curated_roles/apply_skill_proposals.py); 'Container image scanning' merged into 'Container security'; 'Composer' / 'Combine' renamed to 'PHP Composer' / 'Combine Framework'.",
+  "changes_1_1_0": "2026-12-05: any-of groups widened (Frontend React / Angular / Vue.js; Full-Stack framework, backend language, database and cloud groups; DevOps cloud; Data Engineer PostgreSQL / MySQL; Backend Apache Kafka / RabbitMQ); Cloud Engineer Amazon EC2 and Amazon S3 optional (team decision). Built with build/build.py, eval/curated_roles/add_onet_evidence.py and the dataset step of apply_skill_proposals.py; unchanged requirements kept as before."
 }

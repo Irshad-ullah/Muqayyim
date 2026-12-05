@@ -69,7 +69,7 @@ export const aiStatusView = (path) => {
   if (pending) return { kind: 'pending', text: `Getting AI details for ${modulesText(pending)}…`, retry: false };
   if (!failed) return { kind: 'done', text: '', retry: false };
   if (code === 'LLM_DISABLED') return { kind: 'off', text: 'AI details are switched off right now; the modules and their order are complete.', retry: false };
-  if (code === 'LLM_QUOTA_EXCEEDED') return { kind: 'quota', text: `AI details for ${modulesText(failed)} are missing: you have used today's AI requests. Try again tomorrow.`, retry: true };
+  if (code === 'LLM_QUOTA_EXCEEDED') return { kind: 'quota', text: `AI details for ${modulesText(failed)} are missing: you have used today's AI requests (they reset at 12:00 AM Pakistan time).`, retry: true };
   return { kind: 'failed', text: `AI details for ${modulesText(failed)} failed${REASON[code] || ''}.`, retry: true };
 };
 

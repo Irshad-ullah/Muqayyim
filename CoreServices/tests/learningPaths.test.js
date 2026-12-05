@@ -47,7 +47,7 @@ const ENRICHMENT = {
   usage: { cached: false, prompt: 'learning_path@v4', model: 'fake' },
 };
 
-const ai = { calls: [], structure: null, enrich: null, state: null, more: null, up: true };
+const ai = { calls: [], structure: null, enrich: null, state: null, more: null, up: true, detail: null };
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -66,6 +66,10 @@ const server = http.createServer((req, res) => {
       return json(...(ai.more || [200, { success: true, data: { recommendations: [recommendation('React course'), recommendation('React deep dive', false)], usage: {} } }]));
     }
     if (req.url.startsWith('/internal/embeddings/users/')) return json(200, { success: true });
+    if (req.url.startsWith('/internal/matching/matches/') && ai.detail) {
+      const pid = decodeURIComponent(req.url.split('/').pop());
+      return json(200, { success: true, data: { profession_id: pid, title: 'Frontend Developer', members: [{ profession_id: pid, ...ai.detail }] } });
+    }
     return json(404, { success: false });
   });
 });
@@ -95,7 +99,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await flushLearningRetries();
-  Object.assign(ai, { calls: [], structure: null, enrich: null, state: null, more: null, up: true });
+  Object.assign(ai, { calls: [], structure: null, enrich: null, state: null, more: null, up: true, detail: null });
   await LearningPath.deleteMany({});
   await consent(alice);
 });
@@ -123,7 +127,7 @@ describe('create', () => {
     expect(path.modules[0].recommendations[0]).toMatchObject({ searchLabel: 'Find on YouTube', label: 'AI recommendation' });
     expect(path).toMatchObject({ enrichment: { status: 'enriched', prompt: 'learning_path@v4' }, more: { count: 2 },
       totalHours: { min: 30, max: 60 }, progress: { total: 3, completed: 0, percent: 0 } });
-    const [structureCall, enrichCall] = ai.calls;
+    const [structureCall, enrichCall] = ai.calls.filter((c) => !c.path.startsWith('/internal/matching/')); // + the career detail (M2)
     expect(structureCall.headers['x-user-id']).toBe(String(alice._id));
     expect(structureCall.body).toEqual({ profession_id: 'curated:frontend-developer', choices: { react: 'react' } });
     expect(enrichCall.body).toEqual({ role_title: 'Frontend Developer', modules: STRUCTURE.modules.map((m) => ({ key: m.key, skill: m.skill })),
@@ -358,5 +362,44 @@ describe('AI details per module: partial answers, automatic retry, "Retry AI det
       enrichment: { status: 'failed', code: 'LLM_INVALID_OUTPUT' }, modules: [{ key: 'git', skill: 'Git', order: 1 }] });
     const got = (await as(request(app).get(`/api/learning-paths/${legacy._id}`))).body.data;
     expect(got.modules[0].aiStatus).toBe('failed');
+  });
+});
+
+describe('per-career freshness and covered modules (audit M2)', () => {
+  const row = (name, status, extra = {}) => ({ name, key: name.toLowerCase(), status, ...extra });
+  const DETAIL = { title: 'Frontend Developer', required: [
+    row('React / Angular / Vue.js', 'matched', { via: { name: 'Vue.js' }, group: { alternatives: ['React', 'Angular', 'Vue.js'] } }),
+    row('JavaScript', 'missing'), row('Jest', 'missing')], optional: [] };
+  const freshness = (id) => as(request(app).get(`/api/learning-paths/${id}/freshness`));
+
+  test("stale only when THIS career's requirements changed, not when any profession changed", async () => {
+    ai.detail = DETAIL;
+    const id = (await create()).body.data.id;
+    const saved = await LearningPath.findById(id).lean();
+    expect(saved.snapshot.requirementsHash).toMatch(/^[0-9a-f]{64}$/);
+    ai.state = [200, { success: true, data: { skills_hash: 'sh1', dataset_hash: 'dh-another-profession-changed' } }];
+    expect((await freshness(id)).body.data).toMatchObject({ stale: false, dataChanged: false });
+    ai.detail = { ...DETAIL, required: [...DETAIL.required, row('TypeScript', 'missing')] }; // this career changed
+    expect((await freshness(id)).body.data).toMatchObject({ stale: true, dataChanged: true, profileChanged: false });
+  });
+
+  test('an older path (no requirement hash) keeps the dataset check and records the hash while unchanged', async () => {
+    ai.detail = DETAIL;
+    const id = (await create()).body.data.id;
+    await LearningPath.updateOne({ _id: id }, { $unset: { 'snapshot.requirementsHash': 1 } });
+    expect((await freshness(id)).body.data).toMatchObject({ stale: false, dataChanged: false });
+    expect((await LearningPath.findById(id).lean()).snapshot.requirementsHash).toMatch(/^[0-9a-f]{64}$/); // backfilled
+  });
+
+  test('a module whose requirement is met by another held option shows "Already covered by …"', async () => {
+    ai.detail = DETAIL; // alice holds Vue.js (cv), which satisfies React / Angular / Vue.js
+    const id = (await create()).body.data.id;
+    const modules = (await as(request(app).get(`/api/learning-paths/${id}`))).body.data.modules;
+    const bySkill = Object.fromEntries(modules.map((m) => [m.skill, m]));
+    expect(bySkill.React.coveredBy).toBe('Vue.js');
+    expect(bySkill.JavaScript.coveredBy).toBeUndefined();
+    ai.detail = null; // matching unavailable → no annotation, the path still loads
+    const plain = (await as(request(app).get(`/api/learning-paths/${id}`))).body.data.modules;
+    expect(plain.every((m) => !m.coveredBy)).toBe(true);
   });
 });

@@ -70,8 +70,11 @@ class GeminiProvider:
         if response.status_code != 200:
             raise ProviderError(response.status_code, retryable=response.status_code in RETRYABLE,
                                 retry_after=_retry_after(response))
-        data = response.json()
-        candidate = (data.get("candidates") or [{}])[0]
+        try:
+            data = response.json()
+            candidate = (data.get("candidates") or [{}])[0]
+        except (ValueError, AttributeError, IndexError) as exc:  # not JSON / an unexpected shape → retryable (audit H5)
+            raise ProviderError(502, retryable=True) from exc
         text = "".join(part.get("text", "") for part in (candidate.get("content") or {}).get("parts") or [])
         usage = data.get("usageMetadata") or {}
         return LLMResponse(text=text, input_tokens=int(usage.get("promptTokenCount") or 0),

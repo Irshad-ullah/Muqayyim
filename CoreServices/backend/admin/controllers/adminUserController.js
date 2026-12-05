@@ -4,11 +4,8 @@ import { auditLog } from '../utils/auditLog.js';
 import { markAdminEmailsStale } from '../../services/alertService.js';
 import { normalizeEmail, isDuplicateKeyError, emailInUse } from '../../utils/apiErrors.js';
 import { handleServerError } from '../../utils/serverError.js';
-import { deleteUserEmbeddings } from '../../services/skillEmbeddingSync.js';
-import QuizAttempt from '../../models/QuizAttempt.js';
-import LearningPath from '../../models/LearningPath.js';
-import { deleteUserInterviews } from '../../services/interviewClient.js';
-import { deleteUserLlmData } from '../../services/aiLlmClient.js';
+import PendingUserDeletion from '../../models/PendingUserDeletion.js';
+import { deleteUserEverywhere, maskEmail, retryPendingUserDeletions } from '../../services/userDeletion.js';
 
 const SAFE_FIELDS = '-password -resetToken -resetTokenExpiry';
 
@@ -245,6 +242,27 @@ export const updateUserRole = async (req, res) => {
 // @route   DELETE /api/admin/users/:id
 // @desc    Permanently delete a user and their profile
 // @access  Admin
+// GET /api/admin/users/deletions/pending → deleted users whose data in another service is still to be deleted.
+export const listPendingDeletions = async (req, res) => {
+  try {
+    const items = await PendingUserDeletion.find({}).sort({ createdAt: 1 }).select('-_id userId parts attempts lastTriedAt').lean();
+    return res.json({ success: true, data: { count: items.length, items } });
+  } catch (error) {
+    return handleServerError(res, req, error, { module: 'admin', message: 'Failed to list pending deletions' });
+  }
+};
+
+// POST /api/admin/users/deletions/retry → retry every pending deletion now.
+export const retryPendingDeletions = async (req, res) => {
+  try {
+    const result = await retryPendingUserDeletions(req);
+    await auditLog(req.user.userId, 'RETRY_USER_DELETIONS', 'User', null, result, req);
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    return handleServerError(res, req, error, { module: 'admin', message: 'Failed to retry pending deletions' });
+  }
+};
+
 export const deleteUser = async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
@@ -258,19 +276,20 @@ export const deleteUser = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot delete the last active admin' });
     }
 
-    await auditLog(req.user.userId, 'DELETE_USER', 'User', user._id, { email: user.email }, req);
+    // Every service (services/userDeletion.js): Core data now, then AIServices and InterviewService (one attempt each;
+    // a failed part is queued and reported, and can be retried from the Users page).
+    const { remote } = await deleteUserEverywhere(user._id, req);
+    // After the cascade (which redacts earlier entries about this user): the deletion itself, masked email only.
+    await auditLog(req.user.userId, 'DELETE_USER', 'User', user._id, { email: maskEmail(user.email), remote }, req);
 
-    await Promise.all([
-      User.findByIdAndDelete(req.params.id),
-      Profile.findOneAndDelete({ userId: req.params.id }),
-      QuizAttempt.deleteMany({ userId: req.params.id }), // Module 7: quiz attempts (answers included)
-      LearningPath.deleteMany({ userId: req.params.id }), // Module 6: learning paths
-    ]);
-    deleteUserEmbeddings(user._id); // AIServices skill profile; background, retried
-    deleteUserLlmData(user._id); // 12: the user's cached AI outputs; background, retried
-    deleteUserInterviews(user._id); // Module 8: mock interviews in InterviewService; background, best effort
-
-    return res.json({ success: true, message: 'User deleted successfully' });
+    const failed = Object.keys(remote).filter((part) => remote[part] !== 'done');
+    return res.json({
+      success: true,
+      message: failed.length
+        ? `User deleted. Some of their data could not be deleted yet (${failed.join(', ')}); use "Retry pending deletions".`
+        : 'User deleted successfully',
+      cleanup: { core: 'done', ...remote },
+    });
   } catch (error) {
     return handleServerError(res, req, error, { module: 'admin', message: 'Failed to delete user' });
   }

@@ -234,4 +234,24 @@ describe('Career Readiness — page', () => {
     expect(proof.textContent).toContain('from role assessment — assessment taken 3 Dec, before your latest profile change');
     expect(proof.textContent).toContain('64%');
   });
+
+  test('a held skill weak in the role assessment is a "Needs practice" gap with Verify (not Learn)', async () => {
+    readinessService.getReadiness.mockResolvedValue(payload(WEB, { gaps: [{ skill: 'SQL', source: 'practice',
+      label: 'Needs practice (2/3 in Web Developer assessment)', action: { label: 'Verify', skill: 'SQL', path: '/skill-verification?skill=SQL' } }] }));
+    renderPage();
+    const gap = await screen.findByTestId('gap');
+    expect(gap.textContent).toContain('Needs practice');
+    expect(within(gap).getByTestId('gap-label').textContent).toBe('Needs practice (2/3 in Web Developer assessment)');
+    expect(within(gap).getByTestId('gap-verify').getAttribute('href')).toBe('/skill-verification?skill=SQL');
+    expect(gap.textContent).not.toMatch(/Learn/);
+  });
+
+  test('the weights shown come from the server (one source with the score; audit L2)', async () => {
+    readinessService.getReadiness.mockResolvedValue(payload(WEB, { weights: { proof: 50, match: 10, interview: 25, learning: 15 } }));
+    renderPage();
+    expect((await screen.findByTestId('formula')).textContent)
+      .toBe('How readiness is calculated: 50% skill proof + 10% skill match + 25% interview + 15% learning');
+    expect(screen.getByTestId('component-proof').textContent).toContain('(50%)');
+  });
 });
+

@@ -185,6 +185,7 @@ describe('POST /quizzes (mode role)', () => {
     await QuizAttempt.updateOne({ _id: second.body.data.id }, { $set: { status: 'expired' } });
     const third = await startRole();
     expect([third.status, third.body.code]).toEqual([429, 'QUIZ_DAILY_LIMIT']);
+    expect(third.body.message).toMatch(/The limit resets at 12:00 AM Pakistan time\.$/);
     expect((await startRole(OTHER)).status).toBe(201);
     const list = (await roles()).body.data;
     expect(list.find((r) => r.professionId === ROLE).attemptsLeft).toBe(0);

@@ -9,9 +9,10 @@ import { fetchMatch, fetchMatches } from './careerMatchController.js';
 import { ensureTargets } from '../services/targetRoles.js';
 import { requestAssemble, requestAssembleRole, requestGrade } from '../services/aiQuizClient.js';
 import { logError } from '../services/errorLogger.js';
-import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
+import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt, VERIFIED_PERCENT } from '../services/quizScoring.js';
 import { mergedSkills } from '../services/skillEmbeddingSync.js';
 import { careerNeeds } from '../services/careerNeeds.js';
+import { evaluateRequirements, requirementContext, statusCounts } from '../services/requirementStatus.js';
 import { answersSchema, createQuizSchema, parse, submitSchema } from '../validation/skillVerificationSchemas.js';
 import { handleServerError } from '../utils/serverError.js';
 
@@ -70,7 +71,7 @@ const AI_ERRORS = {
     'We could not create your quiz right now. Please try again in a moment; this try was not counted.'],
   QUIZ_GRADING_FAILED: [502, 'QUIZ_GRADING_FAILED', 'We could not grade your written answers right now.'],
   LLM_RATE_LIMITED: [429, 'QUIZ_BUSY', 'Skill quizzes are busy right now. Please try again in a minute.'],
-  LLM_QUOTA_EXCEEDED: [429, 'AI_DAILY_LIMIT', "You have used today's AI limit. It resets at midnight (US Pacific time)."],
+  LLM_QUOTA_EXCEEDED: [429, 'AI_DAILY_LIMIT', "You have used today's AI limit. It resets at 12:00 AM Pakistan time."],
   VALIDATION_ERROR: [422, 'SKILL_NOT_QUIZZABLE', 'A quiz cannot be made for this skill.'],
 };
 
@@ -150,6 +151,8 @@ export const view = (doc) => {
     answers: a.answers.map(({ questionId, choice, text }) => ({ questionId, choice, text })),
     ...(graded ? { result: { earned: a.result.earned, total: a.result.total, percent: a.result.percent,
       level: a.result.level, bySubtopic: a.result.bySubtopic, weakSubtopics: a.result.weakSubtopics,
+      // The verdict from the backend level table (audit L3): the page no longer re-derives it from its own threshold.
+      ...(a.mode === 'full' ? { verified: isVerifiedLevel(a.result.level) } : {}),
       ...(a.mode === 'role' ? { readiness: a.result.percent, bySkill: a.result.bySkill } : {}) } } : {}),
     ...(a.status === 'grading' ? { message: a.gradingError?.message || GRADING_PENDING } : {}),
   };
@@ -383,10 +386,20 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
       roleAssessment: roleResult.get(key) || null,
     };
   });
+  // Per selected career: each requirement's status from the SHARED rule (requirementStatus.js) — the same as Career
+  // Readiness: held = in the current profile, an any-of group counts once, related-only counts as missing.
+  const heldKeys = new Set(mergedSkills(profile).map((s) => skillKeyOf(s.name)));
+  const careers = needs.careers.map((c) => {
+    const member = needs.members.get(c.professionId);
+    const out = { ...c, learningPathId: pathOf.get(c.professionId) || null, roleAssessment: careerRole.get(c.professionId) || null };
+    if (!member) return out;
+    const { required } = evaluateRequirements(member, requirementContext({ heldKeys, verifiedSkills: profile?.verifiedSkills || [],
+      assessment: careerRole.get(c.professionId), roleTitle: c.title }));
+    return { ...out, requirements: required, counts: statusCounts(required),
+      missingRequired: required.filter((r) => r.status === 'missing').map((r) => r.name) };
+  });
   return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
-    timezone: 'Asia/Karachi' }, matching: needs.matching,
-  careers: needs.careers.map((c) => ({ ...c, learningPathId: pathOf.get(c.professionId) || null,
-    roleAssessment: careerRole.get(c.professionId) || null })) });
+    timezone: 'Asia/Karachi', verifiedPercent: VERIFIED_PERCENT }, matching: needs.matching, careers });
 }));
 
 // ── role assessment (Part 4b) ───────────────────────────────────────────────
@@ -459,7 +472,7 @@ const createRoleQuiz = async (req, res, body) => {
   const count = await countsToday(userId);
   if (count(key, 'role') >= DAILY_LIMITS.role) {
     return res.status(429).json({ success: false, code: 'QUIZ_DAILY_LIMIT',
-      message: `You have used today's ${DAILY_LIMITS.role} role assessments for ${roleTitle}. Try again tomorrow.` });
+      message: `You have used today's ${DAILY_LIMITS.role} role assessments for ${roleTitle}. The limit resets at 12:00 AM Pakistan time.` });
   }
   const skills = selectRoleSkills(member);
   if (!skills.length) {
@@ -557,7 +570,7 @@ export const createQuiz = guarded('Could not start the quiz', withConsent(async 
   if (count(key, body.mode) >= DAILY_LIMITS[body.mode]) {
     const word = body.mode === 'full' ? 'full quizzes' : 'practice quizzes';
     return res.status(429).json({ success: false, code: 'QUIZ_DAILY_LIMIT',
-      message: `You have used today's ${DAILY_LIMITS[body.mode]} ${word} for ${owned.name}. Try again tomorrow.` });
+      message: `You have used today's ${DAILY_LIMITS[body.mode]} ${word} for ${owned.name}. The limit resets at 12:00 AM Pakistan time.` });
   }
 
   let weak;

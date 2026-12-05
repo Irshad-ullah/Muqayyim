@@ -24,17 +24,28 @@ export const SECTION_LABELS = {
   links_added: 'Required skills added',
   links_removed: 'Required skills removed',
   new_undescribed_skills: 'New skills without a description',
+  // Requirements that keep their key (so they are neither added nor removed) but change:
+  options_changed: 'Requirement options changed',
+  type_changed: 'Required ↔ optional changed',
 };
+
+const TYPE_LABELS = { essential: 'required', optional: 'optional' };
+const typeText = (t) => TYPE_LABELS[t] || t || '—';
+const optionsText = (list) => (list?.length ? list.join(' / ') : '(no options)');
 
 const pct = (v) => (v == null ? '—' : `${Number(v).toFixed(1)} %`);
 
 function describeItem(section, item) {
   if (section === 'new_undescribed_skills') return `${item.name} (${item.professions} profession${item.professions === 1 ? '' : 's'})`;
   if (section.startsWith('links_')) return `${item.title} → ${item.skill}${item.type ? ` (${item.type})` : ''}`;
+  if (section === 'options_changed') return `${item.title} → ${item.skill}: ${optionsText(item.from)} → ${optionsText(item.to)}`;
+  if (section === 'type_changed') return `${item.title} → ${item.skill}: ${typeText(item.from)} → ${typeText(item.to)}`;
   if (section === 'professions_changed') {
     const fields = Object.keys(item.changes || {});
+    const reqs = item.requirements_changed ? `${item.requirements_changed} requirement${item.requirements_changed === 1 ? '' : 's'}` : '';
+    const what = [...fields, ...(reqs ? [reqs] : [])];
     const kept = item.kept_admin_override?.length ? ` · kept admin override: ${item.kept_admin_override.join(', ')}` : '';
-    return `${item.title}: ${fields.length ? fields.join(', ') : 'no dataset change'}${kept}`;
+    return `${item.title}: ${what.length ? what.join(', ') : 'no dataset change'}${kept}`;
   }
   if (section === 'professions_removed') return `${item.title}${item.reason ? ` (${item.reason})` : ''}`;
   return `${item.title}${item.reactivated ? ' (reactivated)' : ''}`;

@@ -1,3 +1,4 @@
+import { evaluateRequirements, requirementContext } from './requirementStatus.js';
 import {
   LEARNING_NO_GAP_MATCH, LEVELS, MAX_PER_SKILL_RULE, MAX_RECOMMENDATIONS, WEAK_INTERVIEW_CATEGORY, WEIGHTS,
 } from '../config/readiness.js';
@@ -35,7 +36,6 @@ export const roleMember = (detail, professionId) =>
 
 // Every skill name that satisfies a requirement row: the row, the user's skill that matched it, a group's options.
 export const rowNames = (row) => [row.name, row.via?.name, ...(row.group?.alternatives || [])].filter(Boolean);
-const heldName = (row) => row.via?.name || row.name;
 
 export const matchComponent = ({ listEntry, detail, available, gone = false }) => {
   const score = listEntry?.score ?? detail?.score;
@@ -51,7 +51,7 @@ export const matchComponent = ({ listEntry, detail, available, gone = false }) =
  * skills verified by a skill quiz (source verified_skills); none → 0 not_started. Without a role assessment the
  * required skills come from the career-match detail; when that is unavailable, proof is unavailable.
  */
-export const proofComponent = ({ assessment, member, verifiedKeys, skillsChangedAt = null }) => {
+export const proofComponent = ({ assessment, member, verifiedKeys, skillsChangedAt = null, heldKeys = null }) => {
   if (assessment) {
     // Shown only (the score is unchanged): the assessment predates the user's latest skill change.
     const stale = skillsChangedAt && assessment.gradedAt && new Date(skillsChangedAt) > new Date(assessment.gradedAt);
@@ -60,8 +60,10 @@ export const proofComponent = ({ assessment, member, verifiedKeys, skillsChanged
         ...(stale ? { note: `assessment taken ${dayMonth(assessment.gradedAt)}, before your latest profile change` } : {}) } };
   }
   if (!member) return { score: null, status: UNAVAILABLE, details: { note: 'Career matching is temporarily unavailable.' } };
-  const required = member.required || [];
-  const verified = required.filter((row) => rowNames(row).some((n) => verifiedKeys.has(keyOf(n)))).length;
+  // Per requirement (an any-of group counts once), and only options the user still holds (requirementStatus.js).
+  const context = requirementContext({ heldKeys, verifiedSkills: [...verifiedKeys].map((k) => ({ skillKey: k, skill: k })) });
+  const required = evaluateRequirements(member, context).required;
+  const verified = required.filter((r) => r.status === 'verified').length;
   if (!required.length || !verified) {
     return { score: 0, status: NOT_STARTED, details: { source: null, verified: 0, required: required.length } };
   }
@@ -108,50 +110,39 @@ const dayMonth = (value) => new Date(value).toLocaleDateString('en-GB', { day: '
 const fraction = (s) => `${+Number(s.earned ?? 0).toFixed(1)}/${+Number(s.total ?? 0).toFixed(1)}`;
 
 /**
- * Strengths and gaps of one career, consistent with each other (no skill in both). A skill counts as HELD only when
- * it is in the user's CURRENT merged profile skills (`heldKeys`, skill keys); an old quiz or role-assessment result
- * of a skill the user removed is not a strength.
- *   gaps:      missing required skills; a role-assessment "strong" skill that is NOT held (with a note and an
- *              "Add to my skills" action); role-assessment "gap" / "partial" skills (unless quiz-verified and held)
- *   strengths: quiz-verified skills of the career that are held (with level); held required skills not yet verified;
- *              role-assessment "strong" skills that are held — none of them already a gap
- * `heldKeys` null = every skill counts as held (older callers).
+ * Strengths and gaps of one career, from the shared requirement status (requirementStatus.js), so they agree with My
+ * Skills: per requirement (an any-of group counts once), only skills in the user's CURRENT profile count as held.
+ *   strengths: quiz-verified requirements (with level; also optional ones), held requirements not yet verified, and
+ *              requirements proven "strong" in the role assessment — each by the option that satisfies it
+ *   gaps:      required requirements that are missing — also when only a related skill is held (a hint, no credit) —
+ *              then held ones that are partial / gap in the role assessment ("Needs practice", a Verify action);
+ *              a strong role result for an option that is not held adds an "Add to my skills" action. A role result
+ *              for an option of a requirement that is already met is a note, never a gap.
+ * `heldKeys` null = the AIServices status decides (older callers).
  */
 export const strengthsAndGaps = ({ member, verifiedSkills, assessment, heldKeys = null, roleTitle = '' }) => {
-  const held = (name) => !heldKeys || heldKeys.has(keyOf(name));
-  const rows = [...(member?.required || []), ...(member?.optional || [])];
-  const roleKeys = new Set(rows.flatMap(rowNames).map(keyOf));
-  const verifiedHeld = verifiedSkills.filter((v) => held(v.skill) && roleKeys.has(v.skillKey || keyOf(v.skill)));
-  const verifiedKeys = new Set(verifiedHeld.map((v) => v.skillKey || keyOf(v.skill)));
-  const bySkill = assessment?.result?.bySkill || [];
-  const strongNotHeld = new Map(bySkill.filter((s) => s.label === 'strong' && !held(s.skill)).map((s) => [keyOf(s.skill), s]));
-  const addNote = (s) => ({ note: `not in your profile, but you scored Strong (${fraction(s)}) in the ${roleTitle || 'role'} assessment`,
-    action: { label: 'Add to my skills', skill: s.skill } });
-
-  const gaps = dedupe([
-    ...(member?.required || []).filter((r) => r.status === 'missing').map((r) => {
-      const strong = rowNames(r).map((n) => strongNotHeld.get(keyOf(n))).find(Boolean);
-      return { skill: r.name, source: 'missing', ...(strong ? addNote(strong) : {}) };
-    }),
-    ...[...strongNotHeld.values()].map((s) => ({ skill: s.skill, source: 'role_assessment', label: 'strong', percent: s.percent,
-      ...addNote(s) })),
-    ...bySkill.filter((s) => (s.label === 'gap' || s.label === 'partial') && !verifiedKeys.has(keyOf(s.skill)))
-      .map((s) => ({ skill: s.skill, source: 'role_assessment', label: s.label, percent: s.percent })),
-  ], (g) => g.skill);
-  // A missing any-of group that a strong-not-held skill belongs to is listed once (the group, with the note).
-  const covered = new Set(gaps.filter((g) => g.source === 'missing' && g.action).map((g) => keyOf(g.action.skill)));
-  const finalGaps = gaps.filter((g) => !(g.source === 'role_assessment' && g.label === 'strong' && covered.has(keyOf(g.skill))));
-  const gapKeys = new Set(finalGaps.flatMap((g) => [keyOf(g.skill), ...(g.action ? [keyOf(g.action.skill)] : [])]));
-
-  const strengths = [];
-  for (const v of verifiedHeld) strengths.push({ skill: v.skill, source: 'verified', level: v.level });
-  for (const row of member?.required || []) {
-    if (row.status === 'matched' && held(heldName(row)) && !rowNames(row).some((n) => verifiedKeys.has(keyOf(n)))) {
-      strengths.push({ skill: heldName(row), source: 'held' });
-    }
-  }
-  for (const s of bySkill) if (s.label === 'strong' && held(s.skill)) strengths.push({ skill: s.skill, source: 'role_assessment', percent: s.percent });
-  return { strengths: dedupe(strengths, (x) => x.skill).filter((x) => !gapKeys.has(keyOf(x.skill))), gaps: finalGaps };
+  const context = requirementContext({ heldKeys, verifiedSkills, assessment, roleTitle });
+  const { required, optional } = evaluateRequirements(member, context);
+  const withNote = (r) => (r.note ? { note: r.note } : {});
+  const strengths = dedupe([
+    ...[...required, ...optional].filter((r) => r.status === 'verified')
+      .map((r) => ({ skill: r.primary, source: 'verified', level: r.verified.level, ...withNote(r) })),
+    ...required.filter((r) => r.status === 'held').map((r) => ({ skill: r.primary, source: 'held', ...withNote(r) })),
+    ...required.filter((r) => r.status === 'proven')
+      .map((r) => ({ skill: r.primary, source: 'role_assessment', percent: r.role?.percent, ...withNote(r) })),
+  ], (x) => x.skill);
+  const gaps = [
+    ...required.filter((r) => r.status === 'missing').map((r) => ({
+      skill: r.name, source: r.relatedOnly ? 'related' : 'missing',
+      ...(r.options.length > 1 ? { options: r.options } : {}),
+      ...(r.relatedVia ? { related: r.relatedVia } : {}),
+      ...withNote(r), ...(r.action ? { action: r.action } : {}),
+    })),
+    // Held but partial / gap in this career's latest role assessment: "Needs practice" (Verify, not Learn).
+    ...required.filter((r) => r.status === 'practice').map((r) => ({ skill: r.primary, source: 'practice', label: r.note,
+      ...(r.options.length > 1 ? { requirement: r.name } : {}), action: r.action })),
+  ];
+  return { strengths, gaps, requirements: required };
 };
 
 /** Strengths only (see strengthsAndGaps). */
@@ -164,35 +155,39 @@ const CATEGORY_LABELS = { technical: 'technical accuracy', communication: 'commu
 
 /**
  * Rule-based advice for one career, in this order, at most MAX_RECOMMENDATIONS:
- *  1. a missing required skill → Learn X (open the learning path, or create one from the career matches)
+ *  1. a missing required requirement (also related-only) → Learn X (open the learning path, or create one)
  *  2. a learning path that is not complete → Continue your learning path (c of t done)
- *  3. a held required skill that is not verified (and not "strong" in the latest role assessment) → Verify X
+ *  3. a held required requirement, not quiz-verified and not "strong" in the latest role assessment → Verify X
  *  4. no role assessment → Take the role assessment
  *  5. no interview for the career → Practise an interview for {role}; else the lowest latest category < 50 →
  *     Practise an interview — focus on {category}. Skipped while interview results are unavailable.
  * Rules 1 and 3 give at most MAX_PER_SKILL_RULE items each.
  */
-export const recommendationsOf = ({ role, member, path, progress, verifiedSkills, assessment, interview }) => {
+export const recommendationsOf = ({ role, member, path, progress, verifiedSkills, assessment, interview, heldKeys = null }) => {
   const out = [];
   const pathAction = path ? { label: 'Open learning path', path: `/learning-paths/${path._id}` } : null;
-  const verified = new Set(verifiedSkills.map((v) => v.skillKey || keyOf(v.skill)));
+  // Per requirement, from the shared status (requirementStatus.js): Learn = missing (also related-only), Verify = held
+  // but neither quiz-verified nor proven strong in this career's latest role assessment.
+  const required = evaluateRequirements(member, requirementContext({ heldKeys, verifiedSkills, assessment, roleTitle: role.title })).required;
 
-  for (const row of (member?.required || []).filter((r) => r.status === 'missing').slice(0, MAX_PER_SKILL_RULE)) {
-    out.push({ type: 'learn_skill', title: `Learn ${row.name}`, reason: `${role.title} requires ${row.name}, and it is not in your profile yet.`,
+  for (const r of required.filter((x) => x.status === 'missing').slice(0, MAX_PER_SKILL_RULE)) {
+    out.push({ type: 'learn_skill', title: `Learn ${r.name}`,
+      reason: r.relatedOnly
+        ? `${role.title} requires ${r.name}; ${r.relatedVia || 'your related skill'} is related but does not count.`
+        : `${role.title} requires ${r.name}, and it is not in your profile yet.`,
       action: pathAction || { label: 'Create a learning path', path: '/career-matches' } });
   }
   if (path && progress && progress.completed < progress.total) {
     out.push({ type: 'continue_learning', title: `Continue your learning path (${progress.completed} of ${progress.total} done)`,
       reason: 'Finishing the modules closes the skill gaps for this career.', action: pathAction });
   }
-  // Skills already rated "strong" in this career's latest role assessment get no "Verify X" (partial / gap still do).
-  // This changes advice only: a role assessment never counts as a verified skill.
-  const strong = new Set((assessment?.result?.bySkill || []).filter((s) => s.label === 'strong').map((s) => keyOf(s.skill)));
-  const unverified = (member?.required || [])
-    .filter((r) => r.status === 'matched' && !rowNames(r).some((n) => verified.has(keyOf(n)) || strong.has(keyOf(n))));
-  for (const row of unverified.slice(0, MAX_PER_SKILL_RULE)) {
-    const skill = heldName(row);
-    out.push({ type: 'verify_skill', title: `Verify ${skill}`, reason: 'A skill quiz turns a listed skill into proof.',
+  // A requirement proven "strong" in the role assessment gets no "Verify X" (advice only: never a verified skill);
+  // one that needs practice (partial / gap there) comes first.
+  const toVerify = [...required.filter((x) => x.status === 'practice'), ...required.filter((x) => x.status === 'held')];
+  for (const r of toVerify.slice(0, MAX_PER_SKILL_RULE)) {
+    const skill = r.primary;
+    out.push({ type: 'verify_skill', title: `Verify ${skill}`,
+      reason: r.status === 'practice' ? `${r.note}. A skill quiz shows what you know now.` : 'A skill quiz turns a listed skill into proof.',
       action: { label: 'Take the skill quiz', path: `/skill-verification?skill=${encodeURIComponent(skill)}` } });
   }
   if (!assessment) {

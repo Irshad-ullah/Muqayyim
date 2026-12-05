@@ -12,7 +12,7 @@ import Badge, { levelVariant as skillLevelVariant } from '../../components/Badge
 import { readinessService } from '../../services/readinessService.js';
 import { profileService } from '../../services/profileService.js';
 import {
-  COMPONENTS, FORMULA, INTERVIEW_CATEGORIES, detailText, levelVariant, nullReason, percentText, startAction,
+  COMPONENTS, INTERVIEW_CATEGORIES, formulaText, weightsOf, detailText, levelVariant, nullReason, percentText, startAction,
   statusText,
 } from './readinessRules.js';
 
@@ -113,12 +113,12 @@ function ScoreWidget({ data }) {
         </div>
         <div className="space-y-3">
           <ul className="space-y-3">
-            {COMPONENTS.map((c) => (
+            {COMPONENTS.map((c) => ({ ...c, weight: weightsOf(data.weights)[c.key] })).map((c) => (
               <ComponentRow key={c.key} name={c.key} label={c.label} weight={c.weight} component={data.components?.[c.key]}
                 professionId={sel.professionId} />
             ))}
           </ul>
-          <p className="text-xs text-slate-500" data-testid="formula">{FORMULA}</p>
+          <p className="text-xs text-slate-500" data-testid="formula">{formulaText(data.weights)}</p>
         </div>
       </div>
     </Widget>
@@ -191,9 +191,16 @@ function StrengthsGaps({ strengths, gaps, matchesOk, onAdded }) {
                 <li key={g.skill} className="text-sm text-slate-800" data-testid="gap">
                   <span className="flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-rose-500" aria-hidden="true" /> {g.skill}
-                    {g.source === 'missing' || g.label === 'strong' ? <Badge variant="not_yet">Missing</Badge>
-                      : <Badge variant="developing">{g.label === 'gap' ? 'Weak' : 'Partial'}</Badge>}
+                    {g.source === 'practice' ? <Badge variant="developing">Needs practice</Badge>
+                      : g.source === 'related' ? <Badge variant="not_yet">Missing (related only)</Badge>
+                        : <Badge variant="not_yet">Missing</Badge>}
                   </span>
+                  {g.source === 'practice' && g.label && <span className="block text-xs text-amber-800 ml-6" data-testid="gap-label">{g.label}</span>}
+                  {g.source === 'practice' && g.action?.path && (
+                    <Link to={g.action.path} className="btn-secondary text-xs py-1 px-2 ml-6 mt-1 inline-block" data-testid="gap-verify">
+                      {g.action.label} {g.skill}
+                    </Link>
+                  )}
                   {g.note && <span className="block text-xs text-teal-700 ml-6" data-testid="gap-note">{g.note}</span>}
                   {g.action?.label === 'Add to my skills' && (
                     <button type="button" className="btn-secondary text-xs py-1 px-2 ml-6 mt-1" disabled={Boolean(adding)}

@@ -30,7 +30,7 @@ export const assistErrorView = (error) => {
     case 'AI_CONSENT_REQUIRED':
       return { kind: 'consent', message: 'Please review the AI notice first.' };
     case 'LLM_QUOTA_EXCEEDED':
-      return { kind: 'quota', message: 'AI daily limit reached, try again tomorrow.' };
+      return { kind: 'quota', message: 'AI daily limit reached; it resets at 12:00 AM Pakistan time.' };
     case 'LLM_RATE_LIMITED':
       return { kind: 'busy', message: 'AI is busy, try again in a minute.' };
     default: // LLM_UNAVAILABLE / LLM_TIMEOUT / LLM_DISABLED / LLM_INVALID_OUTPUT / network

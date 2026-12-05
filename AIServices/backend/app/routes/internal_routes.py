@@ -4,6 +4,7 @@ by the API Gateway. Protected by X-Internal-Key.
 """
 
 import logging
+import re
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -14,8 +15,8 @@ from app.config.database import get_database
 from app.middleware.internal_auth import require_internal_key
 from app.services.embeddings.descriptions import text_mode
 from app.services.embeddings.model import get_embedder
-from app.services.embeddings.user_profiles import delete_user_skills, upsert_user_skills
-from app.services.quiz.bank import delete_user_seen
+from app.services.embeddings.user_profiles import upsert_user_skills
+from app.services.user_data import delete_user_data
 from app.services.embeddings.vector_store import unknown_skills
 
 logger = logging.getLogger(__name__)
@@ -67,14 +68,25 @@ async def put_user_skills(user_id: str, body: _UserSkillsIn):
 
 @router.delete("/embeddings/users/{user_id}")
 async def delete_user_skill_profile(user_id: str):
-    """Remove the user's skill profile and quiz seen-records (account deleted; Core calls this only then). Shared skill
-    vectors and the shared quiz bank stay."""
+    """Account deleted (older callers): the same as DELETE /internal/users/{user_id}/data. Shared skill vectors and the
+    shared quiz bank stay."""
     db = get_database()
     if db is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database not available")
-    deleted = await delete_user_skills(user_id)
-    await delete_user_seen(db, user_id)  # Module 7
-    return {"success": True, "deleted": deleted}
+    counts = await delete_user_data(db, user_id)
+    return {"success": True, "deleted": bool(counts["skill_profile"]), "data": counts}
+
+
+@router.delete("/users/{user_id}/data")
+async def delete_account_data(user_id: str):
+    """Account deleted: every piece of the user's data in AIServices (app/services/user_data.py). Idempotent."""
+    if not re.fullmatch(r"[0-9a-fA-F]{24}", user_id or ""):
+        return JSONResponse(status_code=400, content={"success": False, "code": "INVALID_USER_ID", "message": "Invalid user id"})
+    db = get_database()
+    if db is None:
+        return JSONResponse(status_code=503, content={"success": False, "code": "DATABASE_UNAVAILABLE",
+                                                       "message": "Database not available"})
+    return {"success": True, "data": await delete_user_data(db, user_id)}
 
 
 @router.get("/embeddings/unknown-skills")

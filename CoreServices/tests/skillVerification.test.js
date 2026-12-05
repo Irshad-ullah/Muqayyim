@@ -166,7 +166,7 @@ describe('GET /skills', () => {
     expect(react.attemptsLeft).toEqual({ full: 2, practice: 5 });
     expect(react.inProgressAttemptId).toBe(quiz.body.data.id);
     expect(react.verified).toBeNull();
-    expect(res.body.limits).toEqual({ full: 3, practice: 5, minutes: 30, timezone: 'Asia/Karachi' });
+    expect(res.body.limits).toEqual({ full: 3, practice: 5, minutes: 30, timezone: 'Asia/Karachi', verifiedPercent: 70 }); // audit L3
   });
 });
 
@@ -233,6 +233,7 @@ describe('POST /quizzes', () => {
     const limited = await start({ skill: 'React', mode: 'full' });
     expect(limited.status).toBe(429);
     expect(limited.body.code).toBe('QUIZ_DAILY_LIMIT');
+    expect(limited.body.message).toMatch(/The limit resets at 12:00 AM Pakistan time\.$/); // Asia/Karachi day (audit M1)
     expect(callsTo('assemble')).toHaveLength(3);
     const graded = await QuizAttempt.findOne({ status: 'graded' });
     for (let i = 0; i < 5; i += 1) {
@@ -320,7 +321,9 @@ describe('reading, autosave and time', () => {
   test('submit within the 30 s grace is accepted; later it expires (counted, no score); stale attempts expire on read', async () => {
     const a = (await start({ skill: 'React', mode: 'full' })).body.data;
     await QuizAttempt.updateOne({ _id: a.id }, { $set: { expiresAt: new Date(Date.now() - GRACE_MS + 5000) } });
-    expect((await submit(a.id, { answers: await answersFor(a.id) })).body.data.status).toBe('graded');
+    const gradedA = (await submit(a.id, { answers: await answersFor(a.id) })).body.data;
+    expect(gradedA.status).toBe('graded');
+    expect(gradedA.result.verified).toBe(['Advanced', 'Intermediate'].includes(gradedA.result.level)); // the backend verdict (audit L3)
 
     const b = (await start({ skill: 'React', mode: 'full' })).body.data;
     await QuizAttempt.updateOne({ _id: b.id }, { $set: { expiresAt: new Date(Date.now() - GRACE_MS - 1000) } });

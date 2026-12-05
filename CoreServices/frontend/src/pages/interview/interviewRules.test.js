@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CLOSING_LINE, applyStep, deadlineFrom, errorMessage, formatClock, openingLine, scoreText, secondsLeft, transcript, trendPoints,
+  CLOSING_LINE, applyStep, deadlineFrom, errorMessage, formatClock, openingLine, scoreText, secondsLeft, transcript,
 } from './interviewRules.js';
 
 const turn = (t, kind, prompt, answer = null) => ({ t, kind, prompt, answer });
@@ -58,16 +58,15 @@ test('the countdown starts from the server\'s remainingSec on the browser clock 
   assert.equal(formatClock(95), '01:35');
 });
 
-test('messages, score texts and the trend', () => {
+test('messages and score texts', () => {
   assert.match(errorMessage({ code: 'INTERVIEW_GENERATION_FAILED' }), /not counted/);
   assert.match(errorMessage({ code: 'LLM_RATE_LIMITED', retryAfterSeconds: 30 }), /30 seconds/);
   assert.match(errorMessage({ status: 500, message: 'trace' }), /on our side/);
   assert.equal(scoreText('confidence', null), 'N/A in text mode');
   assert.equal(scoreText('technical', 70), '70');
-  const trend = trendPoints([
-    { status: 'completed', overall: { total: 70 }, completedAt: '2026-12-03T10:00:00Z' },
-    { status: 'abandoned', overall: null, createdAt: '2026-12-02T10:00:00Z' },
-    { status: 'completed', overall: { total: 55 }, completedAt: '2026-12-01T10:00:00Z' },
-  ]);
-  assert.deepEqual(trend.map((p) => p.total), [55, 70]);
+  // Codes the backend sends that now have their own text (audit L5).
+  for (const code of ['INTERVIEW_COMPLETED', 'INTERVIEW_ABANDONED', 'TURN_NOT_CURRENT', 'TURN_NOT_STARTED', 'TURN_NOT_FOUND',
+    'LLM_INVALID_OUTPUT', 'DATABASE_UNAVAILABLE']) {
+    assert.doesNotMatch(errorMessage({ code, message: 'server text' }), /server text/, code);
+  }
 });

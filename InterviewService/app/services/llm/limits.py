@@ -6,7 +6,7 @@ LLM rate limits and the per-user quota (12), shared by every process through ai_
   rpm:<minute>        requests in this UTC minute   ≤ floor(LLM_RPM × LLM_LIMIT_FRACTION)
   tpm:<minute>        tokens in this UTC minute      ≤ floor(LLM_TPM × LLM_LIMIT_FRACTION)
   rpd:<pacific day>   requests today                 ≤ floor(LLM_RPD × LLM_LIMIT_FRACTION)
-  user:<ref>:<day>    one user's calls today         ≤ INTERVIEW_USER_DAILY_QUOTA
+  user:<ref>:<karachi day>  one user's calls today   ≤ INTERVIEW_USER_DAILY_QUOTA
 
 Module 7: the rpm / tpm / rpd counters are kept per API key profile (key_profiles.py) with the same limit values;
 the default profile keeps the ids above, another profile prefixes them ("assessment:rpd:<day>"). The per-user
@@ -14,8 +14,9 @@ quota is one counter for all profiles.
 
 Each check is ONE conditional upsert (the document is incremented only while under the limit; a
 full counter makes the upsert collide on _id → refused), so concurrent requests cannot overshoot.
-A later refusal rolls back the counters already taken. The day is the US Pacific calendar day,
-because Google resets daily quotas at midnight Pacific. Counters expire on their own (TTL).
+A later refusal rolls back the counters already taken. The per-KEY day (rpd) is the US Pacific calendar day, because
+Google resets daily quotas at midnight Pacific; the PER-USER day is the Asia/Karachi day, like every other per-user
+limit in Muqayyim (audit M1). Messages give both reset times in Pakistan time. Counters expire on their own (TTL).
 """
 
 from dataclasses import dataclass
@@ -55,6 +56,32 @@ def seconds_to_pacific_midnight(now: datetime) -> int:
     local = now.astimezone(timezone.utc) + pacific_offset(now)
     midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), timezone.utc)
     return max(1, ceil((midnight - local.replace(tzinfo=timezone.utc)).total_seconds()))
+
+
+# ── Asia/Karachi (UTC+5, no daylight saving): the day of every PER-USER limit (audit M1) ──
+KARACHI = timedelta(hours=5)
+
+
+def karachi_day(now: datetime) -> str:
+    return (now.astimezone(timezone.utc) + KARACHI).date().isoformat()
+
+
+def seconds_to_karachi_midnight(now: datetime) -> int:
+    local = now.astimezone(timezone.utc) + KARACHI
+    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), timezone.utc)
+    return max(1, ceil((midnight - local.replace(tzinfo=timezone.utc)).total_seconds()))
+
+
+def pacific_reset_in_pakistan(now: datetime) -> str:
+    """The Pakistan time at which the per-key daily counter (US Pacific day, = Google's reset) resets, e.g. "1:00 PM"
+    (12:00 PM while the US is on daylight time)."""
+    reset_utc = now.astimezone(timezone.utc) + timedelta(seconds=seconds_to_pacific_midnight(now))
+    local = reset_utc + KARACHI
+    hour = local.hour % 12 or 12
+    return f"{hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+
+
+USER_RESET_TEXT = "You have used today's AI assistance limit. It resets at 12:00 AM Pakistan time."
 
 
 def effective(limit: int) -> int:
@@ -103,11 +130,12 @@ async def acquire(db, user_ref: Optional[str], estimated_tokens: int, now: Optio
     day_expiry, minute_expiry = now + timedelta(days=2), now + timedelta(minutes=2)
     checks = []
     if user_ref:
-        checks.append((f"user:{user_ref}:{day}", "count", 1, settings.INTERVIEW_USER_DAILY_QUOTA, day_expiry,
-                       LLMQuotaExceeded(retry_after=to_midnight)))
+        checks.append((f"user:{user_ref}:{karachi_day(now)}", "count", 1, settings.INTERVIEW_USER_DAILY_QUOTA, day_expiry,
+                       LLMQuotaExceeded(USER_RESET_TEXT, retry_after=seconds_to_karachi_midnight(now))))
     if settings.INTERVIEW_LIMITS_ENABLED:  # off (development, or AI_LIMITS_ENABLED=false): no local per-key daily counter
         checks.append((f"{prefix}rpd:{day}", "count", 1, effective(settings.LLM_RPD), day_expiry, LLMRateLimited(
-            "AI assistance has reached today's limit for the whole service. It resets at midnight (US Pacific time).",
+            f"AI assistance has reached today's limit for the whole service. It resets at {pacific_reset_in_pakistan(now)} "
+            "Pakistan time.",
             retry_after=to_midnight)))
     checks += [
         (f"{prefix}rpm:{minute}", "count", 1, effective(settings.LLM_RPM), minute_expiry, LLMRateLimited(retry_after=to_next_minute)),

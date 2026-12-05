@@ -131,10 +131,10 @@ describe('setup page', () => {
   });
 
   test('a daily-limit error is explained', async () => {
-    interviewService.create.mockRejectedValue(Object.assign(err(429, 'INTERVIEW_DAILY_LIMIT'), { message: "You have used today's 3 mock interviews. Try again tomorrow." }));
+    interviewService.create.mockRejectedValue(Object.assign(err(429, 'INTERVIEW_DAILY_LIMIT'), { message: "You have used today's 3 mock interviews. The limit resets at 12:00 AM Pakistan time." }));
     renderAt('/interview');
     fireEvent.click(await screen.findByRole('button', { name: 'Start interview' }));
-    expect((await screen.findByTestId('start-error')).textContent).toMatch(/Try again tomorrow/);
+    expect((await screen.findByTestId('start-error')).textContent).toMatch(/resets at 12:00 AM Pakistan time/);
   });
 
   test('deleting a history entry asks for confirmation first', async () => {

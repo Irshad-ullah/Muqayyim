@@ -1,5 +1,6 @@
 // Module 7: framework-free rules for the skill-verification pages (unit-tested with `node --test`).
 
+// Fallback only: the backend sends `result.verified` and `limits.verifiedPercent` (audit L3).
 export const VERIFIED_PERCENT = 70;
 export const ANSWER_MAX = 1000;
 export const POLL_MS = 5000;
@@ -10,17 +11,19 @@ export const SEARCH_FROM = 15; // a search box once the list is longer than this
 export const SOURCE_LABELS = { manual: 'Profile', cv: 'CV', github: 'GitHub', learning: 'Learning path' };
 
 const MESSAGES = {
-  QUIZ_DAILY_LIMIT: "You have used today's attempts for this skill. Try again tomorrow.",
+  QUIZ_DAILY_LIMIT: "You have used today's attempts for this skill. The limit resets at 12:00 AM Pakistan time.",
   QUIZ_UNAVAILABLE: 'Skill quizzes are not available right now. Please try again later.',
   QUIZ_GENERATION_FAILED: 'We could not create your quiz right now. Please try again in a moment; this try was not counted.',
   QUIZ_BUSY: 'Skill quizzes are busy right now. Please try again in a minute.',
-  AI_DAILY_LIMIT: "You have used today's AI limit. It resets at midnight (US Pacific time).",
+  AI_DAILY_LIMIT: "You have used today's AI limit. It resets at 12:00 AM Pakistan time.",
   SKILL_NOT_IN_PROFILE: 'Add this skill to your profile first.',
   NO_WEAK_SUBTOPICS: 'That quiz has no weak areas to practise.',
   QUIZ_NOT_FOUND: 'This quiz was not found.',
   QUIZ_EXPIRED: 'Time is up for this quiz. It was not scored.',
   QUIZ_ALREADY_SUBMITTED: 'This quiz was already submitted.',
   SKILL_NOT_QUIZZABLE: 'A quiz cannot be made for this skill.',
+  AI_UNREACHABLE: 'Skill quizzes are temporarily unavailable. Please try again in a moment.',
+  NOT_GRADABLE: 'This quiz cannot be graded yet. Submit it first, or start a new one.',
   // role assessments (Part 5b)
   ROLE_NOT_MATCHED: 'This career is no longer in your career matches. Refresh the list and choose another one.',
   ROLE_TOO_FEW_QUESTIONS: 'We could not prepare enough questions for this role right now. Please try again later; this try was not counted.',
@@ -93,7 +96,7 @@ export const skillAction = (row) => {
   // Strong in a role assessment but not verified: only a skill quiz gives the badge (a role result never verifies).
   if (!row.verified && row.roleAssessment?.label === 'strong') base.label = 'Verify for a full badge';
   if (row.attemptsLeft.full <= 0) {
-    return { ...base, disabled: true, reason: "No full quizzes left today for this skill. Try again tomorrow." };
+    return { ...base, disabled: true, reason: "No full quizzes left today for this skill. The limit resets at 12:00 AM Pakistan time." };
   }
   return { ...base, disabled: false };
 };
@@ -104,9 +107,9 @@ export const roleResultText = (r) => {
   return `Role assessment: ${ROLE_LABELS[r?.label]?.text || r?.label || ''}${counts}`;
 };
 
-export const verifiedText = (percent) => (percent >= VERIFIED_PERCENT
+export const verifiedText = (percent, verified = percent >= VERIFIED_PERCENT, threshold = VERIFIED_PERCENT) => (verified
   ? 'Verified'
-  : `Not verified yet: ${VERIFIED_PERCENT} % or more verifies a skill`);
+  : `Not verified yet: ${threshold} % or more verifies a skill`);
 
 export const filterSkills = (rows, query) => {
   const q = query.trim().toLowerCase();
@@ -122,7 +125,7 @@ export const roleAction = (row, limit = 2) => {
   if (row.inProgressAttemptId) return { action: 'resume', label: 'Resume', disabled: false };
   const base = row.latest ? { action: 'retake', label: 'Retake' } : { action: 'start', label: 'Start' };
   if (row.attemptsLeft <= 0) {
-    return { ...base, disabled: true, reason: `No role assessments left today for this role (${limit} per day). Try again tomorrow.` };
+    return { ...base, disabled: true, reason: `No role assessments left today for this role (${limit} per day). The limit resets at 12:00 AM Pakistan time.` };
   }
   return { ...base, disabled: false };
 };

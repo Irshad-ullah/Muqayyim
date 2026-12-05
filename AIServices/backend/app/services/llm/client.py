@@ -160,12 +160,51 @@ def build_provider(profile: str = DEFAULT) -> Optional[Provider]:
     return None
 
 
+def build_fallback(profile: str = DEFAULT) -> Optional[Provider]:
+    """The LLM_FALLBACK_MODEL provider for a key profile (same key), or None when not configured (the default)."""
+    key = key_profiles.api_key(profile)
+    if settings.LLM_ENABLED and settings.LLM_PROVIDER == "gemini" and key and settings.LLM_FALLBACK_MODEL:
+        from app.services.llm.providers.gemini import GeminiProvider
+
+        return GeminiProvider(key, settings.LLM_FALLBACK_MODEL, settings.LLM_BASE_URL)
+    return None
+
+
+# Audit 2026-12-05 H5 (as InterviewService): LLM failures in the Admin Panel error log. Only the feature, prompt
+# version, error code, the provider's HTTP status, attempts and the NAMES of failed checks — never the prompt, the
+# answer or the user.
+FAILURE_LEVEL = {"LLM_INVALID_OUTPUT": "warning", "LLM_RATE_LIMITED": "warning", "LLM_QUOTA_EXCEEDED": "warning",
+                 "LLM_TIMEOUT": "warning", "LLM_UNAVAILABLE": "warning"}
+
+
+def report_failure(feature: str, prompt_ref: str, exc: LLMError, state: dict) -> None:
+    if exc.code == "LLM_DISABLED":
+        return
+    from app.services.error_logger import log_error
+
+    parts = [f"feature={feature}", f"prompt={prompt_ref}", f"code={exc.code}"]
+    if state.get("provider_status"):
+        parts.append(f"providerStatus={state['provider_status']}")
+    if state.get("attempts"):
+        parts.append(f"attempts={state['attempts']}")
+    if state.get("rejected"):
+        parts.append("checks=" + ",".join(state["rejected"]))
+    if state.get("fell_back"):
+        parts.append("fallback=used")
+    log_error(level=FAILURE_LEVEL.get(exc.code, "error"), module="llm", error_type=exc.code,
+              message="LLM call failed: " + " ".join(parts), status_code=getattr(exc, "status", None),
+              stack="")  # no stack: the failure is described by the fields above
+
+
 class LLMClient:
     def __init__(self, provider: Optional[Provider] = None, db=None,
                  sleep: Callable[[float], Any] = asyncio.sleep, jitter: Callable[[], float] = random.random,
-                 clock: Optional[Callable[[], datetime]] = None, providers: Optional[dict] = None):
+                 clock: Optional[Callable[[], datetime]] = None, providers: Optional[dict] = None,
+                 fallbacks: Optional[dict] = None):
         self.provider = provider  # the default profile's provider
         self.providers = dict(providers or {})  # other key profiles: {profile: provider or None}
+        # LLM_FALLBACK_MODEL per key profile ({profile: provider}); tried ONCE after a timeout / 503 (audit H5)
+        self.fallbacks = dict(fallbacks or {})
         self._db = db
         self._sleep = sleep
         self._jitter = jitter
@@ -236,8 +275,31 @@ class LLMClient:
 
     async def _call(self, request: LLMRequest, feature: str, user: str, prompt_ref: str, state: dict):
         """One provider call with retries (429 / 5xx only). Every attempt takes a global request slot (of the
-        profile in `state`)."""
-        provider, profile = state["provider"], state["profile"]
+        profile in `state`). After a timeout / unavailable answer, the profile's fallback model (if any) once."""
+        try:
+            return await self._call_provider(state["provider"], request, state)
+        except (LLMTimeout, LLMUnavailable):
+            fallback = self.fallbacks.get(state["profile"])
+            if fallback is None or state.get("fell_back"):
+                raise
+            state["fell_back"] = True
+            state["provider"] = fallback
+            taken = await limits.acquire(self.db, None, self._estimate(request), self._clock(), profile=state["profile"])
+            state["taken"].append(taken)
+            state["attempts"] += 1
+            logger.warning("llm fallback model feature=%s model=%s", feature, getattr(fallback, "model", "?"))
+            try:
+                return await fallback.generate(request, settings.LLM_TIMEOUT_S)
+            except ProviderTimeout:
+                raise LLMTimeout()
+            except ProviderError as exc:
+                state["provider_status"] = exc.status
+                if exc.status == 429:
+                    raise LLMRateLimited(retry_after=int(exc.retry_after or 60))
+                raise LLMUnavailable()
+
+    async def _call_provider(self, provider, request: LLMRequest, state: dict):
+        profile = state["profile"]
         for attempt in range(settings.LLM_MAX_RETRIES + 1):
             if state["attempts"] > 0:  # the first slot was taken with the user's quota
                 taken = await limits.acquire(self.db, None, self._estimate(request), self._clock(), profile=profile)
@@ -248,6 +310,7 @@ class LLMClient:
             except ProviderTimeout:
                 raise LLMTimeout()
             except ProviderError as exc:
+                state["provider_status"] = exc.status
                 last = attempt == settings.LLM_MAX_RETRIES
                 if not exc.retryable or last:
                     if exc.status == 429:
@@ -273,6 +336,7 @@ class LLMClient:
             logger.error("llm key missing feature=%s profile=%s variable=%s", feature, profile,
                          key_profiles.key_setting(profile))  # the variable NAME only
             await self._record(feature, user, template.ref, "key_missing", profile=profile)
+            report_failure(feature, template.ref, LLMKeyMissing(profile), {})
             raise
         except LLMDisabled:
             await self._record(feature, user, template.ref, "disabled", profile=profile)
@@ -337,7 +401,8 @@ class LLMClient:
                       "LLM_INVALID_OUTPUT": "invalid_output"}.get(exc.code, "unavailable")
             await self._record(feature, user, template.ref, status, state["attempts"], tokens_in, tokens_out,
                                round((time.perf_counter() - started) * 1000), state["rejected"] or None,
-                               provider_obj=provider, profile=profile)
+                               provider_obj=state.get("provider", provider), profile=profile)
+            report_failure(feature, template.ref, exc, state)
             raise
         latency = round((time.perf_counter() - started) * 1000)
         if state["taken"]:
@@ -345,7 +410,7 @@ class LLMClient:
         if not partial and use_cache:  # a partial answer is never cached (a cache hit is parsed with the strict schema)
             await cache.put(self.db, key, user, feature, text)
         await self._record(feature, user, template.ref, "partial" if partial else "ok", state["attempts"], tokens_in,
-                           tokens_out, latency, state["rejected"] or None, provider_obj=provider, profile=profile)
+                           tokens_out, latency, state["rejected"] or None, provider_obj=state.get("provider", provider), profile=profile)
         return LLMResult(text=text, data=data, input_tokens=tokens_in, output_tokens=tokens_out, latency_ms=latency,
                          attempts=state["attempts"], model=response.model or model, prompt_ref=template.ref,
                          partial=partial, reject_reason=state["rejected"] or None)
@@ -370,7 +435,8 @@ def get_llm_client() -> LLMClient:
     global _client
     if _client is None:
         _client = LLMClient(build_provider(), providers={p: build_provider(p) for p in key_profiles.profiles()
-                                                          if p != DEFAULT})
+                                                          if p != DEFAULT},
+                            fallbacks={p: f for p in key_profiles.profiles() if (f := build_fallback(p)) is not None})
     return _client
 
 
