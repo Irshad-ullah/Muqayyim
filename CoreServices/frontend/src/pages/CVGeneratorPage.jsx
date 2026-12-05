@@ -250,7 +250,7 @@ export default function CVGeneratorPage() {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar />
-        <main className="pt-16 flex items-center justify-center" style={{ minHeight: 'calc(100vh - 4rem)' }}>
+        <main className="flex items-center justify-center" style={{ minHeight: 'calc(100vh - var(--topbar-height))' }}>
           <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
         </main>
       </div>
@@ -261,7 +261,7 @@ export default function CVGeneratorPage() {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar />
-        <main className="pt-16">
+        <main>
           <div className="max-w-xl mx-auto px-4 py-16">
             <div className="card p-10 text-center">
               <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
@@ -286,7 +286,7 @@ export default function CVGeneratorPage() {
     <div className="min-h-screen bg-slate-50">
       <Navbar />
 
-      <main className="pt-16">
+      <main>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {/* Header */}
           <div className="flex items-center justify-between gap-4 flex-wrap mb-5">
@@ -410,7 +410,7 @@ export default function CVGeneratorPage() {
             </div>
 
             {/* Live preview */}
-            <div className="lg:sticky lg:top-20">
+            <div className="lg:sticky lg:top-[calc(var(--topbar-height)+1rem)]">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-bold text-slate-700">Live preview</h2>
                 <span className="text-xs text-slate-400">Use “Preview PDF” for exact page breaks</span>

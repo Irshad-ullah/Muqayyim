@@ -295,7 +295,8 @@ async def test_with_limits_off_there_is_no_daily_limit_and_no_user_quota(env, mo
         await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
     ids = [d["_id"] async for d in env.db.llm_limits.find({}, {"_id": 1})]
     assert not any(str(i).startswith("user:") for i in ids)  # the per-user daily quota is not counted
-    assert any(str(i).startswith(("rpm", "minute", "global", "key")) or ":" in str(i) for i in ids)  # the per-minute limiter is
+    assert not any(":rpd:" in str(i) or str(i).startswith("rpd:") for i in ids)  # nor the local per-key daily counter
+    assert any("rpm:" in str(i) for i in ids)  # the per-minute limiter is
 
 
 async def test_with_limits_on_the_daily_limit_and_user_quota_apply(env, monkeypatch):
@@ -307,6 +308,7 @@ async def test_with_limits_on_the_daily_limit_and_user_quota_apply(env, monkeypa
     assert (limited.status_code, limited.json()["code"]) == (429, "INTERVIEW_DAILY_LIMIT")
     ids = [str(d["_id"]) async for d in env.db.llm_limits.find({}, {"_id": 1})]
     assert any(i.startswith("user:") for i in ids)
+    assert any("rpd:" in i for i in ids)  # the local per-key daily counter
     env.now.advance(14 * 3600)  # past midnight in Karachi
     assert (await new_interview(env, role=CLOUD))["status"] == "in_progress"
 
@@ -324,6 +326,28 @@ def test_limits_are_on_by_default_and_the_user_quota_is_3_times_the_worst_case_i
     example = (_Path(settings_module.__file__).parents[2] / ".env.example").read_text(encoding="utf8")
     lines = example.splitlines()
     assert "INTERVIEW_LIMITS_ENABLED=true" in lines and "INTERVIEW_USER_DAILY_QUOTA=276" in lines
+    assert "AI_LIMITS_ENABLED=true" in lines
+    assert 'os.getenv("AI_LIMITS_ENABLED", "true")' in source
+
+
+def test_ai_limits_enabled_false_is_an_alias_and_logs_one_warning(monkeypatch, caplog):
+    """AI_LIMITS_ENABLED=false (the AIServices variable) turns the interview limits off too; either one false wins."""
+    from app import main
+    from app.config import settings as settings_module
+    cases = [({"INTERVIEW_LIMITS_ENABLED": "true", "AI_LIMITS_ENABLED": "true"}, True),
+             ({"INTERVIEW_LIMITS_ENABLED": "true", "AI_LIMITS_ENABLED": "false"}, False),
+             ({"INTERVIEW_LIMITS_ENABLED": "false", "AI_LIMITS_ENABLED": "true"}, False),
+             ({"INTERVIEW_LIMITS_ENABLED": "false", "AI_LIMITS_ENABLED": "false"}, False)]
+    for env_values, expected in cases:
+        for name, value in env_values.items():
+            monkeypatch.setenv(name, value)
+        assert settings_module.Settings().INTERVIEW_LIMITS_ENABLED is expected, env_values
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(main.settings, "INTERVIEW_LIMITS_ENABLED", True)
+    assert main.warn_if_ai_limits_disabled() is False and "AI limits disabled" not in caplog.text
+    monkeypatch.setattr(main.settings, "INTERVIEW_LIMITS_ENABLED", False)
+    assert main.warn_if_ai_limits_disabled() is True
+    assert caplog.text.count("AI limits disabled — development only") == 1
 
 # ── datetimes / remaining time ────────────────────────────────────────────────
 async def test_api_datetimes_are_timezone_aware_and_remaining_sec_is_computed_on_the_server(env):
@@ -956,6 +980,52 @@ async def test_internal_routes_need_the_key_and_report_the_summary(env):
         assert res["completed"] == 2 and res["latest"]["roleTitle"] == "Web Developer"
         deleted = await c.delete(f"/internal/users/{USER}/interviews", headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
         assert deleted.json()["data"] == {"deleted": 2}
+
+
+def _done(user, role_id, title, total, minutes, **cats):
+    """A completed interview document (Module 9 summary tests insert these directly)."""
+    overall = {"technical": total, "communication": total, "problemSolving": total, "confidence": None, "total": total}
+    return {"userId": user, "status": "completed", "roleId": role_id, "roleTitle": title, "difficulty": "medium", "mode": "text",
+            "completedAt": datetime(2026, 12, 1, tzinfo=timezone.utc) + timedelta(minutes=minutes),
+            "overall": {**overall, **cats}}
+
+
+async def test_summary_by_role_averages_the_last_3_of_that_role_only(env):
+    db = env.db
+    await db.interview_sessions.insert_many([
+        _done(USER, "esco:web", "Web Developer", 10, 1), _done(USER, "esco:web", "Web Developer", 40, 2),
+        _done(USER, "esco:web", "Web Developer", 50, 3), _done(USER, "esco:web", "Web Developer", 61, 4, technical=70),
+        _done(USER, "onet:data", "Data Analyst", 90, 5),
+        {"userId": USER, "status": "completed", "domain": "Legacy", "completedAt": datetime(2026, 11, 1, tzinfo=timezone.utc),
+         "overall": {"total": 5}},  # no roleId: counted, never in byRole
+        {**_done(USER, "esco:web", "Web Developer", 99, 6), "status": "abandoned"},  # not completed
+        _done(OTHER, "esco:web", "Web Developer", 100, 7),  # another user
+    ])
+    data = await sessions.summary_for(db, USER)
+    assert data["completed"] == 6 and data["latest"]["roleId"] == "onet:data"  # existing fields kept
+    assert data["trend"] == [10, 40, 50, 61, 90]
+    by = {r["roleId"]: r for r in data["byRole"]}
+    assert set(by) == {"esco:web", "onet:data"}
+    web = by["esco:web"]
+    assert web["completed"] == 4 and web["roleTitle"] == "Web Developer"
+    assert web["avgLast3Total"] == 50.3  # (40 + 50 + 61) / 3: the oldest (10) is not among the last 3
+    assert web["latest"] == {"technical": 70, "communication": 61, "problemSolving": 61, "confidence": None, "total": 61}
+    assert web["lastCompletedAt"] == datetime(2026, 12, 1, 0, 4, tzinfo=timezone.utc)
+    assert by["onet:data"]["avgLast3Total"] == 90 and by["onet:data"]["completed"] == 1
+
+
+async def test_summary_history_is_the_last_20_oldest_first(env):
+    await env.db.interview_sessions.insert_many([_done(USER, "esco:web", "Web Developer", i, i) for i in range(25)])
+    data = await sessions.summary_for(env.db, USER)
+    history = data["history"]
+    assert len(history) == 20 and [h["total"] for h in history] == list(range(5, 25))
+    assert set(history[0]) == {"sessionId", "completedAt", "roleId", "roleTitle", "difficulty", "mode", "technical",
+                               "communication", "problemSolving", "confidence", "total"}
+    newest = await env.db.interview_sessions.find_one({"overall.total": 24})
+    assert history[-1]["sessionId"] == str(newest["_id"]) and history[-1]["difficulty"] == "medium"
+    assert history[-1]["mode"] == "text"
+    empty = await sessions.summary_for(env.db, OTHER)
+    assert empty["byRole"] == [] and empty["history"] == [] and empty["latest"] is None
 
 
 # ── session isolation, repeats, prompting penalty, prompt rules ───────────────

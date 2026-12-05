@@ -54,7 +54,7 @@ import copy
 import logging
 import math
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -896,7 +896,8 @@ async def abandon(db, user_id: str, session_id: str) -> dict:
 async def summary_for(db, user_id: str) -> dict:
     await expire_stale(db, user_id)
     completed = [d async for d in db[SESSIONS].find({"userId": user_id, "status": "completed"},
-                                                    {"overall": 1, "completedAt": 1, "roleId": 1, "roleTitle": 1, "domain": 1})
+                                                    {"overall": 1, "completedAt": 1, "roleId": 1, "roleTitle": 1, "domain": 1,
+                                                     "difficulty": 1, "mode": 1})
                  .sort("completedAt", -1)]
     latest = completed[0] if completed else None
     return {
@@ -904,7 +905,40 @@ async def summary_for(db, user_id: str) -> dict:
         "lastCompletedAt": _aware(latest["completedAt"]) if latest else None,
         "latest": ({**_role(latest), **(latest.get("overall") or {})} if latest else None),
         "trend": [d["overall"]["total"] for d in reversed(completed[:5]) if d.get("overall")],
+        "byRole": _by_role(completed),
+        "history": [{"sessionId": str(d["_id"]), "completedAt": _aware(d["completedAt"]), **_role(d),
+                     "difficulty": d.get("difficulty"), "mode": d.get("mode"), **_categories(d)}
+                    for d in reversed(completed[:SUMMARY_HISTORY])],
     }
+
+
+# Module 9 (Career Readiness Dashboard): per-role numbers and the recent history, from completed interviews only.
+SUMMARY_HISTORY = 20  # history: the last 20 completed interviews, oldest first
+SUMMARY_ROLE_LAST_N = 3  # byRole.avgLast3Total: the mean total of the role's last 3 completed interviews
+_CATEGORIES = ("technical", "communication", "problemSolving", "confidence", "total")
+
+
+def _categories(doc: dict) -> dict:
+    overall = doc.get("overall") or {}
+    return {k: overall.get(k) for k in _CATEGORIES}
+
+
+def _by_role(completed: List[dict]) -> List[dict]:
+    """One entry per roleId (newest interview first in `completed`); interviews without a roleId (created before
+    roles existed) are left out, because they cannot be joined to a career."""
+    groups: Dict[str, List[dict]] = {}
+    for d in completed:
+        if d.get("roleId"):
+            groups.setdefault(d["roleId"], []).append(d)
+    out = []
+    for role_id, docs in groups.items():
+        totals = [d["overall"]["total"] for d in docs[:SUMMARY_ROLE_LAST_N]
+                  if isinstance((d.get("overall") or {}).get("total"), (int, float))]
+        out.append({**_role(docs[0]), "roleId": role_id, "completed": len(docs),
+                    "lastCompletedAt": _aware(docs[0]["completedAt"]),
+                    "avgLast3Total": round(sum(totals) / len(totals), 1) if totals else None,
+                    "latest": _categories(docs[0])})
+    return out
 
 
 async def delete_user(db, user_id: str) -> int:

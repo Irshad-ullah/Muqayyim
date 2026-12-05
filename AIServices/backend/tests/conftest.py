@@ -77,3 +77,13 @@ def llm_never_calls_the_real_provider(request, monkeypatch):
     llm_client.use_llm_client(llm_client.LLMClient(None))  # disabled unless a test installs its own
     yield
     llm_client.use_llm_client(None)
+
+
+@pytest.fixture(autouse=True)
+def ai_limits_on_by_default(monkeypatch):
+    """Every test starts with the daily AI limits ON (the production default), whatever the developer's local .env says
+    (AI_LIMITS_ENABLED=false is a development switch). A test about the flag sets it itself."""
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "AI_LIMITS_ENABLED", True)
+    yield

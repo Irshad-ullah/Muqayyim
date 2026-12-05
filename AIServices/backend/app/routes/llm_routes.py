@@ -47,6 +47,7 @@ async def status():
             "effective": {"rpm": limits.effective(settings.LLM_RPM), "tpm": limits.effective(settings.LLM_TPM),
                           "rpd": limits.effective(settings.LLM_RPD)},
             "user_daily_quota": settings.LLM_USER_DAILY_QUOTA,
+            "daily_limits_enabled": settings.AI_LIMITS_ENABLED,  # AI_LIMITS_ENABLED=false: development only
             "cache_ttl_days": settings.LLM_CACHE_TTL_DAYS,
             "timeout_s": settings.LLM_TIMEOUT_S,
         },

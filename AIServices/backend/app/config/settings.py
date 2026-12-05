@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     LLM_RPD: int = int(os.getenv("LLM_RPD", "100"))
     LLM_LIMIT_FRACTION: float = float(os.getenv("LLM_LIMIT_FRACTION", "0.8"))
     LLM_USER_DAILY_QUOTA: int = int(os.getenv("LLM_USER_DAILY_QUOTA", "20"))
+    # Development switch: false skips the per-user daily AI quota and the local per-key DAILY counter (rpd) for every
+    # AIServices feature. The per-minute pacing (rpm / tpm, against Google's own 429s) and all other checks stay on.
+    # InterviewService reads the same variable (one line in each .env turns both off).
+    AI_LIMITS_ENABLED: bool = os.getenv("AI_LIMITS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
     LLM_CACHE_TTL_DAYS: int = int(os.getenv("LLM_CACHE_TTL_DAYS", "7"))
 
     # CORS Configuration

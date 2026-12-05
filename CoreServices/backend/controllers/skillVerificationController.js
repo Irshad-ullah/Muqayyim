@@ -11,6 +11,7 @@ import { requestAssemble, requestAssembleRole, requestGrade } from '../services/
 import { logError } from '../services/errorLogger.js';
 import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
 import { mergedSkills } from '../services/skillEmbeddingSync.js';
+import { careerNeeds } from '../services/careerNeeds.js';
 import { answersSchema, createQuizSchema, parse, submitSchema } from '../validation/skillVerificationSchemas.js';
 import { handleServerError } from '../utils/serverError.js';
 
@@ -329,12 +330,39 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
   const userId = req.user.userId;
   const profile = await Profile.findOne({ userId }).select('skills verifiedSkills').lean();
   await expireStale({ userId });
-  const [count, open, gradedFull] = await Promise.all([
+  const targets = await ensureTargets(userId);
+  const [count, open, gradedFull, needs, paths, gradedRoles] = await Promise.all([
     countsToday(userId),
     QuizAttempt.find({ userId, status: { $in: ['in_progress', 'grading'] } }).select('skillKey status mode').lean(),
     QuizAttempt.find({ userId, mode: 'full', status: 'graded' }).sort({ gradedAt: -1 })
       .select('skillKey gradedAt result.percent result.level result.weakSubtopics').lean(),
+    // Module 7/9: which selected careers need each skill (career-match details; AI down → matching 'unavailable').
+    careerNeeds(req, targets),
+    targets.length ? LearningPath.find({ userId, professionId: { $in: targets.map((t) => t.professionId) } })
+      .select('professionId').lean() : [],
+    // Role-assessment results per skill (shown only; never verifies a skill): newest first.
+    QuizAttempt.find({ userId, mode: 'role', status: 'graded' }).sort({ gradedAt: -1 })
+      .select('professionId roleTitle gradedAt result.bySkill').lean(),
   ]);
+  const roleResult = new Map(); // skill key → the result from the MOST RECENT graded role assessment that included it
+  for (const a of gradedRoles) {
+    for (const s of a.result?.bySkill || []) {
+      const k = skillKeyOf(s.skill);
+      if (k && !roleResult.has(k)) {
+        roleResult.set(k, { label: s.label, earned: s.earned, total: s.total, percent: s.percent, roleTitle: a.roleTitle,
+          professionId: a.professionId, gradedAt: a.gradedAt, attemptId: String(a._id) });
+      }
+    }
+  }
+  const pathOf = new Map(paths.map((p) => [p.professionId, String(p._id)]));
+  // Per selected career: its latest graded role assessment (shown only; never verifies a skill).
+  const careerRole = new Map();
+  for (const a of gradedRoles) {
+    if (!careerRole.has(a.professionId)) {
+      careerRole.set(a.professionId, { attemptId: String(a._id), gradedAt: a.gradedAt, bySkill: (a.result?.bySkill || [])
+        .map((s) => ({ skill: s.skill, label: s.label, earned: s.earned, total: s.total, percent: s.percent })) });
+    }
+  }
   const verified = new Map((profile?.verifiedSkills || []).map((v) => [v.skillKey, v]));
   const latest = new Map();
   for (const a of gradedFull) if (!latest.has(a.skillKey)) latest.set(a.skillKey, a);
@@ -351,10 +379,14 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
       gradingAttemptId: open.find((a) => a.skillKey === key && a.status === 'grading')?._id?.toString() || null,
       lastFull: last ? { attemptId: String(last._id), percent: last.result.percent, level: last.result.level,
         weakSubtopics: last.result.weakSubtopics || [], gradedAt: last.gradedAt } : null,
+      ...(needs.matching === 'ok' ? { neededFor: needs.neededFor(name) } : {}),
+      roleAssessment: roleResult.get(key) || null,
     };
   });
   return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
-    timezone: 'Asia/Karachi' } });
+    timezone: 'Asia/Karachi' }, matching: needs.matching,
+  careers: needs.careers.map((c) => ({ ...c, learningPathId: pathOf.get(c.professionId) || null,
+    roleAssessment: careerRole.get(c.professionId) || null })) });
 }));
 
 // ── role assessment (Part 4b) ───────────────────────────────────────────────

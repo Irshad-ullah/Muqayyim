@@ -1,5 +1,5 @@
 import {
-  Activity, BarChart3, Compass, FileText, FileUp, GraduationCap, LayoutDashboard, Mic, Network, PenSquare, ScrollText, ShieldCheck,
+  Activity, BarChart3, Compass, FileText, FileUp, Gauge, GraduationCap, LayoutDashboard, Mic, Network, PenSquare, ScrollText, ShieldCheck,
   User, Users,
 } from 'lucide-react';
 
@@ -25,6 +25,7 @@ export const NAV_GROUPS = [
     items: [
       { label: 'Career Matches', path: '/career-matches', icon: Compass },
       { label: 'Learning Paths', path: '/learning-paths', icon: GraduationCap },
+      { label: 'Career Readiness', path: '/career-readiness', icon: Gauge },
     ],
   },
   {

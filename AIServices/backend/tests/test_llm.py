@@ -49,7 +49,8 @@ def test_prompts(tmp_path, monkeypatch):
 async def db(real_db, monkeypatch):  # noqa: F811
     await llm_client.ensure_llm_indexes(real_db)
     for name, value in {"LLM_RPM": 100, "LLM_TPM": 10_000_000, "LLM_RPD": 1000, "LLM_LIMIT_FRACTION": 0.8,
-                        "LLM_USER_DAILY_QUOTA": 20, "LLM_MAX_RETRIES": 2, "LLM_CACHE_TTL_DAYS": 7}.items():
+                        "LLM_USER_DAILY_QUOTA": 20, "LLM_MAX_RETRIES": 2, "LLM_CACHE_TTL_DAYS": 7,
+                        "AI_LIMITS_ENABLED": True}.items():  # a developer .env may turn them off
         monkeypatch.setattr(settings, name, value)
     return real_db
 
@@ -171,6 +172,44 @@ async def test_daily_and_token_limits(db, monkeypatch):
     monkeypatch.setattr(settings, "LLM_TPM", 100)  # effective 80 tokens: a 1,024-token budget never fits
     with pytest.raises(LLMRateLimited):
         await client.generate_text("cv_assist", "echo", user_id="u1", values=values("c"))
+
+
+async def test_ai_limits_disabled_skips_the_user_quota_and_the_daily_counter_only(db, monkeypatch):
+    """AI_LIMITS_ENABLED=false (development): no per-user daily quota and no local per-key daily counter;
+    the per-minute pacing still refuses."""
+    monkeypatch.setattr(settings, "AI_LIMITS_ENABLED", False)
+    monkeypatch.setattr(settings, "LLM_USER_DAILY_QUOTA", 1)
+    monkeypatch.setattr(settings, "LLM_RPD", 2)  # effective 1
+    monkeypatch.setattr(settings, "LLM_RPM", 5)  # effective 4
+    client, fake, _ = make(db)
+    for i in range(4):  # past both the user quota (1) and the daily counter (1)
+        await client.generate_text("cv_assist", "echo", user_id="u1", values=values(f"off{i}"))
+    assert len(fake.requests) == 4
+    ids = [d["_id"] async for d in db[limits.LIMITS].find({}, {"_id": 1})]
+    assert not any(i.startswith("user:") or ":rpd:" in i or i.startswith("rpd:") for i in ids)  # nothing counted
+    with pytest.raises(LLMRateLimited) as err:  # the 5th call in the same minute: per-minute pacing still on
+        await client.generate_text("cv_assist", "echo", user_id="u1", values=values("off5"))
+    assert 0 < err.value.retry_after <= 60
+
+
+def test_ai_limits_flag_parsing_default_and_startup_warning(monkeypatch, caplog):
+    import inspect
+    from app import main
+    from app.config import settings as settings_module
+
+    for value, expected in (("false", False), ("0", False), ("no", False), ("true", True), ("TRUE", True), ("1", True)):
+        monkeypatch.setenv("AI_LIMITS_ENABLED", value)
+        assert settings_module.Settings().AI_LIMITS_ENABLED is expected
+    # The default is on (a developer's own .env may say otherwise, so the source and .env.example are checked).
+    assert 'os.getenv("AI_LIMITS_ENABLED", "true")' in inspect.getsource(settings_module)
+    example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf8")
+    assert "AI_LIMITS_ENABLED=true" in example.splitlines()
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(main.settings, "AI_LIMITS_ENABLED", True)
+    assert main.warn_if_ai_limits_disabled() is False and "AI limits disabled" not in caplog.text
+    monkeypatch.setattr(main.settings, "AI_LIMITS_ENABLED", False)
+    assert main.warn_if_ai_limits_disabled() is True
+    assert "AI limits disabled — development only" in caplog.text
 
 
 async def test_concurrent_calls_cannot_overshoot_the_limit(db, monkeypatch):

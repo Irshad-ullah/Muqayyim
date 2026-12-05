@@ -1595,3 +1595,115 @@ backend change (every field needed was already returned).
   probes); `mockImplementationOnce` queues leaked between specs (`mockReset`); pytest run at the same time as the live
   tests wiped the shared `interview_db_test` (never run them together); edit scripts lost escapes (`\n`) and CRLF
   (re-applied with exact edits).
+
+## Module 9 Part 2 — Career Readiness Dashboard: readiness backend (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module9-readiness`, uncommitted changes on `cd85627` · test run
+`2026-12-05T112407-cd85627` (all suites).
+
+- **Change:** new `GET /api/readiness[?roleId=]` in CoreServices (auth required; an aggregator with no data of its
+  own): per selected career (`Profile.targetRoles`, at most 10) a readiness score = proof 0.40 + match 0.20 + interview
+  0.25 + learning 0.15, rounded, with levels Job-ready ≥ 80 / Almost ready 60–79 / Developing 40–59 / Getting started
+  < 40 (`backend/config/readiness.js`; pure scoring in `backend/services/readiness.js`). Each component has a status
+  (`measured` / `not_started` / `not_needed` / `unavailable`); match or proof unavailable → readiness `null`; interview
+  unavailable → 0 with a note. Proof = latest graded role assessment, else the share of the role's required skills
+  verified by a quiz. Response: roles, closest, selected role's components, strengths, gaps, up to 5 rule-based
+  recommendations, top 5 matches, learning paths with pending modules, interview history, and per-widget `sections`
+  (matches / interviews ok or unavailable). External parts fetched in parallel; match details at most 3 at a time.
+  InterviewService `/internal/users/{userId}/interview-summary` gains `byRole` (count, last date, mean of the last 3
+  totals, latest categories per `roleId`) and `history` (last 20, oldest first); existing fields unchanged. Core
+  `interviewClient.getInterviewSummary` (5 s timeout). Gateway: `/api/readiness` → Core with the long AI timeout,
+  listed in `/health`. No existing module's scoring changed.
+- **Automated tests (all passed):** AI 747 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; **Interview
+  113 passed, 2 deselected**; **Core 390** (29 suites); **Gateway 101** (13 suites); frontend 299 (69 node + 230 Vitest).
+- **New test files:**
+  - Core `readiness.test.js` — formula and levels, components and statuses, proof source, strengths / gaps,
+    recommendation rules, order and caps, concurrency helper (17 unit tests).
+  - Core `readinessApi.test.js` — `/api/readiness` with fake AIServices and InterviewService: three careers end to end,
+    `?roleId=`, missing parts, other users' data, no selected careers, AIServices down, InterviewService down, a career
+    no longer matched, auth (8).
+  - GW `readinessRoute.test.js` — proxy to Core with the token and query, long AI timeout for `GET /api/readiness`
+    only, `/health` entry (4).
+- **Changed tests:** Interview `test_interview.py` — 2 new summary tests (`byRole` averages the last 3 of that role
+  only, legacy and other users' interviews excluded; `history` is the last 20, oldest first).
+- **Measured:** `/api/readiness` with 3 selected careers against stub services (40 ms per match detail): 97 ms end to
+  end (56–79 ms inside Core across the test's requests); at most 3 match-detail requests at once.
+- **Example (stub user, numbers only):** career 1 readiness 58 (proof 64, match 72, interview 56, learning 25);
+  career 2 53 (proof 50, match 92, interview 0, learning 100 not needed); career 3 6 (match 30, others 0);
+  InterviewService down → career 1 44; AIServices down → all readiness `null`.
+- **Manual checks:** none; the dashboard page is Part 3 (not built yet).
+- **One-off failure:** during development, one full Gateway run had 1 failure in `errorReporting.test.js` (the failing
+  test name was not recorded); the file passed on its own and in two full reruns, and in the recorded run (101/101).
+  Not caused by this change (the readiness files do not touch error reporting); treated as timing-dependent.
+- **Problems found by testing, with their fixes:** a selected career that is no longer in the matches got the note
+  "Career matching is temporarily unavailable" (now a separate `gone` case: "This career is no longer in your
+  matches."); one expected value in the API test was mis-calculated (87 instead of 85.35 → 85; the test was corrected,
+  not the code).
+
+## Module 9 Parts 3–4 — Career Readiness page, My Skills career sections, AI limits flag, layout and chart fixes (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module9-readiness`, commits `d503a24`, `37fb227`, `37a379c` (and the frontend /
+My Skills work between `dd84b5b` and them) + 5 uncommitted changes on `37a379c` (InterviewService summary history
+`sessionId` / `difficulty` / `mode`, docs) · test run `2026-12-05T155113-37a379c` (all suites) — **FAIL** (5 AIServices
+tests, see below).
+
+- **Change (summary; details in `docs/modules/module9_readiness.md`):**
+  - Career Readiness page `/career-readiness` (career chips, gauge, four component bars with status / action / detail,
+    next steps, strengths and gaps, top matches, learning progress, interview performance, widget-level errors, refresh
+    on open / focus / tab return) and the dashboard "Career readiness" card (top row, next to CV Status).
+  - My Skills (Skill Verification): "Required for" / "Optional for" badges; career filter with a status line and
+    sections Missing / Not yet verified / Proven in role assessment / Verified / Optional / Other (collapsed); either-or
+    (any-of) requirements counted once (other held options shown as an "alternative" note); a requirement held only
+    through a related skill counts as missing; role-assessment result per skill (outlined badge, "Verify for a full
+    badge"); green empty states; held-skill rule (only current profile skills count; a removed skill with a strong role
+    result stays Missing with a note and "Add to my skills" → `POST /api/profile/skills`, `skills.manual` only on click).
+  - Readiness: "Verify X" skipped for skills strong in the career's latest role assessment; strengths only held skills,
+    no skill in both strengths and gaps; proof detail note when the profile changed after the assessment (score
+    unchanged; `Profile.skillsChangedAt`).
+  - `AI_LIMITS_ENABLED` (AIServices; InterviewService alias): false skips the per-user daily quota and the local per-key
+    daily counter; per-minute pacing stays; one startup warning.
+  - Layout: the top bar is sticky in the normal layout (`--topbar-height`), page `pt-16` hacks removed; interview
+    self-view layer 45.
+  - Shared `InterviewHistoryChart` on the Mock Interview and Career Readiness pages (x = interview number, so same-day
+    interviews no longer share a category and the tooltip matches the point; Karachi date and time; click opens the
+    report; career filter; dashed average line).
+- **Automated tests (this run):** AI **744 passed, 5 failed**, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed;
+  Interview 114 passed, 2 deselected; Core 402 (30 suites); Gateway 101 (13 suites); frontend 345 (69 node + 276 Vitest).
+- **New test files:**
+  - FE `pages/readiness/CareerReadinessPage.spec.jsx` — page widgets, selector, statuses and actions, null readiness,
+    widget errors, refetch on focus / visibility, "Add to my skills" on a gap, proof note.
+  - FE `components/readiness/ReadinessCard.spec.jsx` — dashboard card states (loading, ready, no careers, null, error).
+  - FE `pages/skillVerification/MySkillsCareers.spec.jsx` — badges, career sections, counts, any-of groups, proven vs
+    not yet verified, green empty states, collapse, held-skill rule and "Add to my skills".
+  - FE `components/AppLayout.spec.jsx` — sticky top bar before the content, one CSS variable, no page top-padding hacks.
+  - FE `components/interview/InterviewHistoryChart.spec.jsx` — unique x keys for same-day interviews, tooltip values and
+    Karachi time, click → report, filters, average line and note, both pages use it.
+  - Core `skillNeeds.test.js` — `neededFor`, `missingRequired`, `requirements`, per-career `roleAssessment`, role result
+    per skill (most recent wins, verified unaffected), matching unavailable.
+- **Changed tests:** Core `readiness.test.js` (rec skip for strong skills, held-skill strengths / gaps, proof note),
+  `readinessApi.test.js` (removed skill with strong result, `POST /api/profile/skills`, SQL partial now a gap only); AI
+  `test_llm.py` (flag on / off, startup warning); Interview `test_interview.py` (alias, per-key daily counter off with the
+  limits, summary `history` with `sessionId` / `difficulty` / `mode`); FE `pages/interview` and readiness specs use the
+  shared chart.
+- **Manual checks:** "Route not found" on the Career Readiness page during development: the API Gateway had not been
+  restarted after Part 2 (the `/api/readiness` route is registered at start-up); after a restart the page loaded.
+  Other browser checks not recorded.
+- **Problems found by testing, with their fixes:**
+  - **Fixed (this run's 5 AIServices failures):** both local `.env` files set `AI_LIMITS_ENABLED=false`; only `test_llm.py`
+    forces the flag on, so five tests that expect daily-quota or per-key daily refusals see the limits off
+    (`test_learning_enrich.py::test_the_automatic_retry_does_not_use_the_users_daily_quota`,
+    `test_quiz.py::test_global_limits_are_counted_per_profile_with_the_same_values`,
+    `test_quiz_fallbacks.py::test_a_retry_is_a_fresh_request_and_grading_still_uses_the_cache`,
+    `test_quiz_grading.py::test_automatic_retry_is_not_counted_against_the_user_quota`,
+    `test_quiz_grading.py::test_every_profile_reads_the_same_limit_settings_with_separate_counters`). A test-isolation
+    gap from the flag, not a product fault. Fix: an autouse fixture forces the limits on for every test
+    (AIServices `tests/conftest.py::ai_limits_on_by_default`: `AI_LIMITS_ENABLED=True`; InterviewService
+    `tests/conftest.py::interview_limits_on_by_default`: `AI_LIMITS_ENABLED` and `INTERVIEW_LIMITS_ENABLED` True); flag
+    tests set it themselves. Re-run 2026-12-05 with both local `.env` files still set to false: the 5 tests and
+    `test_llm.py` 39 passed; InterviewService limit tests (`-k "limit or quota"`) 5 passed. Full suites not re-run.
+  - Same-day interviews shared one x category, so the tooltip showed another point's value (shared chart, x = number).
+  - Content hidden under the fixed top bar on pages without `pt-16` (sticky bar in the layout).
+  - A skill removed from the profile still counted through an old role assessment (held-skill rule).
+  - A held skill could be both a strength and a gap (strengths exclude gap skills).
+  - Duplicate `ROLE_LABELS` export broke three spec files; Python edit scripts turned `\b` into backspace characters in
+    one regex (fixed with exact edits).

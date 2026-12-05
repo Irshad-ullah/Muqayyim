@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import Navbar from '../components/Navbar.jsx';
 import CVStatusBadge, { CVStatusStepper } from '../components/CVStatusBadge.jsx';
 import SavedCvsCard from '../components/cvgen/SavedCvsCard.jsx';
+import ReadinessCard from '../components/readiness/ReadinessCard.jsx';
 import { CV_STATUS } from '../constants/cvStatus.js';
 import toast from 'react-hot-toast';
 import {
@@ -151,7 +152,7 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-slate-50">
       <Navbar />
 
-      <main className="pt-16">
+      <main>
         {/* Hero / Welcome Banner */}
         <div className="bg-gradient-to-r from-indigo-600 to-violet-700 text-white">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -274,6 +275,9 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            {/* Module 9 — career readiness (beside the CV Status card) */}
+            <ReadinessCard />
+
             {/* Account Summary */}
             <div className="card p-6">
               <h2 className="text-lg font-bold text-slate-900 mb-5">Account</h2>
@@ -336,13 +340,13 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* How it works */}
-            <div className="lg:col-span-2 card p-6 self-start">
+            {/* How it works — one column, so Account, Quick Actions and this card fill one row */}
+            <div className="card p-6 self-start">
               <div className="flex items-center gap-2 mb-5">
                 <BookOpen className="w-5 h-5 text-slate-400" />
                 <h2 className="text-lg font-bold text-slate-900">How MUQAYYIM works</h2>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
                 {infoCards.map(({ icon: Icon, title, body, color, bg }) => (
                   <div key={title} className="p-4 bg-slate-50 rounded-xl border border-slate-100">
                     <div className={`w-9 h-9 ${bg} rounded-lg flex items-center justify-center mb-3`}>
@@ -357,6 +361,7 @@ export default function DashboardPage() {
 
             {/* Module 4 — saved CVs */}
             <SavedCvsCard />
+
           </div>
         </div>
       </main>

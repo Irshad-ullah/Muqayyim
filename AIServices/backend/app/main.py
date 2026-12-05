@@ -53,6 +53,15 @@ configure_logging(logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def warn_if_ai_limits_disabled() -> bool:
+    """One startup warning when AI_LIMITS_ENABLED=false (no per-user daily quota, no local per-key daily counter)."""
+    if settings.AI_LIMITS_ENABLED:
+        return False
+    logger.warning("AI limits disabled — development only (AI_LIMITS_ENABLED=false: no per-user daily quota and "
+                   "no per-key daily counter; per-minute pacing still on)")
+    return True
+
+
 # Lifespan context manager
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -62,6 +71,7 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("🚀 Starting up MUQAYYIM CV Parsing Module...")
+    warn_if_ai_limits_disabled()
     await connect_to_mongo()
 
     # Skill descriptions (embedding text) are validated now: a broken curated

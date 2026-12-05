@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Compass, Loader2, Play, Trash2 } from 'lucide-react';
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import Badge from '../../components/Badge.jsx';
 import { interviewService } from '../../services/interviewService.js';
 import InterviewShell, { ConfirmDialog, isConsentError, useAiConsent } from './InterviewShell.jsx';
-import { STATUS_LABELS, errorMessage, formatDate, trendPoints } from './interviewRules.js';
+import { STATUS_LABELS, errorMessage, formatDate } from './interviewRules.js';
+import InterviewHistoryChart, { pointsFromSessions } from '../../components/interview/InterviewHistoryChart.jsx';
 import {
   SAMPLE_SENTENCE, englishVoices, loadVoices, openCamera, pickVoice, speak, stopStream, storeVoiceName, storedVoiceName,
   voiceSupported,
@@ -267,7 +267,7 @@ function InterviewHome({ onConsentRequired }) {
 function History({ history, onChanged, onConsentRequired }) {
   const [deleting, setDeleting] = useState(null);
   const [state, setState] = useState({ busy: false, error: '' });
-  const trend = trendPoints(history);
+  const points = pointsFromSessions(history);
 
   const confirmDelete = async () => {
     setState({ busy: true, error: '' });
@@ -287,17 +287,9 @@ function History({ history, onChanged, onConsentRequired }) {
   return (
     <section className="card p-6 space-y-4" aria-labelledby="history-title" data-testid="history">
       <h2 id="history-title" className="font-semibold text-slate-900">Your interviews</h2>
-      {trend.length >= 2 && (
-        <div className="h-48" data-testid="trend-chart" aria-label="Total scores of your completed interviews">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={trend} margin={{ top: 8, right: 16, bottom: 0, left: -16 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-              <Tooltip />
-              <Line type="monotone" dataKey="total" name="Total" stroke="#4f46e5" strokeWidth={2} dot />
-            </LineChart>
-          </ResponsiveContainer>
+      {points.length >= 2 && (
+        <div data-testid="trend-chart" aria-label="Scores of your completed interviews">
+          <InterviewHistoryChart points={points} careerFilter="select" height={224} />
         </div>
       )}
       {state.error && <p className="text-sm text-red-700" role="alert">{state.error}</p>}

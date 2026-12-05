@@ -25,8 +25,18 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger(__name__)
 
 
+def warn_if_ai_limits_disabled() -> bool:
+    """One startup warning when the daily limits are off (INTERVIEW_LIMITS_ENABLED=false or AI_LIMITS_ENABLED=false)."""
+    if settings.INTERVIEW_LIMITS_ENABLED:
+        return False
+    logger.warning("AI limits disabled — development only (no daily interview limit, per-user AI quota or per-key "
+                   "daily counter; per-minute pacing still on)")
+    return True
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    warn_if_ai_limits_disabled()
     await connect_to_mongo()  # also creates the indexes (llm_limits / llm_cache / llm_usage)
     llm = get_llm_client().status()  # never contains a key
     profile = llm["key_profiles"]["interview"]

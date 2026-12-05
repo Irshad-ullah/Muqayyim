@@ -18,6 +18,7 @@ import CVGeneratorPage from './pages/CVGeneratorPage.jsx';
 import CareerMatchesPage from './pages/CareerMatchesPage.jsx';
 import LearningPathsPage from './pages/LearningPathsPage.jsx';
 import LearningPathPage from './pages/learning/LearningPathPage.jsx';
+import CareerReadinessPage from './pages/readiness/CareerReadinessPage.jsx';
 import SkillVerificationPage from './pages/skillVerification/SkillVerificationPage.jsx';
 import QuizPage from './pages/skillVerification/QuizPage.jsx';
 import InterviewPage from './pages/interview/InterviewPage.jsx';
@@ -117,6 +118,7 @@ export default function App() {
       />
       <Route path="/learning-paths" element={<ProtectedRoute><LearningPathsPage /></ProtectedRoute>} />
       <Route path="/learning-paths/:id" element={<ProtectedRoute><LearningPathPage /></ProtectedRoute>} />
+      <Route path="/career-readiness" element={<ProtectedRoute><CareerReadinessPage /></ProtectedRoute>} />
       {/* Module 7 — Skill Verification */}
       <Route path="/skill-verification" element={<ProtectedRoute><SkillVerificationPage /></ProtectedRoute>} />
       <Route path="/skill-verification/quiz/:id" element={<ProtectedRoute><QuizPage /></ProtectedRoute>} />

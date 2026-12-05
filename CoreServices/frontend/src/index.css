@@ -3,6 +3,11 @@
 @tailwind utilities;
 
 @layer base {
+  /* The app's top bar height (components/Navbar.jsx). The bar is sticky in the normal layout, so pages need no top
+     padding; page-level sticky elements use top: var(--topbar-height). */
+  :root {
+    --topbar-height: 4rem;
+  }
   * {
     box-sizing: border-box;
   }
@@ -76,8 +81,8 @@
   @apply bg-slate-400;
 }
 
-/* App navigation (components/Navbar.jsx): the page content shifts with the fixed sidebar from md (768 px) up.
-   Pages keep their pt-16 for the 64 px top bar. No horizontal scroll: the padding is inside the body width. */
+/* App navigation (components/Navbar.jsx): the page content (with the sticky top bar) shifts with the fixed sidebar
+   from md (768 px) up. No horizontal scroll: the padding is inside the body width. */
 body.has-sidebar {
   overflow-x: hidden;
 }

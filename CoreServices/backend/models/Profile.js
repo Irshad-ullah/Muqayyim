@@ -69,6 +69,9 @@ const profileSchema = new mongoose.Schema(
       default: [],
     },
     targetRolesBackfilled: { type: Boolean, default: false },
+    // Module 9: when the user's own skill lists last changed (a profile save or "Add to my skills"); shown only, e.g.
+    // "assessment taken before your latest profile change". Never used for a score.
+    skillsChangedAt: Date,
     // Module 7: skills verified by a full quiz (level Advanced or Intermediate). Separate from the skill sources and
     // written only by the skill-verification API (not in the profile save allowlist); the BEST score per skill is kept.
     verifiedSkills: {

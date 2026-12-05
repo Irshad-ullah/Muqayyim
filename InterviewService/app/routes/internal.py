@@ -2,7 +2,10 @@
 Internal routes (X-Internal-Key; never proxied by the API Gateway, which blocks /internal/*):
 
   GET    /internal/users/{userId}/interview-summary   for Module 9: completed count, last date, latest overall and
-                                                      categories, the last 5 totals (oldest first)
+                                                      categories, the last 5 totals (oldest first); byRole (per
+                                                      roleId: count, last date, mean of the last 3 totals, latest
+                                                      categories) and history (last 20, oldest first;
+                                                      sessionId, difficulty, mode)
   DELETE /internal/users/{userId}/interviews          the user's interviews (account deletion)
 """
 

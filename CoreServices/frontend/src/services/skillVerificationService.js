@@ -22,7 +22,9 @@ const call = async (method, path, body, fallback) => {
 
 export const skillVerificationService = {
   // { data: [{ skill, skillKey, source, verified, attemptsLeft: { full, practice }, inProgressAttemptId, gradingAttemptId,
-  //   lastFull }], limits: { full, practice, minutes, timezone } }
+  //   lastFull, neededFor?: [{ professionId, title, kind: 'required' | 'optional' }] }], limits: { full, practice, minutes,
+  //   timezone }, matching: 'ok' | 'unavailable', careers: [{ professionId, title, missingRequired: [names] | null,
+  //   learningPathId }] } (neededFor and missingRequired only while career matching is available)
   listSkills: () => call('GET', '/skills', undefined, 'Could not load your skills'),
   // Part 5b: { data: [{ professionId, title, category, matchScore, rank, attemptsLeft, inProgressAttemptId,
   //   latest: { attemptId, readiness, gradedAt, strong, gaps } | null }], limits: { role, minutes, maxSkills, timezone } }

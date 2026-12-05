@@ -8,7 +8,7 @@ import { validateProfileUpdate } from '../validation/profileSchemas.js';
 import { checkGithubUsername, checkSkillName, dedupeAcross } from '../validation/rules.js';
 import { LIMITS } from '../validation/profileLimits.js';
 import { sendValidationError } from '../validation/formatErrors.js';
-import { syncSkillsIfChanged } from '../services/skillEmbeddingSync.js';
+import { mergedSkills, skillsHash, syncSkillsIfChanged } from '../services/skillEmbeddingSync.js';
 
 // GET /api/profile
 export const getProfile = async (req, res) => {
@@ -36,11 +36,14 @@ export const upsertProfile = async (req, res) => {
       for (const [list, values] of Object.entries(update.skills)) update[`skills.${list}`] = values;
       delete update.skills;
     }
-    const profile = await Profile.findOneAndUpdate(
+    let profile = await Profile.findOneAndUpdate(
       { userId: req.user.userId },
       { $set: update },
       { new: true, upsert: true, runValidators: true },
     );
+    if (skillsHash(before) !== skillsHash(profile)) { // Module 9: shown only ("before your latest profile change")
+      profile = await Profile.findOneAndUpdate({ userId: req.user.userId }, { $set: { skillsChangedAt: new Date() } }, { new: true });
+    }
     syncSkillsIfChanged(req.user.userId, before, profile); // background; never affects the save
 
     return res
@@ -48,6 +51,33 @@ export const upsertProfile = async (req, res) => {
       .json({ success: true, message: "Profile saved successfully", profile });
   } catch (error) {
     return handleServerError(res, req, error, { module: 'profile', message: "Failed to save profile" });
+  }
+};
+
+// POST /api/profile/skills  { skill }  (Module 9 "Add to my skills")
+// Adds ONE skill to skills.manual when it is not already in the merged profile skills (any source, any case).
+// The same name rules and 100-skill total as a profile save. Never verifies the skill.
+export const addSkill = async (req, res) => {
+  try {
+    const checked = checkSkillName(req.body?.skill);
+    if (checked.error || !checked.value) {
+      return sendValidationError(res, [{ field: 'skill', message: checked.error || 'Skill is required' }]);
+    }
+    const userId = req.user.userId;
+    const before = await Profile.findOne({ userId }).select('skills').lean();
+    const merged = mergedSkills(before);
+    if (merged.some((s) => s.name.toLowerCase() === checked.value.toLowerCase())) {
+      return res.json({ success: true, added: false, skill: checked.value });
+    }
+    if (merged.length >= LIMITS.skill.maxTotal) {
+      return sendValidationError(res, [{ field: 'skill', message: `You can have at most ${LIMITS.skill.maxTotal} skills` }]);
+    }
+    const profile = await Profile.findOneAndUpdate({ userId },
+      { $push: { 'skills.manual': checked.value }, $set: { skillsChangedAt: new Date() } }, { new: true, upsert: true });
+    syncSkillsIfChanged(userId, before, profile); // background (skill embeddings)
+    return res.status(201).json({ success: true, added: true, skill: checked.value });
+  } catch (error) {
+    return handleServerError(res, req, error, { module: 'profile', message: 'Failed to add the skill' });
   }
 };
 
