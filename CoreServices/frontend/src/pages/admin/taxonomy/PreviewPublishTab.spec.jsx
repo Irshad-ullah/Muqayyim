@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../services/taxonomyService.js', () => ({
@@ -255,5 +255,43 @@ describe('PreviewPublishTab — polling', () => {
     await screen.findByRole('button', { name: /Run preview/ });
     await act(async () => vi.advanceTimersByTime(10000));
     expect(taxonomyService.getJob).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('requirement-level changes in the preview', () => {
+  const REQ_DIFF = {
+    ...DIFF,
+    counts: { ...DIFF.counts, professions_changed: 2, options_changed: 1, type_changed: 2 },
+    samples: {
+      ...DIFF.samples,
+      professions_changed: [{ title: 'Frontend Developer', changes: {}, kept_admin_override: [], requirements_changed: 1 }],
+      options_changed: [{ title: 'Frontend Developer', skill: 'React', key: 'react', from: ['React', 'Angular'], to: ['React', 'Angular', 'Vue.js'] }],
+      type_changed: [{ title: 'Cloud Engineer', skill: 'Amazon EC2', key: 'amazon ec2', from: 'essential', to: 'optional' },
+        { title: 'Cloud Engineer', skill: 'Amazon S3', key: 'amazon s3', from: 'essential', to: 'optional' }],
+    },
+  };
+
+  test('counts under the existing ones, with expandable details', async () => {
+    taxonomyService.getJob.mockResolvedValue({ data: job({ status: 'previewed', diff_summary: REQ_DIFF, checks: passedChecks }) });
+    renderTab();
+    const summary = await screen.findByTestId('diff-summary');
+    const rows = within(summary).getAllByRole('button').map((b) => b.textContent);
+    expect(rows.slice(-2)).toEqual(['Requirement options changed1', 'Required ↔ optional changed2']);
+    fireEvent.click(within(summary).getByRole('button', { name: /Requirement options changed/ }));
+    expect(within(summary).getByText('Frontend Developer → React: React / Angular → React / Angular / Vue.js')).toBeTruthy();
+    fireEvent.click(within(summary).getByRole('button', { name: /Required ↔ optional changed/ }));
+    expect(within(summary).getByText('Cloud Engineer → Amazon EC2: required → optional')).toBeTruthy();
+    expect(within(summary).getByText('Cloud Engineer → Amazon S3: required → optional')).toBeTruthy();
+    fireEvent.click(within(summary).getByRole('button', { name: /Professions changed/ }));
+    expect(within(summary).getByText('Frontend Developer: 1 requirement')).toBeTruthy();
+  });
+
+  test('an older preview without these counts shows 0 (nothing to expand)', async () => {
+    taxonomyService.getJob.mockResolvedValue({ data: job({ status: 'previewed', diff_summary: DIFF, checks: passedChecks }) });
+    renderTab();
+    const summary = await screen.findByTestId('diff-summary');
+    const btn = within(summary).getByRole('button', { name: /Requirement options changed/ });
+    expect(btn.textContent).toContain('0');
+    expect(btn.disabled).toBe(true);
   });
 });
