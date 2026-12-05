@@ -108,18 +108,19 @@ test('each skill lists the selected careers that need it; each career its missin
   expect(rows.Excel.neededFor).toEqual([]);
   // The career no longer in the matches (404) is left out; Bob's learning path is not Alice's.
   const extra = { roleAssessment: null };
-  expect(res.body.careers).toEqual([
-    { professionId: FE, title: 'Frontend Developer', missingRequired: ['Vue / Svelte'], learningPathId: expect.any(String), ...extra,
-      requirements: [ // each any-of group is ONE requirement, with its options
-        { name: 'Python', options: ['Python'], status: 'matched', via: 'Python' },
-        { name: 'React / Angular', options: ['React', 'Angular'], status: 'matched', via: 'angular' },
-        { name: 'Vue / Svelte', options: ['Vue', 'Svelte'], status: 'missing', via: null },
-      ] },
-    { professionId: BE, title: 'Backend Developer', missingRequired: ['Go', 'SQL'], learningPathId: null, ...extra,
-      requirements: [{ name: 'Go', options: ['Go'], status: 'missing', via: null }, { name: 'SQL', options: ['SQL'], status: 'missing', via: null }] },
-    { professionId: QA, title: 'QA Engineer', missingRequired: ['Testing'], learningPathId: null, ...extra,
-      requirements: [{ name: 'Testing', options: ['Testing'], status: 'missing', via: null }] },
+  // Each requirement once (any-of group = one), with its status from the SHARED rule (requirementStatus.js).
+  const view = (c) => ({ id: c.professionId, missing: c.missingRequired, counts: c.counts, path: c.learningPathId,
+    reqs: c.requirements.map((r) => [r.name, r.status, r.primary, r.options]) });
+  expect(res.body.careers.map(view)).toEqual([
+    { id: FE, missing: ['Vue / Svelte'], counts: { verified: 0, proven: 0, held: 2, missing: 1 }, path: expect.any(String),
+      reqs: [['Python', 'held', 'Python', ['Python']], ['React / Angular', 'held', 'Angular', ['React', 'Angular']],
+        ['Vue / Svelte', 'missing', null, ['Vue', 'Svelte']]] },
+    { id: BE, missing: ['Go', 'SQL'], counts: { verified: 0, proven: 0, held: 0, missing: 2 }, path: null,
+      reqs: [['Go', 'missing', null, ['Go']], ['SQL', 'missing', null, ['SQL']]] },
+    { id: QA, missing: ['Testing'], counts: { verified: 0, proven: 0, held: 0, missing: 1 }, path: null,
+      reqs: [['Testing', 'missing', null, ['Testing']]] },
   ]);
+  expect(res.body.careers.every((c) => c.roleAssessment === null)).toBe(true);
   // The existing fields are unchanged.
   expect(rows.Python).toMatchObject({ skillKey: 'python', source: 'manual', verified: null, attemptsLeft: { full: 3, practice: 5 } });
   expect(ai.peak).toBeLessThanOrEqual(3);

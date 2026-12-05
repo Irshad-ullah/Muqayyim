@@ -56,7 +56,8 @@ const learningPathSchema = new Schema({
     status: { type: String, enum: ['enriched', 'partial', 'unavailable', 'failed'], default: 'unavailable' },
     code: str(60), prompt: str(60), model: str(80), cached: Boolean,
   },
-  snapshot: { skillsHash: str(80), datasetHash: str(80), scoringMode: str(20), algorithm: str(40) },
+  // requirementsHash (audit M2): this career's own requirement set; datasetHash (all professions) is the older fallback.
+  snapshot: { skillsHash: str(80), datasetHash: str(80), requirementsHash: str(80), scoringMode: str(20), algorithm: str(40) },
   feedback: {
     type: [{ moduleKey: str(120), title: str(160), vote: { type: String, enum: ['up', 'down'] }, at: Date, _id: false }],
     default: [],

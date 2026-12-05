@@ -62,6 +62,19 @@ describe('LearningPathsPage', () => {
 });
 
 describe('LearningPathPage', () => {
+  test('a module met by another option shows "Already covered by …" instead of a status to work on (audit M2)', async () => {
+    const covered = { ...PATH, modules: PATH.modules.map((m) => (m.key === 'react'
+      ? { ...m, requirement: 'React / Angular / Vue.js', coveredBy: 'Vue.js' } : m)) };
+    learningPathService.get.mockResolvedValue(covered);
+    renderAt('/learning-paths/p1', <LearningPathPage />, '/learning-paths/:id');
+    const rows = await screen.findAllByTestId('module-row');
+    expect(within(rows[1]).getByTestId('module-status').textContent).toBe('Already covered by Vue.js');
+    expect(within(rows[0]).getByTestId('module-status').textContent).toBe('Not started');
+    await userEvent.click(rows[1]);
+    expect((await screen.findByTestId('module-covered')).textContent)
+      .toContain('Already covered by Vue.js: this requirement accepts any one of its options (React / Angular / Vue.js)');
+  });
+
   test('modules in order with status, the timeline, details with labelled AI recommendations and search links', async () => {
     learningPathService.get.mockResolvedValue(PATH);
     renderAt('/learning-paths/p1', <LearningPathPage />, '/learning-paths/:id');

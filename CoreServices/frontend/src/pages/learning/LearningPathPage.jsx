@@ -52,6 +52,12 @@ function ModuleDetails({ module, votes, busy, onStatus, onVote, onMore, onRetry 
   return (
     <section className="card p-5 space-y-3" aria-label={`${module.skill} details`} data-testid="module-details">
       <h3 className="font-semibold text-slate-900">{module.order}. {module.skill}</h3>
+      {module.coveredBy && module.status !== 'completed' && (
+        <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2" data-testid="module-covered">
+          Already covered by {module.coveredBy}: this requirement accepts any one of its options
+          {module.requirement ? ` (${module.requirement})` : ''}, so you can skip this module.
+        </p>
+      )}
       {module.quickWin && module.hint?.skill && (
         <p className="text-xs text-sky-700 flex items-center gap-1"><Zap className="w-3 h-3" aria-hidden="true" />
           Quick win: close to your {module.hint.skill}</p>
@@ -228,7 +234,9 @@ export default function LearningPathPage() {
                           {m.quickWin && <span className="ml-2 text-[11px] text-sky-700 bg-sky-50 rounded px-1">quick win</span>}
                           <span className="ml-2 text-[11px] text-slate-500">{m.tier}</span>
                         </span>
-                        <span className={`text-[11px] rounded px-1.5 py-0.5 ${STATUS_VIEW[m.status].tone}`} data-testid="module-status">{STATUS_VIEW[m.status].label}</span>
+                        {m.coveredBy && m.status !== 'completed'
+                          ? <span className="text-[11px] rounded px-1.5 py-0.5 bg-emerald-50 text-emerald-800" data-testid="module-status">Already covered by {m.coveredBy}</span>
+                          : <span className={`text-[11px] rounded px-1.5 py-0.5 ${STATUS_VIEW[m.status].tone}`} data-testid="module-status">{STATUS_VIEW[m.status].label}</span>}
                       </button>
                     </li>
                   ))}

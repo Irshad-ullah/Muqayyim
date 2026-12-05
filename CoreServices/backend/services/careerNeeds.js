@@ -54,6 +54,8 @@ export const careerNeeds = async (req, targets) => {
       missingRequired: available ? (c.member?.required || []).filter((row) => row.status === 'missing').map((row) => row.name) : null,
       // Each required requirement once (an any-of group is ONE requirement): its options and the match status.
       requirements: available ? (c.member?.required || []).map(requirementView) : null })),
+    // The career-match member per career (only while matching is available), for the shared requirement status.
+    members: new Map(available ? kinds.map((c) => [c.professionId, c.member]) : []),
     neededFor: (skillName) => kinds.filter((c) => c.kinds.has(keyOf(skillName)))
       .map((c) => ({ professionId: c.professionId, title: c.title, kind: c.kinds.get(keyOf(skillName)) })),
   };

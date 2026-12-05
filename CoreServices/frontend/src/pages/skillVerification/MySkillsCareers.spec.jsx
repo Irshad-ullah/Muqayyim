@@ -329,3 +329,38 @@ describe('My Skills — held skills only', () => {
     expect(screen.queryAllByTestId('level-badge')).toHaveLength(0); // never verified by this
   });
 });
+
+describe('My Skills — requirement statuses from the server (shared rule, audit batch 2)', () => {
+  const r = (name, status, primary, extra = {}) => ({ name, key: name.toLowerCase(), kind: 'required', options: [name], status, primary,
+    alternatives: [], verified: null, role: null, relatedOnly: false, relatedVia: null, strongNotHeld: null, note: null, action: null, ...extra });
+  const career = { professionId: FE, title: 'Full-Stack Developer', learningPathId: null, missingRequired: ['Docker', 'SQL'],
+    counts: { verified: 1, proven: 0, held: 1, missing: 2 }, roleAssessment: null,
+    requirements: [
+      r('React / Angular / Vue.js', 'verified', 'Angular', { options: ['React', 'Angular', 'Vue.js'], verified: { level: 'Intermediate', score: 78 },
+        note: 'also Strong in React (3/3) in the Full-Stack Developer assessment — not in your profile' }),
+      r('HTML', 'held', 'HTML'),
+      r('Docker', 'missing', null),
+      r('SQL', 'missing', null, { relatedOnly: true, relatedVia: 'MySQL', note: 'you have MySQL, which is related but does not count for this requirement' }),
+    ] };
+  const rowsData = [
+    { ...row('Angular', [fe('required')]), verified: { level: 'Intermediate', score: 78, verifiedAt: '2026-12-01', attemptId: 'v' } },
+    row('HTML', [fe('required')]), row('MySQL', []),
+  ];
+
+  test('the React case: group verified by Angular, no React to-do; related-only SQL is missing with its hint and Learn', async () => {
+    svc.listSkills.mockResolvedValue({ data: rowsData, limits: LIMITS, matching: 'ok', careers: [career] });
+    renderTab();
+    await screen.findAllByTestId('skill-row');
+    fireEvent.change(screen.getByTestId('career-filter'), { target: { value: FE } });
+    expect(screen.getByTestId('career-status').textContent)
+      .toBe('Full-Stack Developer: 4 required — ✅ 1 verified · 🔷 0 proven in role assessment · 🟡 1 not yet verified · 🔴 2 missing');
+    const missing = within(screen.getByTestId('missing-box')).getAllByTestId('missing-skill');
+    expect(missing.map((li) => li.firstChild.firstChild.textContent)).toEqual(['Docker', 'SQL']);
+    expect(missing[1].textContent).toContain('you have MySQL, which is related but does not count');
+    expect(within(missing[1]).getByRole('button', { name: 'Learn SQL' })).toBeTruthy();
+    expect(screen.getByTestId('missing-box').textContent).not.toMatch(/React/);
+    const verifiedSection = screen.getByTestId('verified-section');
+    expect(within(verifiedSection).getByTestId('requirement-note').textContent).toBe('for React / Angular / Vue.js');
+    expect(within(verifiedSection).getByTestId('career-role-note').textContent).toMatch(/also Strong in React/);
+  });
+});

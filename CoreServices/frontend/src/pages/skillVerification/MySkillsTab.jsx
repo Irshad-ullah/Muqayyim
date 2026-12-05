@@ -226,7 +226,7 @@ const roleNote = (r, career) => {
 export const groupForCareer = (rows, career, query = '') => {
   const byKey = new Map(rows.map((r) => [r.skillKey, r]));
   const role = new Map((career.roleAssessment?.bySkill || []).map((b) => [keyOf(b.skill), b]));
-  const requirements = Array.isArray(career.requirements) ? career.requirements : [
+  const requirements = Array.isArray(career.requirements) ? [...career.requirements] : [
     // Older responses without requirements: one per required skill row, plus the missing names.
     ...rows.filter((r) => (r.neededFor || []).some((n) => n.professionId === career.professionId && n.kind === 'required'))
       .map((r) => ({ name: r.skill, options: [r.skill], status: 'matched', via: r.skill })),
@@ -234,6 +234,24 @@ export const groupForCareer = (rows, career, query = '') => {
   ];
   const used = new Set();
   const out = { missing: [], proven: [], unverified: [], verified: [] };
+  // The server evaluates each requirement with the SAME rule as Career Readiness (CoreServices requirementStatus.js):
+  // status verified / proven / held / missing, the satisfying option (primary) and other held options (alternatives).
+  const STATUSES = ['verified', 'proven', 'held', 'missing'];
+  if (requirements.length && requirements.every((r) => STATUSES.includes(r.status) && 'primary' in r)) {
+    for (const req of requirements) {
+      const row = req.primary ? byKey.get(keyOf(req.primary)) || null : null;
+      const alternatives = (req.alternatives || []).map((n) => byKey.get(keyOf(n))).filter(Boolean);
+      [row, ...alternatives].filter(Boolean).forEach((r) => used.add(r.skillKey));
+      const group = req.options?.length > 1 ? req.name : null;
+      const roleEntry = req.role && req.primary ? { ...req.role, skill: req.primary } : null;
+      if (req.status === 'verified') out.verified.push({ req, row, group, alternatives, note: req.note });
+      else if (req.status === 'proven') out.proven.push({ req, row, group, alternatives, note: roleEntry ? roleNote(roleEntry, career) : req.note });
+      else if (req.status === 'held') out.unverified.push({ req, row, group, alternatives, note: req.note, noteTone: req.role?.label });
+      else out.missing.push({ name: req.name, ...(req.note ? { note: req.note } : {}), ...(req.action?.skill ? { addSkill: req.action.skill } : {}),
+        ...(req.relatedOnly ? { related: req.relatedVia || true } : {}) });
+    }
+    requirements.length = 0; // handled
+  }
   for (const req of requirements) {
     const names = [...req.options, req.via].filter(Boolean);
     const held = [...new Set(names.map(keyOf))].map((k) => byKey.get(k)).filter(Boolean);

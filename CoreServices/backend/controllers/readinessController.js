@@ -89,7 +89,7 @@ export const getReadiness = async (req, res) => {
       const roleEntry = byRole.get(t.professionId) || null;
       const match = matchComponent({ listEntry, detail, available: matchesOk || d.ok, gone: Boolean(d.gone) });
       const components = {
-        proof: proofComponent({ assessment, member, verifiedKeys, skillsChangedAt }),
+        proof: proofComponent({ assessment, member, verifiedKeys, skillsChangedAt, heldKeys }),
         match,
         interview: interviewComponent({ available: interviewsOk, roleEntry }),
         learning: learningComponent({ path, progress, matchScore: match.score }),
@@ -117,7 +117,7 @@ export const getReadiness = async (req, res) => {
         : { strengths: [], gaps: [] }),
       recommendations: sel
         ? recommendationsOf({ role: sel.role, member: sel.member, path: sel.path, progress: sel.progress, verifiedSkills,
-          assessment: sel.assessment, interview: { available: interviewsOk, roleEntry: sel.roleEntry } })
+          assessment: sel.assessment, interview: { available: interviewsOk, roleEntry: sel.roleEntry }, heldKeys })
         : [SELECT_CAREER],
       topMatches: results.slice(0, TOP_MATCHES).map((r) => ({ professionId: r.profession_id, title: r.title, score: r.score,
         selected: selectedTargets.has(r.profession_id) })),

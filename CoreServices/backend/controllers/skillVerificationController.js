@@ -12,6 +12,7 @@ import { logError } from '../services/errorLogger.js';
 import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
 import { mergedSkills } from '../services/skillEmbeddingSync.js';
 import { careerNeeds } from '../services/careerNeeds.js';
+import { evaluateRequirements, requirementContext, statusCounts } from '../services/requirementStatus.js';
 import { answersSchema, createQuizSchema, parse, submitSchema } from '../validation/skillVerificationSchemas.js';
 import { handleServerError } from '../utils/serverError.js';
 
@@ -383,10 +384,20 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
       roleAssessment: roleResult.get(key) || null,
     };
   });
+  // Per selected career: each requirement's status from the SHARED rule (requirementStatus.js) — the same as Career
+  // Readiness: held = in the current profile, an any-of group counts once, related-only counts as missing.
+  const heldKeys = new Set(mergedSkills(profile).map((s) => skillKeyOf(s.name)));
+  const careers = needs.careers.map((c) => {
+    const member = needs.members.get(c.professionId);
+    const out = { ...c, learningPathId: pathOf.get(c.professionId) || null, roleAssessment: careerRole.get(c.professionId) || null };
+    if (!member) return out;
+    const { required } = evaluateRequirements(member, requirementContext({ heldKeys, verifiedSkills: profile?.verifiedSkills || [],
+      assessment: careerRole.get(c.professionId), roleTitle: c.title }));
+    return { ...out, requirements: required, counts: statusCounts(required),
+      missingRequired: required.filter((r) => r.status === 'missing').map((r) => r.name) };
+  });
   return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
-    timezone: 'Asia/Karachi' }, matching: needs.matching,
-  careers: needs.careers.map((c) => ({ ...c, learningPathId: pathOf.get(c.professionId) || null,
-    roleAssessment: careerRole.get(c.professionId) || null })) });
+    timezone: 'Asia/Karachi' }, matching: needs.matching, careers });
 }));
 
 // ── role assessment (Part 4b) ───────────────────────────────────────────────
