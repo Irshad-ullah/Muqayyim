@@ -57,7 +57,7 @@ DIFFS = "import_job_diffs"
 STAGING_PREFIX = "__staging_"
 SAMPLE = 5
 SECTIONS = ("professions_added", "professions_removed", "professions_changed",
-            "links_added", "links_removed", "new_undescribed_skills")
+            "links_added", "links_removed", "options_changed", "type_changed", "new_undescribed_skills")
 EVAL_DIR = Path(__file__).resolve().parents[4] / "eval"
 MODEL_WAIT_SECONDS = 600
 
@@ -153,8 +153,27 @@ def _links(professions: Dict[str, dict]) -> Dict[Tuple[str, str], dict]:
         for skill in prof.get("skills") or []:
             key, name = current_skill(skill)
             links[(pid, key)] = {"profession_id": pid, "title": prof.get("title"), "skill": name, "key": key,
-                                 "type": skill.get("type")}
+                                 "type": skill.get("type"),
+                                 "options": [a.get("name") for a in skill.get("alternatives") or []]}
     return links
+
+
+def _option_keys(link: dict) -> set:
+    return {str(o).strip().lower() for o in link.get("options") or []}
+
+
+def requirement_changes(live_links: Dict[Tuple[str, str], dict], staged_links: Dict[Tuple[str, str], dict]) -> dict:
+    """Changes to a requirement that keeps its key (so it is neither added nor removed): its any-of options
+    (alternatives; order and case ignored) and its type (required = essential ↔ optional)."""
+    options, types = [], []
+    for k in sorted(set(live_links) & set(staged_links)):
+        old, new = live_links[k], staged_links[k]
+        base = {"profession_id": new["profession_id"], "title": new["title"], "skill": new["skill"], "key": new["key"]}
+        if _option_keys(old) != _option_keys(new):
+            options.append({**base, "from": old.get("options") or [], "to": new.get("options") or []})
+        if (old.get("type") or None) != (new.get("type") or None):
+            types.append({**base, "from": old.get("type"), "to": new.get("type")})
+    return {"options_changed": options, "type_changed": types}
 
 
 def role_map_summary(live: Dict[str, dict], staged: Dict[str, dict], parsed_stats: Optional[dict]) -> dict:
@@ -180,6 +199,9 @@ async def diff(db, job_id: str, source: str, parsed_docs: List[dict], parsed_sta
     dataset = {d["profession_id"]: d for d in parsed_docs}
 
     items: Dict[str, List[dict]] = defaultdict(list)
+    live_links, staged_links = _links(live), _links(staged)
+    items.update(requirement_changes(live_links, staged_links))
+    requirement_changed = Counter(i["profession_id"] for section in ("options_changed", "type_changed") for i in items[section])
     for pid, new in staged.items():
         old = live.get(pid)
         brief = {"profession_id": pid, "title": new.get("title"), "category": new.get("category"),
@@ -191,10 +213,10 @@ async def diff(db, job_id: str, source: str, parsed_docs: List[dict], parsed_sta
         if old:
             changes = {f: {"from": old.get(f), "to": new.get(f)} for f in CHANGE_FIELDS if old.get(f) != new.get(f)}
             _, kept = apply_admin_overrides(dataset[pid], old) if pid in dataset else ({}, [])
-            if changes or kept:
-                items["professions_changed"].append({**brief, "changes": changes, "kept_admin_override": kept})
+            if changes or kept or requirement_changed.get(pid):
+                items["professions_changed"].append({**brief, "changes": changes, "kept_admin_override": kept,
+                                                     "requirements_changed": requirement_changed.get(pid, 0)})
 
-    live_links, staged_links = _links(live), _links(staged)
     items["links_added"] = [staged_links[k] for k in sorted(set(staged_links) - set(live_links))]
     items["links_removed"] = [live_links[k] for k in sorted(set(live_links) - set(staged_links))]
 

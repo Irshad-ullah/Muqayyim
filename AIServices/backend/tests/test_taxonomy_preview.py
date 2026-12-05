@@ -287,3 +287,58 @@ async def test_preview_routes(client, db, quick_checks):
         await c.post(f"/internal/admin/taxonomy/jobs/{job['job_id']}/cancel", headers=KEY)
         again = await c.post(f"/internal/admin/taxonomy/jobs/{job['job_id']}/preview", headers=KEY)
         assert again.status_code == 409 and again.json()["job_status"] == "cancelled"
+
+
+# ── requirement-level changes that keep the same key (options, required ↔ optional) ─────────────────────────
+def _role(skills, title="Frontend Developer"):
+    return {"profession_id": "curated:frontend-developer", "title": title, "description": "Builds web UIs.",
+            "category": "Web", "active": True, "source": "curated", "skills": skills}
+
+
+def _req(name, key, type_="essential", options=None):
+    skill = {"name": name, "key": key, "type": type_}
+    if options:
+        skill.update(source="any_of", label=" / ".join(options), alternatives=[{"name": o, "key": o.lower()} for o in options])
+    return skill
+
+
+async def _diff_of(db, live_skills, staged_skills, job_id="job-req-changes"):
+    await db[PROFESSIONS].delete_many({})
+    staging = pipeline.staging_names(job_id)["professions"]
+    await db[staging].delete_many({})
+    await db[PROFESSIONS].insert_one(_role(live_skills))
+    staged = _role(staged_skills)
+    await db[staging].insert_one(dict(staged))
+    summary = await pipeline.diff(db, job_id, "curated", [staged])
+    pages = {s: (await pipeline.diff_page(job_id, s, db=db))["items"] for s in ("options_changed", "type_changed", "professions_changed")}
+    await db.drop_collection(staging)
+    return summary, pages
+
+
+async def test_widening_a_group_with_the_same_key_is_a_changed_role_with_its_options(db):
+    summary, pages = await _diff_of(db, [_req("React", "react", options=["React", "Angular"]), _req("HTML", "html")],
+                                    [_req("React", "react", options=["React", "Angular", "Vue.js"]), _req("HTML", "html")])
+    c = summary["counts"]
+    assert (c["links_added"], c["links_removed"], c["options_changed"], c["type_changed"], c["professions_changed"]) == (0, 0, 1, 0, 1)
+    assert pages["options_changed"] == [{"profession_id": "curated:frontend-developer", "title": "Frontend Developer",
+                                         "skill": "React", "key": "react", "from": ["React", "Angular"],
+                                         "to": ["React", "Angular", "Vue.js"]}]
+    assert pages["professions_changed"][0]["requirements_changed"] == 1 and pages["professions_changed"][0]["changes"] == {}
+
+
+async def test_required_to_optional_is_counted(db):
+    summary, pages = await _diff_of(db, [_req("Amazon EC2", "amazon ec2"), _req("HTML", "html")],
+                                    [_req("Amazon EC2", "amazon ec2", type_="optional"), _req("HTML", "html")])
+    assert summary["counts"]["type_changed"] == 1 and summary["counts"]["options_changed"] == 0
+    assert pages["type_changed"][0] | {} == {"profession_id": "curated:frontend-developer", "title": "Frontend Developer",
+                                             "skill": "Amazon EC2", "key": "amazon ec2", "from": "essential", "to": "optional"}
+    assert summary["counts"]["professions_changed"] == 1
+
+
+async def test_unchanged_data_reports_no_requirement_changes(db):
+    skills = [_req("React", "react", options=["React", "Angular"]), _req("HTML", "html"), _req("Jest", "jest", "optional")]
+    reordered = [_req("React", "react", options=["Angular", "React"]), _req("HTML", "html"), _req("Jest", "jest", "optional")]
+    summary, _ = await _diff_of(db, skills, reordered)  # option order does not matter
+    assert {k: v for k, v in summary["counts"].items() if k != "new_undescribed_skills"} == {
+        "professions_added": 0, "professions_removed": 0, "professions_changed": 0, "links_added": 0, "links_removed": 0,
+        "options_changed": 0, "type_changed": 0}

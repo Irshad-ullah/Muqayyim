@@ -40,6 +40,10 @@ MANIFEST
 dist/
 build/
 .vite/
+# Exception: the curated-roles dataset build sources (hand-written scripts and the roadmap.sh topic snapshots they
+# read) are tracked; its generated output (out/) and Python caches stay ignored.
+!AIServices/data/curated/build/
+AIServices/data/curated/build/out/
 
 # ── Uploaded / test files ─────────────────────────────────────
 uploads/
