@@ -9,6 +9,8 @@ import crypto from 'crypto';
 //                 skills (`heldKeys`); with heldKeys null, the AIServices status decides (older callers)
 //   status        verified  an held option is verified by a skill quiz
 //                 proven    else an held option is "strong" in this career's latest role assessment
+//                 practice  else an held option's latest role result for this career is partial / gap ("Needs
+//                           practice": a gap with a Verify action, not a strength; a quiz-verified skill outweighs it)
 //                 held      else an option is held
 //                 missing   no option held — also when only a RELATED skill is held (`relatedOnly`, a hint, no credit)
 //   primary       the option that satisfies it (verified, else strong, else the first held); other held options are
@@ -52,9 +54,10 @@ export const evaluateRequirement = (row, ctx, kind = 'required') => {
     : (row.status === 'matched' ? [via || options[0]] : []);
   const verifiedOpt = held.find((n) => verifiedByKey.has(keyOf(n)));
   const strongOpt = held.find((n) => roleByKey.get(keyOf(n))?.label === 'strong');
-  const status = verifiedOpt ? 'verified' : strongOpt ? 'proven' : held.length ? 'held' : 'missing';
+  const weakOpt = held.find((n) => ['partial', 'gap'].includes(roleByKey.get(keyOf(n))?.label));
+  const status = verifiedOpt ? 'verified' : strongOpt ? 'proven' : weakOpt ? 'practice' : held.length ? 'held' : 'missing';
   // The satisfying option, spelled as the user has it (a verified skill by its verified name).
-  const primary = verifiedOpt ? (verifiedByKey.get(keyOf(verifiedOpt)).skill || verifiedOpt) : strongOpt || held[0] || null;
+  const primary = verifiedOpt ? (verifiedByKey.get(keyOf(verifiedOpt)).skill || verifiedOpt) : strongOpt || weakOpt || held[0] || null;
   const heldSet = new Set(held.map(keyOf));
   const strongNotHeldEntry = candidates.filter((n) => !heldSet.has(keyOf(n)))
     .map((n) => roleByKey.get(keyOf(n))).find((b) => b?.label === 'strong') || null;
@@ -64,7 +67,11 @@ export const evaluateRequirement = (row, ctx, kind = 'required') => {
 
   let note = null;
   let action = null;
-  if (status === 'missing' && strongNotHeldEntry) {
+  if (status === 'practice') {
+    const total = Number.isFinite(role?.total) && role.total > 0 ? `${+Number(role.earned ?? 0).toFixed(1)}/${+Number(role.total).toFixed(1)} ` : '';
+    note = `Needs practice (${total}in ${roleText.replace(/^the /, '')})`;
+    action = { label: 'Verify', skill: primary, path: `/skill-verification?skill=${encodeURIComponent(primary)}` };
+  } else if (status === 'missing' && strongNotHeldEntry) {
     note = `not in your profile, but you scored Strong${fraction(strongNotHeldEntry)} in ${roleText}`;
     action = { label: 'Add to my skills', skill: strongNotHeldEntry.skill };
   } else if (relatedOnly) {
@@ -102,7 +109,7 @@ export const evaluateRequirements = (member, context) => ({
 
 /** Counts by status (the same numbers on Career Readiness and My Skills). */
 export const statusCounts = (requirements) => {
-  const counts = { verified: 0, proven: 0, held: 0, missing: 0 };
+  const counts = { verified: 0, proven: 0, held: 0, practice: 0, missing: 0 };
   for (const r of requirements) counts[r.status] += 1;
   return counts;
 };

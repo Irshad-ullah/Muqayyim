@@ -114,7 +114,8 @@ const fraction = (s) => `${+Number(s.earned ?? 0).toFixed(1)}/${+Number(s.total 
  * Skills: per requirement (an any-of group counts once), only skills in the user's CURRENT profile count as held.
  *   strengths: quiz-verified requirements (with level; also optional ones), held requirements not yet verified, and
  *              requirements proven "strong" in the role assessment — each by the option that satisfies it
- *   gaps:      required requirements that are missing — also when only a related skill is held (a hint, no credit);
+ *   gaps:      required requirements that are missing — also when only a related skill is held (a hint, no credit) —
+ *              then held ones that are partial / gap in the role assessment ("Needs practice", a Verify action);
  *              a strong role result for an option that is not held adds an "Add to my skills" action. A role result
  *              for an option of a requirement that is already met is a note, never a gap.
  * `heldKeys` null = the AIServices status decides (older callers).
@@ -130,12 +131,17 @@ export const strengthsAndGaps = ({ member, verifiedSkills, assessment, heldKeys 
     ...required.filter((r) => r.status === 'proven')
       .map((r) => ({ skill: r.primary, source: 'role_assessment', percent: r.role?.percent, ...withNote(r) })),
   ], (x) => x.skill);
-  const gaps = required.filter((r) => r.status === 'missing').map((r) => ({
-    skill: r.name, source: r.relatedOnly ? 'related' : 'missing',
-    ...(r.options.length > 1 ? { options: r.options } : {}),
-    ...(r.relatedVia ? { related: r.relatedVia } : {}),
-    ...withNote(r), ...(r.action ? { action: r.action } : {}),
-  }));
+  const gaps = [
+    ...required.filter((r) => r.status === 'missing').map((r) => ({
+      skill: r.name, source: r.relatedOnly ? 'related' : 'missing',
+      ...(r.options.length > 1 ? { options: r.options } : {}),
+      ...(r.relatedVia ? { related: r.relatedVia } : {}),
+      ...withNote(r), ...(r.action ? { action: r.action } : {}),
+    })),
+    // Held but partial / gap in this career's latest role assessment: "Needs practice" (Verify, not Learn).
+    ...required.filter((r) => r.status === 'practice').map((r) => ({ skill: r.primary, source: 'practice', label: r.note,
+      ...(r.options.length > 1 ? { requirement: r.name } : {}), action: r.action })),
+  ];
   return { strengths, gaps, requirements: required };
 };
 
@@ -175,10 +181,13 @@ export const recommendationsOf = ({ role, member, path, progress, verifiedSkills
     out.push({ type: 'continue_learning', title: `Continue your learning path (${progress.completed} of ${progress.total} done)`,
       reason: 'Finishing the modules closes the skill gaps for this career.', action: pathAction });
   }
-  // A requirement proven "strong" in the role assessment gets no "Verify X" (advice only: never a verified skill).
-  for (const r of required.filter((x) => x.status === 'held').slice(0, MAX_PER_SKILL_RULE)) {
+  // A requirement proven "strong" in the role assessment gets no "Verify X" (advice only: never a verified skill);
+  // one that needs practice (partial / gap there) comes first.
+  const toVerify = [...required.filter((x) => x.status === 'practice'), ...required.filter((x) => x.status === 'held')];
+  for (const r of toVerify.slice(0, MAX_PER_SKILL_RULE)) {
     const skill = r.primary;
-    out.push({ type: 'verify_skill', title: `Verify ${skill}`, reason: 'A skill quiz turns a listed skill into proof.',
+    out.push({ type: 'verify_skill', title: `Verify ${skill}`,
+      reason: r.status === 'practice' ? `${r.note}. A skill quiz shows what you know now.` : 'A skill quiz turns a listed skill into proof.',
       action: { label: 'Take the skill quiz', path: `/skill-verification?skill=${encodeURIComponent(skill)}` } });
   }
   if (!assessment) {

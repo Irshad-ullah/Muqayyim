@@ -77,7 +77,7 @@ test('Career Readiness and My Skills agree: no React gap, SQL (related only) is 
 
   // My Skills: the same requirements, statuses and counts.
   expect(career.missingRequired).toEqual(['Docker', 'SQL']);
-  expect(career.counts).toEqual({ verified: 1, proven: 0, held: 1, missing: 2 });
+  expect(career.counts).toEqual({ verified: 1, proven: 0, held: 1, practice: 0, missing: 2 });
   expect(career.requirements.find((r) => r.name === 'SQL')).toMatchObject({ status: 'missing', relatedOnly: true, relatedVia: 'MySQL' });
   expect(career.requirements.map((r) => [r.name, r.status, r.primary]))
     .toEqual(readiness.requirements.map((r) => [r.name, r.status, r.primary]));

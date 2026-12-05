@@ -234,4 +234,16 @@ describe('Career Readiness — page', () => {
     expect(proof.textContent).toContain('from role assessment — assessment taken 3 Dec, before your latest profile change');
     expect(proof.textContent).toContain('64%');
   });
+
+  test('a held skill weak in the role assessment is a "Needs practice" gap with Verify (not Learn)', async () => {
+    readinessService.getReadiness.mockResolvedValue(payload(WEB, { gaps: [{ skill: 'SQL', source: 'practice',
+      label: 'Needs practice (2/3 in Web Developer assessment)', action: { label: 'Verify', skill: 'SQL', path: '/skill-verification?skill=SQL' } }] }));
+    renderPage();
+    const gap = await screen.findByTestId('gap');
+    expect(gap.textContent).toContain('Needs practice');
+    expect(within(gap).getByTestId('gap-label').textContent).toBe('Needs practice (2/3 in Web Developer assessment)');
+    expect(within(gap).getByTestId('gap-verify').getAttribute('href')).toBe('/skill-verification?skill=SQL');
+    expect(gap.textContent).not.toMatch(/Learn/);
+  });
 });
+

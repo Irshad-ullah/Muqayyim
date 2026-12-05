@@ -233,10 +233,10 @@ export const groupForCareer = (rows, career, query = '') => {
     ...(career.missingRequired || []).map((name) => ({ name, options: [name], status: 'missing', via: null })),
   ];
   const used = new Set();
-  const out = { missing: [], proven: [], unverified: [], verified: [] };
+  const out = { missing: [], practice: [], proven: [], unverified: [], verified: [] };
   // The server evaluates each requirement with the SAME rule as Career Readiness (CoreServices requirementStatus.js):
   // status verified / proven / held / missing, the satisfying option (primary) and other held options (alternatives).
-  const STATUSES = ['verified', 'proven', 'held', 'missing'];
+  const STATUSES = ['verified', 'proven', 'practice', 'held', 'missing'];
   if (requirements.length && requirements.every((r) => STATUSES.includes(r.status) && 'primary' in r)) {
     for (const req of requirements) {
       const row = req.primary ? byKey.get(keyOf(req.primary)) || null : null;
@@ -246,6 +246,7 @@ export const groupForCareer = (rows, career, query = '') => {
       const roleEntry = req.role && req.primary ? { ...req.role, skill: req.primary } : null;
       if (req.status === 'verified') out.verified.push({ req, row, group, alternatives, note: req.note });
       else if (req.status === 'proven') out.proven.push({ req, row, group, alternatives, note: roleEntry ? roleNote(roleEntry, career) : req.note });
+      else if (req.status === 'practice') out.practice.push({ req, row, group, alternatives, note: req.note, noteTone: req.role?.label });
       else if (req.status === 'held') out.unverified.push({ req, row, group, alternatives, note: req.note, noteTone: req.role?.label });
       else out.missing.push({ name: req.name, ...(req.note ? { note: req.note } : {}), ...(req.action?.skill ? { addSkill: req.action.skill } : {}),
         ...(req.relatedOnly ? { related: req.relatedVia || true } : {}) });
@@ -284,12 +285,14 @@ export const groupForCareer = (rows, career, query = '') => {
   const showItem = (i) => show(i.req.name) || show(i.row?.skill) || i.alternatives.some((r) => show(r.skill));
   return {
     missing: out.missing.filter((m) => show(m.name)),
+    practice: out.practice.filter(showItem),
     proven: out.proven.filter(showItem),
     unverified: out.unverified.filter(showItem),
     verified: out.verified.filter(showItem),
     optional: rest.filter((r) => kind(r) === 'optional' && show(r.skill)),
     other: rest.filter((r) => kind(r) !== 'optional' && show(r.skill)),
-    counts: { verified: out.verified.length, proven: out.proven.length, unverified: out.unverified.length, missing: out.missing.length },
+    counts: { verified: out.verified.length, proven: out.proven.length, practice: out.practice.length, unverified: out.unverified.length,
+      missing: out.missing.length },
   };
 };
 
@@ -314,7 +317,7 @@ const AllGood = ({ testId, children }) => (
 );
 
 function CareerSections({ view, title, renderRow, othersOpen, onToggleOthers, onLearn, onAdd, adding }) {
-  const { verified: v, proven: p, unverified: u, missing: m } = view.counts;
+  const { verified: v, proven: p, practice: n = 0, unverified: u, missing: m } = view.counts;
   const item = (i, extra = {}) => (i.row
     ? renderRow(i.row, { requirement: i.group, careerNote: i.note, noteTone: i.noteTone, alternatives: i.alternatives, ...extra })
     : (
@@ -325,8 +328,8 @@ function CareerSections({ view, title, renderRow, othersOpen, onToggleOthers, on
   return (
     <div className="space-y-4" data-testid="career-sections">
       <p className="text-sm text-slate-700" data-testid="career-status">
-        <strong>{title}</strong>: {v + p + u + m} required — ✅ {v} verified · 🔷 {p} proven in role assessment · 🟡 {u} not yet verified
-        {' '}· 🔴 {m} missing
+        <strong>{title}</strong>: {v + p + n + u + m} required — ✅ {v} verified · 🔷 {p} proven in role assessment · 🟡 {u} not yet verified
+        {n > 0 ? ` · 🟠 ${n} need${n === 1 ? 's' : ''} practice` : ''}{' '}· 🔴 {m} missing
       </p>
 
       <section className={`card p-4 space-y-2 ${view.missing.length ? TONES.red : TONES.green}`} data-testid="missing-box"
@@ -361,6 +364,12 @@ function CareerSections({ view, title, renderRow, othersOpen, onToggleOthers, on
           </>
         )}
       </section>
+
+      {view.practice.length > 0 && (
+        <Section tone="amber" title="Needs practice (weak in the role assessment)" testId="practice-section">
+          <ul className="space-y-2">{view.practice.map((i) => item(i))}</ul>
+        </Section>
+      )}
 
       <Section tone={view.unverified.length ? 'amber' : 'green'} title="Not yet verified" testId="unverified-section">
         {!view.unverified.length ? <AllGood testId="all-verified">✓ All required skills verified</AllGood>

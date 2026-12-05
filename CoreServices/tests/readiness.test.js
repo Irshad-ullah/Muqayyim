@@ -114,13 +114,24 @@ describe('strengths and gaps', () => {
     ]);
   });
 
-  test('gaps are missing requirements only; a role result on a held requirement is a note, never a gap', () => {
+  test('missing requirements, then held ones weak in the role assessment ("Needs practice", Verify — not a strength)', () => {
     const g = gapsOf({ member: MEMBER, assessment: assessment(40, [{ skill: 'docker', label: 'gap', percent: 10 },
       { skill: 'SQL', label: 'partial', percent: 55, earned: 2, total: 3 }, { skill: 'JavaScript', label: 'strong', percent: 90 }]) });
-    expect(g.map((x) => [x.skill, x.source])).toEqual([['Docker', 'missing'], ['Testing', 'missing'], ['Git', 'missing']]);
+    expect(g.map((x) => [x.skill, x.source])).toEqual([['Docker', 'missing'], ['Testing', 'missing'], ['Git', 'missing'],
+      ['SQL', 'practice']]);
+    expect(g.at(-1)).toEqual({ skill: 'SQL', source: 'practice', label: 'Needs practice (2/3 in role assessment)',
+      action: { label: 'Verify', skill: 'SQL', path: '/skill-verification?skill=SQL' } });
     const s = strengthsOf({ member: MEMBER, verifiedSkills: [], assessment: assessment(40, [
       { skill: 'SQL', label: 'partial', percent: 55, earned: 2, total: 3 }]) });
-    expect(s.find((x) => x.skill === 'SQL')).toEqual({ skill: 'SQL', source: 'held', note: 'Partial (2/3) in the role assessment' });
+    expect(s.find((x) => x.skill === 'SQL')).toBeUndefined();
+  });
+
+  test('a quiz-verified skill stays a strength even if weak in the role assessment (a full quiz outweighs 3 questions)', () => {
+    const { strengths, gaps } = strengthsAndGaps({ member: MEMBER, verifiedSkills: [verified('SQL', 'Intermediate')],
+      assessment: assessment(40, [{ skill: 'SQL', label: 'gap', percent: 20, earned: 0.5, total: 3 }]) });
+    expect(strengths.find((x) => x.skill === 'SQL')).toEqual({ skill: 'SQL', source: 'verified', level: 'Intermediate',
+      note: 'Gap (0.5/3) in the role assessment' });
+    expect(gaps.some((x) => x.skill === 'SQL')).toBe(false);
   });
 
   test('related only → a gap (with the related skill as a hint), never a strength', () => {
@@ -149,11 +160,14 @@ describe('held skills only (current profile)', () => {
     ]);
   });
 
-  test('held + strong → proven strength; held + partial → held strength with a note; never in both', () => {
+  test('held + strong → proven strength; held + partial → "Needs practice" gap; never in both', () => {
     const { strengths, gaps } = strengthsAndGaps({ member, roleTitle: 'Web Developer', heldKeys: held('JavaScript', 'SQL'),
       verifiedSkills: [], assessment: assessment(70, [{ skill: 'JavaScript', label: 'strong' }, { skill: 'SQL', label: 'partial' }]) });
-    expect(strengths.map((s) => [s.skill, s.source])).toEqual([['SQL', 'held'], ['JavaScript', 'role_assessment']]);
-    expect(gaps.map((g) => g.skill)).toEqual(['Docker']);
+    expect(strengths.map((s) => [s.skill, s.source])).toEqual([['JavaScript', 'role_assessment']]);
+    expect(gaps.map((g) => [g.skill, g.source])).toEqual([['Docker', 'missing'], ['SQL', 'practice']]);
+    expect(recommendationsOf({ role: { professionId: 'x', title: 'Web Developer' }, member, path: null, verifiedSkills: [],
+      heldKeys: held('JavaScript', 'SQL'), assessment: assessment(70, [{ skill: 'JavaScript', label: 'strong' }, { skill: 'SQL', label: 'partial' }]),
+      interview: { available: false } }).filter((r) => r.type !== 'learn_skill').map((r) => r.title)).toEqual(['Verify SQL']);
     const keys = new Set(strengths.map((s) => s.skill.toLowerCase()));
     expect(gaps.some((g) => keys.has(g.skill.toLowerCase()))).toBe(false);
   });

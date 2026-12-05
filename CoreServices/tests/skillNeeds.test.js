@@ -112,12 +112,12 @@ test('each skill lists the selected careers that need it; each career its missin
   const view = (c) => ({ id: c.professionId, missing: c.missingRequired, counts: c.counts, path: c.learningPathId,
     reqs: c.requirements.map((r) => [r.name, r.status, r.primary, r.options]) });
   expect(res.body.careers.map(view)).toEqual([
-    { id: FE, missing: ['Vue / Svelte'], counts: { verified: 0, proven: 0, held: 2, missing: 1 }, path: expect.any(String),
+    { id: FE, missing: ['Vue / Svelte'], counts: { verified: 0, proven: 0, held: 2, practice: 0, missing: 1 }, path: expect.any(String),
       reqs: [['Python', 'held', 'Python', ['Python']], ['React / Angular', 'held', 'Angular', ['React', 'Angular']],
         ['Vue / Svelte', 'missing', null, ['Vue', 'Svelte']]] },
-    { id: BE, missing: ['Go', 'SQL'], counts: { verified: 0, proven: 0, held: 0, missing: 2 }, path: null,
+    { id: BE, missing: ['Go', 'SQL'], counts: { verified: 0, proven: 0, held: 0, practice: 0, missing: 2 }, path: null,
       reqs: [['Go', 'missing', null, ['Go']], ['SQL', 'missing', null, ['SQL']]] },
-    { id: QA, missing: ['Testing'], counts: { verified: 0, proven: 0, held: 0, missing: 1 }, path: null,
+    { id: QA, missing: ['Testing'], counts: { verified: 0, proven: 0, held: 0, practice: 0, missing: 1 }, path: null,
       reqs: [['Testing', 'missing', null, ['Testing']]] },
   ]);
   expect(res.body.careers.every((c) => c.roleAssessment === null)).toBe(true);

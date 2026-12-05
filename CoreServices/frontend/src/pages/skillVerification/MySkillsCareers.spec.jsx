@@ -364,3 +364,23 @@ describe('My Skills — requirement statuses from the server (shared rule, audit
     expect(within(verifiedSection).getByTestId('career-role-note').textContent).toMatch(/also Strong in React/);
   });
 });
+
+describe('My Skills — needs practice (weak in the role assessment)', () => {
+  test('a held skill with a partial role result is under "Needs practice" with its quiz button, not a strength', async () => {
+    const req = (name, status, primary, extra = {}) => ({ name, key: name.toLowerCase(), kind: 'required', options: [name], status, primary,
+      alternatives: [], verified: null, role: null, relatedOnly: false, relatedVia: null, strongNotHeld: null, note: null, action: null, ...extra });
+    svc.listSkills.mockResolvedValue({ data: [row('SQL', [fe('required')]), row('HTML', [fe('required')])], limits: LIMITS, matching: 'ok',
+      careers: [{ professionId: FE, title: 'Web Developer', learningPathId: null, missingRequired: [], roleAssessment: null,
+        counts: { verified: 0, proven: 0, held: 1, practice: 1, missing: 0 },
+        requirements: [req('SQL', 'practice', 'SQL', { role: { label: 'partial', earned: 2, total: 3 },
+          note: 'Needs practice (2/3 in Web Developer assessment)', action: { label: 'Verify', skill: 'SQL' } }), req('HTML', 'held', 'HTML')] }] });
+    renderTab();
+    await screen.findAllByTestId('skill-row');
+    fireEvent.change(screen.getByTestId('career-filter'), { target: { value: FE } });
+    expect(screen.getByTestId('career-status').textContent).toContain('🟡 1 not yet verified · 🟠 1 needs practice · 🔴 0 missing');
+    const practice = screen.getByTestId('practice-section');
+    expect(within(practice).getByTestId('career-role-note').textContent).toBe('Needs practice (2/3 in Web Developer assessment)');
+    expect(within(practice).getByRole('button', { name: 'Verify: SQL' })).toBeTruthy();
+    expect(within(screen.getByTestId('unverified-section')).queryByText('SQL')).toBeNull();
+  });
+});
