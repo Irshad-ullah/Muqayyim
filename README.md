@@ -210,6 +210,7 @@ npm start
 ```powershell
 cd CoreServices\frontend
 npm install
+# predev copies the MediaPipe wasm files into public/mediapipe/wasm (not in git); by hand: npm run setup:mediapipe
 npm run dev
 # ➜  Local: http://localhost:5174/
 ```

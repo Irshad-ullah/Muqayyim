@@ -82,3 +82,6 @@ AIServices/data/index/
 docs/testing/runs/raw/
 
 models/
+
+# ── MediaPipe wasm runtime (copied from node_modules by `npm run setup:mediapipe`; the model stays tracked) ──
+CoreServices/frontend/public/mediapipe/wasm/
