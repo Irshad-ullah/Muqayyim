@@ -48,6 +48,12 @@ test('error messages and texts', () => {
   assert.match(errorMessage({ status: 500, message: 'stack trace' }), /on our side/);
   assert.equal(verifiedText(70), 'Verified');
   assert.match(verifiedText(69.9), /^Not verified yet/);
+  // The backend verdict wins over the local fallback threshold (audit L3).
+  assert.equal(verifiedText(65, true), 'Verified');
+  assert.equal(verifiedText(75, false, 80), 'Not verified yet: 80 % or more verifies a skill');
+  for (const code of ['AI_UNREACHABLE', 'NOT_GRADABLE']) {
+    assert.doesNotMatch(errorMessage({ code, message: 'server text' }), /server text/, code);
+  }
   assert.deepEqual(filterSkills([{ skill: 'React' }, { skill: 'Python' }], ' rea').map((r) => r.skill), ['React']);
 });
 

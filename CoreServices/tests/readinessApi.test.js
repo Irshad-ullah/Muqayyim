@@ -152,6 +152,7 @@ test('three selected careers: formula, levels, closest, components and sections 
   expect(d.closest).toBe(WEB);
   expect(d.selectedRoleId).toBe(WEB);
   expect(d.sections).toEqual({ matches: 'ok', interviews: 'ok' });
+  expect(d.weights).toEqual({ proof: 40, match: 20, interview: 25, learning: 15 }); // from config (audit L2)
   const c = d.components;
   expect(c.proof).toMatchObject({ score: 64, status: 'measured', details: { source: 'role_assessment' } }); // latest of 2
   expect(new Date(c.proof.details.assessedAt)).toEqual(new Date('2026-12-01'));

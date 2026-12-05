@@ -1,5 +1,6 @@
 // Module 7: framework-free rules for the skill-verification pages (unit-tested with `node --test`).
 
+// Fallback only: the backend sends `result.verified` and `limits.verifiedPercent` (audit L3).
 export const VERIFIED_PERCENT = 70;
 export const ANSWER_MAX = 1000;
 export const POLL_MS = 5000;
@@ -21,6 +22,8 @@ const MESSAGES = {
   QUIZ_EXPIRED: 'Time is up for this quiz. It was not scored.',
   QUIZ_ALREADY_SUBMITTED: 'This quiz was already submitted.',
   SKILL_NOT_QUIZZABLE: 'A quiz cannot be made for this skill.',
+  AI_UNREACHABLE: 'Skill quizzes are temporarily unavailable. Please try again in a moment.',
+  NOT_GRADABLE: 'This quiz cannot be graded yet. Submit it first, or start a new one.',
   // role assessments (Part 5b)
   ROLE_NOT_MATCHED: 'This career is no longer in your career matches. Refresh the list and choose another one.',
   ROLE_TOO_FEW_QUESTIONS: 'We could not prepare enough questions for this role right now. Please try again later; this try was not counted.',
@@ -104,9 +107,9 @@ export const roleResultText = (r) => {
   return `Role assessment: ${ROLE_LABELS[r?.label]?.text || r?.label || ''}${counts}`;
 };
 
-export const verifiedText = (percent) => (percent >= VERIFIED_PERCENT
+export const verifiedText = (percent, verified = percent >= VERIFIED_PERCENT, threshold = VERIFIED_PERCENT) => (verified
   ? 'Verified'
-  : `Not verified yet: ${VERIFIED_PERCENT} % or more verifies a skill`);
+  : `Not verified yet: ${threshold} % or more verifies a skill`);
 
 export const filterSkills = (rows, query) => {
   const q = query.trim().toLowerCase();

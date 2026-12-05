@@ -9,7 +9,7 @@ import { fetchMatch, fetchMatches } from './careerMatchController.js';
 import { ensureTargets } from '../services/targetRoles.js';
 import { requestAssemble, requestAssembleRole, requestGrade } from '../services/aiQuizClient.js';
 import { logError } from '../services/errorLogger.js';
-import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
+import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt, VERIFIED_PERCENT } from '../services/quizScoring.js';
 import { mergedSkills } from '../services/skillEmbeddingSync.js';
 import { careerNeeds } from '../services/careerNeeds.js';
 import { evaluateRequirements, requirementContext, statusCounts } from '../services/requirementStatus.js';
@@ -151,6 +151,8 @@ export const view = (doc) => {
     answers: a.answers.map(({ questionId, choice, text }) => ({ questionId, choice, text })),
     ...(graded ? { result: { earned: a.result.earned, total: a.result.total, percent: a.result.percent,
       level: a.result.level, bySubtopic: a.result.bySubtopic, weakSubtopics: a.result.weakSubtopics,
+      // The verdict from the backend level table (audit L3): the page no longer re-derives it from its own threshold.
+      ...(a.mode === 'full' ? { verified: isVerifiedLevel(a.result.level) } : {}),
       ...(a.mode === 'role' ? { readiness: a.result.percent, bySkill: a.result.bySkill } : {}) } } : {}),
     ...(a.status === 'grading' ? { message: a.gradingError?.message || GRADING_PENDING } : {}),
   };
@@ -397,7 +399,7 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
       missingRequired: required.filter((r) => r.status === 'missing').map((r) => r.name) };
   });
   return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
-    timezone: 'Asia/Karachi' }, matching: needs.matching, careers });
+    timezone: 'Asia/Karachi', verifiedPercent: VERIFIED_PERCENT }, matching: needs.matching, careers });
 }));
 
 // ── role assessment (Part 4b) ───────────────────────────────────────────────

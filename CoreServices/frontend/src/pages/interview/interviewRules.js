@@ -22,6 +22,13 @@ const MESSAGES = {
   LLM_TIMEOUT: 'The AI took too long to respond. Please try again.',
   INTERVIEW_EXPIRED: 'This interview expired (it was open for more than 2 hours).',
   INTERVIEW_NOT_FOUND: 'This interview was not found.',
+  INTERVIEW_COMPLETED: 'This interview is already finished. Open its report from your interview history.',
+  INTERVIEW_ABANDONED: 'This interview was ended. Start a new one to practise again.',
+  TURN_NOT_CURRENT: 'This question is no longer the current one. The page will show the current question.',
+  TURN_NOT_STARTED: 'This question has not started yet. Please wait for it to be asked.',
+  TURN_NOT_FOUND: 'This question was not found in your interview.',
+  LLM_INVALID_OUTPUT: 'The AI returned an unusable answer. Please try again — your answer is saved.',
+  DATABASE_UNAVAILABLE: 'Mock interviews are temporarily unavailable. Please try again in a moment.',
   EVALUATION_PENDING: 'Some answers still need to be evaluated. Retry them first.',
   INTERVIEWER_BUSY: 'The interviewer needs a moment. Please try again shortly — your answer is saved.',
   LLM_UNAVAILABLE: 'The AI service is temporarily unavailable. Please try again in a moment — your answer is saved.',
@@ -104,11 +111,6 @@ export const formatClock = (sec) => `${String(Math.floor(sec / 60)).padStart(2, 
 export const formatDate = (value) => (value
   ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
-/** Totals of completed interviews, oldest first (for the trend line). */
-export const trendPoints = (history) => history
-  .filter((s) => s.status === 'completed' && Number.isInteger(s.overall?.total))
-  .sort((a, b) => Date.parse(a.completedAt || a.createdAt) - Date.parse(b.completedAt || b.createdAt))
-  .map((s, i) => ({ n: i + 1, total: s.overall.total, date: formatDate(s.completedAt || s.createdAt) }));
 
 /** A score card's text: an integer, or "N/A in text mode" for confidence without speech. */
 export const scoreText = (key, value) => (value === null || value === undefined

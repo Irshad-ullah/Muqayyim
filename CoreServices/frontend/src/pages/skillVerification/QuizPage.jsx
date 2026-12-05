@@ -332,8 +332,8 @@ function QuizResults({ attempt }) {
           <span className="text-4xl font-bold text-slate-900" data-testid="result-percent">{Math.round(r.percent)} %</span>
           {full && r.level && <Badge variant={levelVariant(r.level)} data-testid="result-level">{r.level}</Badge>}
           {full && (
-            <span className={`text-sm ${r.percent >= VERIFIED_PERCENT ? 'text-emerald-700' : 'text-slate-600'}`} data-testid="verified-text">
-              {verifiedText(r.percent)}
+            <span className={`text-sm ${(r.verified ?? r.percent >= VERIFIED_PERCENT) ? 'text-emerald-700' : 'text-slate-600'}`} data-testid="verified-text">
+              {verifiedText(r.percent, r.verified ?? r.percent >= VERIFIED_PERCENT)}
             </span>
           )}
         </div>

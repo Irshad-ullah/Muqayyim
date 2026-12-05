@@ -27,7 +27,8 @@ API (`/api/interview`): `GET /status`, `GET /roles`, `POST /sessions {roleId, di
 `GET /sessions`, `GET|DELETE /sessions/{id}`, `POST /sessions/{id}/questions/{q}/turns/{t}/prepare|start|answer`,
 `POST /sessions/{id}/complete`, `POST /sessions/{id}/abandon`.
 Internal: `GET /internal/users/{id}/interview-summary` (for Module 9), `DELETE /internal/users/{id}/interviews`
-(account deletion), `/internal/logs/*` (admin log view).
+(account deletion: the interviews and the user's LLM cache, usage records and quota counters), `/internal/logs/*`
+(admin log view).
 
 ## 3. Interview flow
 
@@ -145,7 +146,8 @@ Datetimes are stored and returned timezone-aware (UTC). Deleting an account remo
 
 - **Daily limits** (`INTERVIEW_LIMITS_ENABLED`, **on by default**):
   - 3 interviews per Asia/Karachi day. A failed creation is not counted.
-  - Per-user daily AI quota `INTERVIEW_USER_DAILY_QUOTA` = 3 × the worst case of one interview.
+  - Per-user daily AI quota `INTERVIEW_USER_DAILY_QUOTA` = 3 × the worst case of one interview (Asia/Karachi day;
+    the per-key counters keep the US Pacific day of Google's reset — messages give reset times in Pakistan time).
   - Worst case = 1 plan + 7 × (1 main + 5 follow-ups + 2 rephrases + 1 offer + 1 clarification + 2 candidate
     questions) + 6 next-question calls + 1 report = **92** calls, so the quota is **276**.
   - Always on, whatever the flag: one interview in progress, and the global per-minute/per-day limiter of the key.

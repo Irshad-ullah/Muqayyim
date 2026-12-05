@@ -12,7 +12,7 @@ import Badge, { levelVariant as skillLevelVariant } from '../../components/Badge
 import { readinessService } from '../../services/readinessService.js';
 import { profileService } from '../../services/profileService.js';
 import {
-  COMPONENTS, FORMULA, INTERVIEW_CATEGORIES, detailText, levelVariant, nullReason, percentText, startAction,
+  COMPONENTS, INTERVIEW_CATEGORIES, formulaText, weightsOf, detailText, levelVariant, nullReason, percentText, startAction,
   statusText,
 } from './readinessRules.js';
 
@@ -113,12 +113,12 @@ function ScoreWidget({ data }) {
         </div>
         <div className="space-y-3">
           <ul className="space-y-3">
-            {COMPONENTS.map((c) => (
+            {COMPONENTS.map((c) => ({ ...c, weight: weightsOf(data.weights)[c.key] })).map((c) => (
               <ComponentRow key={c.key} name={c.key} label={c.label} weight={c.weight} component={data.components?.[c.key]}
                 professionId={sel.professionId} />
             ))}
           </ul>
-          <p className="text-xs text-slate-500" data-testid="formula">{FORMULA}</p>
+          <p className="text-xs text-slate-500" data-testid="formula">{formulaText(data.weights)}</p>
         </div>
       </div>
     </Widget>

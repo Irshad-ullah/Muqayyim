@@ -9,6 +9,13 @@ export const COMPONENTS = [
 ];
 export const FORMULA = 'How readiness is calculated: 40% skill proof + 20% skill match + 25% interview + 15% learning';
 
+/** The weights the server used (GET /api/readiness → weights, audit L2), else the defaults above. */
+export const weightsOf = (serverWeights) => Object.fromEntries(COMPONENTS.map((c) => [c.key, serverWeights?.[c.key] ?? c.weight]));
+export const formulaText = (serverWeights) => {
+  const w = weightsOf(serverWeights);
+  return `How readiness is calculated: ${w.proof}% skill proof + ${w.match}% skill match + ${w.interview}% interview + ${w.learning}% learning`;
+};
+
 export const INTERVIEW_CATEGORIES = [
   { key: 'technical', label: 'Technical', colour: '#0284c7' },
   { key: 'communication', label: 'Communication', colour: '#059669' },
@@ -75,9 +82,3 @@ export const nullReason = (components) => {
     : c.proof?.status === 'unavailable' ? (c.proof.details?.note || 'Your skill proof could not be checked right now.')
       : 'Some of your data could not be loaded right now.';
 };
-
-/** Interview history → chart rows. */
-export const historyRows = (history) => (history || []).map((h, i) => ({
-  name: shortDate(h.completedAt) || `#${i + 1}`, total: h.total, technical: h.technical, communication: h.communication,
-  problemSolving: h.problemSolving, confidence: h.confidence, role: h.roleTitle,
-}));

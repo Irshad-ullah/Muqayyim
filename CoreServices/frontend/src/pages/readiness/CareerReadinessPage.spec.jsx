@@ -245,5 +245,13 @@ describe('Career Readiness — page', () => {
     expect(within(gap).getByTestId('gap-verify').getAttribute('href')).toBe('/skill-verification?skill=SQL');
     expect(gap.textContent).not.toMatch(/Learn/);
   });
+
+  test('the weights shown come from the server (one source with the score; audit L2)', async () => {
+    readinessService.getReadiness.mockResolvedValue(payload(WEB, { weights: { proof: 50, match: 10, interview: 25, learning: 15 } }));
+    renderPage();
+    expect((await screen.findByTestId('formula')).textContent)
+      .toBe('How readiness is calculated: 50% skill proof + 10% skill match + 25% interview + 15% learning');
+    expect(screen.getByTestId('component-proof').textContent).toContain('(50%)');
+  });
 });
 

@@ -54,7 +54,8 @@ const pingService = (urlStr, timeoutMs = 4000) =>
 // @desc    Live health of all services + system resources
 // @access  Admin
 export const getSystemHealth = async (req, res) => {
-  const aiServiceUrl = process.env.CV_SERVICE_URL || 'http://localhost:8000';
+  // The same variable as every other Core client (audit M5); CV_SERVICE_URL is the older name, still accepted.
+  const aiServiceUrl = process.env.AI_SERVICE_URL || process.env.CV_SERVICE_URL || 'http://localhost:8000';
 
   // Run all checks concurrently
   const [aiPing, userCount, profileCount] = await Promise.all([

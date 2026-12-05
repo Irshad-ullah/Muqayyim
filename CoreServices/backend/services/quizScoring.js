@@ -14,6 +14,8 @@ export const LEVELS = [
   { min: 0, level: 'Not yet', verified: false },
 ];
 export const VERIFIED_LEVELS = LEVELS.filter((l) => l.verified).map((l) => l.level);
+/** The lowest percent that verifies a skill (sent to the frontend; audit L3). */
+export const VERIFIED_PERCENT = Math.min(...LEVELS.filter((l) => l.verified).map((l) => l.min));
 
 const round = (n, digits = 2) => Math.round(n * 10 ** digits) / 10 ** digits;
 export const percentOf = (earned, total) => (total > 0 ? round((100 * earned) / total, 1) : 0);

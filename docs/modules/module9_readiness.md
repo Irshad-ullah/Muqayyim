@@ -67,23 +67,36 @@ Readiness is never a misleading number. Interview unavailable (InterviewService 
 All values (weights, levels, `LEARNING_NO_GAP_MATCH`, `INTERVIEW_LAST_N` = 3, `MAX_ROLES` = 10, caps) are in
 `config/readiness.js`. The weights were set by hand.
 
-## 5. Strengths and gaps (selected career)
+## 5. One requirement rule; strengths and gaps (selected career)
 
-- **Strengths**, in this order, deduplicated by skill key:
-  1. verified skills that belong to the career, with their level;
-  2. required skills the user has but has not verified;
-  3. the role assessment's "strong" skills.
-- **Gaps**, in this order, deduplicated:
-  1. the required skills the user is missing;
-  2. the role assessment's "gap" and "partial" skills.
+Readiness, My Skills and learning paths share ONE rule, `CoreServices/backend/services/requirementStatus.js`. Each
+requirement of the career is evaluated once — an any-of group ("React / Angular / Vue.js") is one requirement — and a
+skill counts as **held** only when it is in the user's **current** profile skills:
+
+| Status | When |
+|---|---|
+| verified | an held option is verified by a skill quiz |
+| proven | else an held option is "strong" in this career's latest role assessment |
+| practice | else an held option is partial / gap in that role assessment ("Needs practice") |
+| held | else an option is held |
+| missing | no option held — also when only a **related** skill is held (shown as a hint, no credit) |
+
+Other held options of a met requirement are an "alternative" note. A strong role result for an option that is not held
+gives an "Add to my skills" action on a missing requirement (`POST /api/profile/skills`, adds to `skills.manual` only on
+click) and a note only on a met one.
+
+- **Strengths:** verified requirements (with level, also optional ones), held, then proven — by the option that meets
+  them. A quiz-verified skill stays a strength even if weak in the role assessment (a note).
+- **Gaps:** missing requirements (also related-only), then "Needs practice (x/y in {career} assessment)" with a Verify
+  action. No skill is in both lists.
 
 ## 6. Recommendations
 
-Rule-based, in this order, **at most 5**:
+Rule-based, per requirement, in this order, **at most 5**:
 
-1. **Learn X**, for a missing required skill. **At most 2.** The button opens the learning path, or Career Matches to create one.
+1. **Learn X**, for a missing requirement (also related-only). **At most 2.** The button opens the learning path, or Career Matches to create one.
 2. **Continue your learning path (c of t done)**, when the path is not complete.
-3. **Verify X**, for a required skill the user has but has not verified. **At most 2.** The button opens the skill quiz.
+3. **Verify X**, for a requirement that needs practice, then one that is held but not verified (a requirement proven strong in the role assessment gets none). **At most 2.** The button opens the skill quiz.
 4. **Take the role assessment**, when there is none for the career.
 5. **Practise an interview for {career}**, when there is no interview for the career. Otherwise, when the lowest latest category is below 50: **Practise an interview — focus on {category}**. This rule is skipped while interview results are unavailable.
 
@@ -99,12 +112,15 @@ With no selected career there is one recommendation: "Choose a career to work to
   - the status text: "Not started" with an action button, "Not needed — no skill gaps", or "Unavailable";
   - a detail line, e.g. "from role assessment, 3 Dec", "avg of last 3 interviews (4 completed)", "1 of 4 modules".
 
-  The line "How readiness is calculated: …" explains the weights.
+  The line "How readiness is calculated: …" explains the weights; they come from the response (`weights`, the same
+  values the score used).
 - **Next steps.** The recommendations as cards, each with a button.
 - **Strengths and gaps.** Two columns; verified strengths show level badges.
 - **Top career matches.** The top 5, with score bars and a "Selected" badge.
 - **Learning progress.** Each path with completed vs total and its next modules.
-- **Interview performance.** A line chart of the history (total, plus toggles for technical, communication, problem-solving and confidence), the latest scores, and the average for the selected career. With no interviews it shows an empty state with "Practise an interview".
+- **Interview performance.** The shared `InterviewHistoryChart` (also on the Mock Interview page): x = interview number,
+  so same-day interviews are separate points; the tooltip shows date and time in Pakistan time; clicking a point opens
+  the report; selected career by default with "Show all careers"; dashed average line. A line chart of the history (total, plus toggles for technical, communication, problem-solving and confidence), the latest scores, and the average for the selected career. With no interviews it shows an empty state with "Practise an interview".
 - **No selected careers.** "Select a career in Career Matches to see how ready you are", with a button.
 
 **Dashboard card** (`ReadinessCard`, in the top row next to the CV Status card): the closest career with its % and level,
@@ -132,20 +148,23 @@ in another tab therefore shows up when the user comes back. There are no push up
 
 `GET /api/skill-verification/skills` also returns:
 
-- per skill, `neededFor: [{ professionId, title, kind: required | optional }]` for the **selected** careers (required wins);
-- per career, `missingRequired` and `learningPathId`;
+- per skill, `neededFor: [{ professionId, title, kind: required | optional }]` for the **selected** careers, and
+  `roleAssessment` (the most recent graded role assessment that included the skill; shown only, never verifies it);
+- per career, `requirements` (each evaluated with the shared rule of §5: status, primary option, alternatives, notes,
+  actions), `counts`, `missingRequired`, `roleAssessment` (that career's latest) and `learningPathId`;
 - `matching: ok | unavailable`.
 
 It uses the same career-detail rows and the same concurrency (≤ 3) as readiness. If AIServices is down or returns an
-error for any career, there is no `neededFor`, `missingRequired` is null and `matching` is `unavailable`, so no partial
-answer looks complete. A career no longer matched is left out.
+error for any career, there is no `neededFor` / `requirements`, `matching` is `unavailable`, and the page shows a note.
 
-On the page:
+On the page, choosing a career in "Show skills for" shows a status line ("N required — ✅ verified · 🔷 proven · 🟡 not
+yet verified · 🟠 needs practice · 🔴 missing", requirements counted once) and sections: Missing (Learn; "Add to my
+skills" for a strong but removed skill; green "✓ No missing skills" when empty), Needs practice, Not yet verified
+(green "✓ All required skills verified" when empty), Proven in role assessment, Verified, Optional for this career, and
+"Other skills" (collapsed). "All skills" keeps the single list.
 
-- "Required for: …" badges and lighter "Optional for: …" badges on each skill.
-- A "Show skills for" career filter puts that career's required skills first, then optional, then the rest.
-- A "Missing for this career" box lists the missing required skills with "Learn" buttons (learning path, else Career Matches).
-- A small note appears when matching is unavailable.
+**Learning paths** use the same rule: a module whose requirement is met by another option shows "Already covered by
+X"; a path is stale only when its own career's requirements changed (`snapshot.requirementsHash`).
 
 ## 11. Development flag: AI_LIMITS_ENABLED
 
@@ -158,6 +177,10 @@ variable as an alias of `INTERVIEW_LIMITS_ENABLED`; either one `false` turns off
 - the local per-key daily counter.
 
 Both services log "AI limits disabled — development only" once at startup.
+
+The flag does **not** cover CoreServices' own daily quiz limits (full 3, practice 5 per skill and role assessments 2 per
+career, per Asia/Karachi day); those always apply. Per-user limits use the Pakistan day; the per-key AI counters use the
+US Pacific day (Google's reset), and messages give both reset times in Pakistan time.
 
 **For demos and production it must be `true` or removed.**
 
