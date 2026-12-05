@@ -21,11 +21,13 @@ pairs as display-only hints on each role's missing rows (scoring.attach_related_
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
 from app.config.database import get_database
+from app.config.settings import settings
+from app.services import admin_settings
 from app.services.embeddings import descriptions as descriptions_module
 from app.services.embeddings import normalise as normalise_module
 from app.services.embeddings.descriptions import get_description_provider, text_mode
@@ -107,7 +109,8 @@ def scoring_mode(related_credit: bool) -> str:
     return "related" if related_credit else "exact"
 
 
-async def cache_key(owned: Dict[str, dict], db, related_credit: bool = False) -> str:
+async def cache_key(owned: Dict[str, dict], db, related_credit: bool = False,
+                    related_threshold: Optional[float] = None) -> str:
     from app.services.taxonomy.pipeline import live_fingerprint
     from app.services.taxonomy.snapshots import curated_dataset_hash
 
@@ -121,19 +124,28 @@ async def cache_key(owned: Dict[str, dict], db, related_credit: bool = False) ->
         "descriptions": _file_signature(descriptions_module.CURATED_FILE),
         "role_map": esco_role_map.map_hash(),
         "scoring_mode": scoring_mode(related_credit),
+        # Module 10 batch 2: the admin's related threshold (only part of the key when it is not the default 0.73, so
+        # results cached before the setting existed stay valid)
+        **({} if related_threshold is None or related_threshold == settings.EMBEDDING_RELATED_THRESHOLD
+           else {"related_threshold": related_threshold}),
         "curated_dataset": curated_dataset_hash(),
     }
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
-async def compute(owned: Dict[str, dict], db, related_credit: bool = False) -> List[dict]:
+async def compute(owned: Dict[str, dict], db, related_credit: bool = False,
+                  related_threshold: Optional[float] = None) -> List[dict]:
     """Every active profession scored, duplicates merged, ranked (full breakdowns). related_credit False (default):
-    no 0.5 credit; the related pairs become each role's display-only hints."""
+    no 0.5 credit; the related pairs become each role's display-only hints. related_threshold: None → the admin
+    setting from Core (admin_settings, cached ~60 s; 0.73 when Core is unreachable)."""
+    if related_threshold is None:
+        related_threshold = await admin_settings.related_threshold()
     index = get_role_index()
     keys, names, matrix = await user_vectors(owned, db)
     snapshot = index.snapshot
     k = snapshot.index.ntotal if snapshot is not None else 0
-    pairs = index.search_related(keys, matrix, k=max(k, 1), user_names=names)  # raises IndexUnavailable
+    pairs = index.search_related(keys, matrix, k=max(k, 1), user_names=names,
+                                 related_threshold=related_threshold)  # raises IndexUnavailable
     provider = get_description_provider()
     described = {key: provider.lookup(name) is not None for key, name in zip(keys, names)}
     role_cache: Dict[str, bool] = {}
@@ -157,11 +169,12 @@ async def get_matches(user_id: str, db=None, related_credit: bool = False) -> di
     """The ranked list (FR7.3, all professions; the UI shows at least 3), from the cache when valid."""
     db = db if db is not None else get_database()
     owned = await user_skills(user_id, db)
-    key = await cache_key(owned, db, related_credit)
+    threshold = await admin_settings.related_threshold()
+    key = await cache_key(owned, db, related_credit, threshold)
     cached = await db[CAREER_MATCHES].find_one({"user_id": user_id, "cache_key": key}, {"_id": 0})
     if cached:
         return {**_public(cached), "cached": True}
-    results = await compute(owned, db, related_credit)
+    results = await compute(owned, db, related_credit, threshold)
     doc = {
         "scoring_mode": scoring_mode(related_credit),
         # Module 6: skills added by completing learning-path modules count in the match %, shown as unverified.

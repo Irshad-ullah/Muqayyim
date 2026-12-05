@@ -319,6 +319,19 @@ describe('setup: voice choice and visual analysis', () => {
     expect(screen.getByText('For the most natural voice, use Microsoft Edge.')).toBeTruthy();
   });
 
+  test('Module 10 batch 2: voice mode off → no Video option; camera presence off → no Visual analysis toggle', async () => {
+    interviewService.roles.mockResolvedValue({ ...OPTIONS, modes: ['text'] });
+    renderAt('/interview');
+    await screen.findByLabelText('Text');
+    expect(screen.queryByLabelText('Video (spoken interview)')).toBeNull();
+    cleanup();
+    interviewService.roles.mockResolvedValue({ ...OPTIONS, config: { blockPaste: false, cameraPresence: false } });
+    renderAt('/interview');
+    fireEvent.click(await screen.findByLabelText('Video (spoken interview)'));
+    await screen.findByTestId('voice-picker'); // the camera check is done (the toggle would be next to it)
+    expect(screen.queryByTestId('visual-toggle')).toBeNull();
+  });
+
   test('the "Visual analysis" toggle is on by default and remembered', async () => {
     renderAt('/interview');
     fireEvent.click(await screen.findByLabelText('Video (spoken interview)'));
@@ -396,6 +409,15 @@ describe('room: self-view and on-device visual analysis', () => {
     await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalled());
     expect(interviewService.answerTurn.mock.calls[0][3].visualMetrics).toBeUndefined();
     expect(faceAnalyzer.createSampler).not.toHaveBeenCalled();
+  });
+
+  test('Module 10 batch 2: camera presence off on the Configuration page → nothing is loaded, no visual numbers', async () => {
+    faceAnalyzer.loadFaceLandmarker.mockResolvedValue({ detectForVideo: vi.fn() });
+    interviewService.get.mockResolvedValue(session({ config: { blockPaste: false, cameraPresence: false } }));
+    renderAt('/interview/session/s1');
+    await listening();
+    expect(faceAnalyzer.loadFaceLandmarker).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('visual-unavailable')).toBeNull();
   });
 
   test('with "Visual analysis" switched off nothing is loaded', async () => {

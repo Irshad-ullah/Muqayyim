@@ -16,6 +16,7 @@ from app.services.professions.role_skills import current_skill
 from app.services.professions.store import PROFESSIONS
 from tests.db_fixtures import real_db  # noqa: F401 — pytest fixture
 from tests.test_professions import StubEmbedder, add_manual, db, index, stub, unit  # noqa: F401 — fixtures
+from app.services.admin_settings import _fetch as REAL_FETCH  # before the autouse fixture replaces it
 
 
 def skill(name, **flags):
@@ -185,9 +186,9 @@ async def test_search_related_is_asked_for_every_role_skill(matching_db, monkeyp
     seen = {}
     original = index.search_related
 
-    def spy(keys, matrix, k=50, user_names=None):
+    def spy(keys, matrix, k=50, user_names=None, **kw):
         seen["k"] = k
-        return original(keys, matrix, k=k, user_names=user_names)
+        return original(keys, matrix, k=k, user_names=user_names, **kw)
 
     monkeypatch.setattr(index, "search_related", spy)
     await service.get_matches("u1", matching_db)
@@ -210,6 +211,69 @@ async def test_the_cache_is_used_and_invalidated(matching_db, stub):
     by_id = {r["profession_id"]: r["score"] for r in changed["results"]}
     assert changed["cached"] is False and by_id == {"manual:sheets": 100.0, "manual:web": 80.0}
     assert await matching_db[service.CAREER_MATCHES].count_documents({"user_id": "u1"}) == 1
+
+
+def core_settings(monkeypatch, values):
+    """Core's GET /internal/settings answers with `values` (None = Core unreachable)."""
+    from app.services import admin_settings
+
+    calls = []
+
+    async def fetch():
+        calls.append(1)
+        return values
+
+    admin_settings.clear_cache()
+    monkeypatch.setattr(admin_settings, "_fetch", fetch)
+    return calls
+
+
+async def test_the_admin_related_threshold_is_used_and_part_of_the_cache_key(matching_db, monkeypatch):
+    """Module 10 batch 2: matching.relatedThreshold from Core (Configuration page) replaces 0.73 for new calculations."""
+    first = await service.get_matches("u1", matching_db, related_credit=True)
+    assert first["results"][0]["score"] == 60.0  # 0.73: Vue.js (0.90) and Django (0.80) related
+    core_settings(monkeypatch, {"matching.relatedThreshold": 0.85})
+    stricter = await service.get_matches("u1", matching_db, related_credit=True)
+    # 0.85: only Vue.js (0.90) is related → React 1 + Python 1 + Vue.js 0.5 = 2.5 / 5; not the cached 0.73 result
+    assert stricter["cached"] is False and stricter["results"][0]["score"] == 50.0
+    assert (await service.get_matches("u1", matching_db, related_credit=True))["cached"] is True
+    detail = await service.get_match_detail("u1", "manual:web", matching_db, related_credit=True)
+    assert detail["score"] == 50.0
+
+
+@pytest.mark.parametrize("values", [None, {}, {"matching.relatedThreshold": 0.5}, {"matching.relatedThreshold": 0.9},
+                                    {"matching.relatedThreshold": "0.80"}, {"matching.relatedThreshold": True}])
+async def test_core_down_or_an_invalid_threshold_uses_073(matching_db, monkeypatch, values):
+    core_settings(monkeypatch, values)
+    result = await service.get_matches("u1", matching_db, related_credit=True)
+    assert result["results"][0]["score"] == 60.0
+
+
+async def test_admin_settings_are_cached_for_about_a_minute(monkeypatch):
+    from app.services import admin_settings
+
+    calls = core_settings(monkeypatch, {"matching.relatedThreshold": 0.8})
+    assert await admin_settings.related_threshold() == 0.8
+    assert await admin_settings.related_threshold() == 0.8
+    assert len(calls) == 1
+    clock = [1000.0]
+    monkeypatch.setattr(admin_settings.time, "monotonic", lambda: clock[0])
+    admin_settings.clear_cache()
+    await admin_settings.related_threshold()
+    clock[0] += admin_settings.CACHE_SECONDS - 1
+    await admin_settings.related_threshold()
+    assert len(calls) == 2
+    clock[0] += 2
+    await admin_settings.related_threshold()
+    assert len(calls) == 3
+
+
+async def test_the_real_fetch_returns_none_when_core_is_unreachable(monkeypatch):
+    from app.services import admin_settings
+
+    monkeypatch.setattr(settings, "CORE_SERVICE_URL", "http://127.0.0.1:9")
+    assert await REAL_FETCH() is None
+    assert admin_settings.resolve(None) == {"matching.relatedThreshold": 0.73}
 
 
 async def test_user_skills_are_normalised_through_todays_aliases(matching_db, stub):

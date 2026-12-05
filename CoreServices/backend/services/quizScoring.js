@@ -19,7 +19,19 @@ export const VERIFIED_PERCENT = Math.min(...LEVELS.filter((l) => l.verified).map
 
 const round = (n, digits = 2) => Math.round(n * 10 ** digits) / 10 ** digits;
 export const percentOf = (earned, total) => (total > 0 ? round((100 * earned) / total, 1) : 0);
-export const levelFor = (percent) => LEVELS.find((l) => percent >= l.min).level;
+/** The pass mark of LEVELS (70): Intermediate's minimum, the lowest verified percent. */
+export const DEFAULT_PASS_MARK = VERIFIED_PERCENT;
+/** Module 10 batch 2: the levels for a pass mark set on the Configuration page (50-90). Intermediate (verified) starts at
+ *  the pass mark, Advanced at max(85, pass mark); Developing stays 50 up to the pass mark. With the default pass mark
+ *  (70) these are exactly LEVELS. */
+const validPassMark = (p) => Number.isInteger(p) && p >= 50 && p <= 90; // anything else → the default levels
+export const levelsFor = (passMark = DEFAULT_PASS_MARK) => (!validPassMark(passMark) || passMark === DEFAULT_PASS_MARK ? LEVELS : [
+  { min: Math.max(85, passMark), level: 'Advanced', verified: true },
+  { min: passMark, level: 'Intermediate', verified: true },
+  { min: 50, level: 'Developing', verified: false },
+  { min: 0, level: 'Not yet', verified: false },
+]);
+export const levelFor = (percent, passMark = DEFAULT_PASS_MARK) => levelsFor(passMark).find((l) => percent >= l.min).level;
 export const isVerifiedLevel = (level) => VERIFIED_LEVELS.includes(level);
 
 /** The original option index a display index points at (undefined for no / invalid choice). */
@@ -73,7 +85,7 @@ export const scoreRoleAttempt = (questions, answers, skills = []) => {
  * shortGrades: Map questionId → {score, covered, total, coveredKeyPoints, feedback} from AIServices;
  * mode: 'full' | 'practice' (practice gets no level).
  */
-export const scoreAttempt = (questions, answers, shortGrades, mode) => {
+export const scoreAttempt = (questions, answers, shortGrades, mode, passMark = DEFAULT_PASS_MARK) => {
   const answerOf = new Map((answers || []).map((a) => [a.questionId, a]));
   const perQuestion = questions.map((q) => {
     const a = answerOf.get(q.id);
@@ -101,5 +113,6 @@ export const scoreAttempt = (questions, answers, shortGrades, mode) => {
   });
   const weakSubtopics = bySubtopic.filter((g) => g.weak).sort((a, b) => a.percent - b.percent).map((g) => g.subtopic);
   const percent = percentOf(earned, total);
-  return { earned, total, percent, level: mode === 'full' ? levelFor(percent) : undefined, bySubtopic, weakSubtopics, perQuestion };
+  return { earned, total, percent, level: mode === 'full' ? levelFor(percent, passMark) : undefined,
+    ...(mode === 'full' ? { passMark } : {}), bySubtopic, weakSubtopics, perQuestion };
 };

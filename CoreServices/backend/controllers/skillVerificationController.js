@@ -9,7 +9,8 @@ import { fetchMatch, fetchMatches } from './careerMatchController.js';
 import { ensureTargets } from '../services/targetRoles.js';
 import { requestAssemble, requestAssembleRole, requestGrade } from '../services/aiQuizClient.js';
 import { logError } from '../services/errorLogger.js';
-import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt, VERIFIED_PERCENT } from '../services/quizScoring.js';
+import { correctDisplayIndex, isVerifiedLevel, scoreAttempt, scoreRoleAttempt } from '../services/quizScoring.js';
+import { quizPassMark } from '../services/adminSettings.js';
 import { mergedSkills } from '../services/skillEmbeddingSync.js';
 import { careerNeeds } from '../services/careerNeeds.js';
 import { evaluateRequirements, requirementContext, statusCounts } from '../services/requirementStatus.js';
@@ -152,7 +153,7 @@ export const view = (doc) => {
     ...(graded ? { result: { earned: a.result.earned, total: a.result.total, percent: a.result.percent,
       level: a.result.level, bySubtopic: a.result.bySubtopic, weakSubtopics: a.result.weakSubtopics,
       // The verdict from the backend level table (audit L3): the page no longer re-derives it from its own threshold.
-      ...(a.mode === 'full' ? { verified: isVerifiedLevel(a.result.level) } : {}),
+      ...(a.mode === 'full' ? { verified: isVerifiedLevel(a.result.level), ...(a.result.passMark ? { passMark: a.result.passMark } : {}) } : {}),
       ...(a.mode === 'role' ? { readiness: a.result.percent, bySkill: a.result.bySkill } : {}) } } : {}),
     ...(a.status === 'grading' ? { message: a.gradingError?.message || GRADING_PENDING } : {}),
   };
@@ -259,7 +260,7 @@ export const gradeAttempt = async (attemptId, userId, { automatic = false, req }
     for (const q of shorts) grades.set(q.id, { score: 0, covered: 0, total: q.keyPoints.length, coveredKeyPoints: [], feedback: EMPTY_FEEDBACK });
   }
   const result = attempt.mode === 'role' ? scoreRoleAttempt(attempt.questions, attempt.answers, attempt.skills)
-    : scoreAttempt(attempt.questions, attempt.answers, grades, attempt.mode);
+    : scoreAttempt(attempt.questions, attempt.answers, grades, attempt.mode, await quizPassMark()); // the pass mark now
   // Conditional write: only one grader can move the attempt to "graded" (and record a verified skill).
   const graded = await QuizAttempt.findOneAndUpdate({ _id: attempt._id, status: { $in: ['submitted', 'grading'] } },
     { $set: { result, status: 'graded', gradedAt: new Date(), ...(gradeRef ? { 'promptRefs.grade': gradeRef } : {}) },
@@ -399,7 +400,7 @@ export const listSkills = guarded('Could not load your skills', withConsent(asyn
       missingRequired: required.filter((r) => r.status === 'missing').map((r) => r.name) };
   });
   return res.json({ success: true, data, limits: { full: DAILY_LIMITS.full, practice: DAILY_LIMITS.practice, minutes: QUIZ_MINUTES,
-    timezone: 'Asia/Karachi', verifiedPercent: VERIFIED_PERCENT }, matching: needs.matching, careers });
+    timezone: 'Asia/Karachi', verifiedPercent: await quizPassMark() }, matching: needs.matching, careers });
 }));
 
 // ── role assessment (Part 4b) ───────────────────────────────────────────────

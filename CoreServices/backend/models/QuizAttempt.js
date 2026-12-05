@@ -84,6 +84,7 @@ const quizAttemptSchema = new Schema({
     total: Number,
     percent: Number,
     level: { type: String, default: undefined },
+    passMark: { type: Number, default: undefined }, // full quizzes: the pass mark in use when graded (Configuration page)
     bySubtopic: { type: [{ subtopic: String, earned: Number, total: Number, percent: Number, weak: Boolean, _id: false }],
       default: undefined },
     weakSubtopics: { type: [String], default: undefined },

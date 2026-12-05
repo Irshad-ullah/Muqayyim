@@ -23,7 +23,8 @@ from pydantic import ValidationError
 from app.config import interview as cfg
 from app.config.settings import settings
 from app.main import app
-from app.services import core_client
+from app.services import admin_settings, core_client
+from app.services.admin_settings import _fetch as REAL_FETCH  # before the autouse fixture replaces it
 from app.services.interview import schemas, scoring, sessions
 from app.services.interview.schemas import AnswerEvaluation, TurnEvaluation
 from app.services.interview import generation
@@ -214,7 +215,7 @@ async def test_the_plan_has_seven_slots_and_only_question_1_is_written(env):
         "behavioural", "technical", "technical", "technical", "problem_solving", "problem_solving", "behavioural"]
     assert data["questions"][0]["text"] and data["questions"][0]["turns"][0]["kind"] == "main"
     assert all(q["text"] is None and q["turns"] == [] for q in data["questions"][1:])  # written later, adaptively
-    assert data["current"] == {"qIdx": 0, "turn": 0} and data["config"] == {"blockPaste": False}
+    assert data["current"] == {"qIdx": 0, "turn": 0} and data["config"] == {"blockPaste": False, "cameraPresence": True}
     public = json.dumps(data)
     assert "expectedPoints" not in public and "Point A" not in public and "Topic 1" not in public and '"plan"' not in public
     assert "maxFollowUps" not in public and "FOLLOWUP_SAFETY_CAP" not in public  # no visible follow-up count
@@ -255,9 +256,9 @@ async def test_roles_lists_the_selected_careers_from_core(env, monkeypatch):
     data = res.json()["data"]
     assert [r["roleId"] for r in data["roles"]] == [WEB, CLOUD] and data["roles"][0]["requirements"] == ["JavaScript", "React", "SQL"]
     assert data["questionCount"] == 7 and "maxFollowUps" not in data and data["limitsEnabled"] is settings.INTERVIEW_LIMITS_ENABLED
-    assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": False}
+    assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": False, "cameraPresence": True}
     monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", True)
-    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": True}
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": True, "cameraPresence": True}
     env.core_down = True
     down = await env.call("GET", "/api/interview/roles")
     assert (down.status_code, down.json()["code"]) == (503, "EMBEDDINGS_PENDING")
@@ -1226,6 +1227,88 @@ async def test_visual_and_speech_metrics_are_validated_and_stored_only_for_spoke
     turns = [q["turns"][0]["answer"] for q in (await env.db.interview_sessions.find_one({}))["questions"][:2]]
     assert turns[0]["visual"] == VISUAL and turns[0]["speechMetrics"] == PAUSES
     assert "visual" not in turns[1]  # typed → no visual data kept
+
+
+# ── Module 10 batch 2: admin settings from Core (Configuration page) ─────────────
+def core_settings(monkeypatch, values):
+    """Core's GET /internal/settings answers with `values` (None = Core unreachable); the cache starts empty."""
+    async def fetch():
+        return values
+
+    admin_settings.clear_cache()
+    monkeypatch.setattr(admin_settings, "_fetch", fetch)
+
+
+async def test_topic_minutes_are_fixed_when_the_interview_is_created(env, monkeypatch):
+    core_settings(monkeypatch, {"interview.topicMinutes.standard": 2, "interview.topicMinutes.deep": 3})
+    data = await new_interview(env)
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["topicBudgetSec"] == {"behavioural": 120, "technical": 180, "problem_solving": 180}
+    assert [q["topicBudgetSec"] for q in doc["questions"]] == [120, 180, 180, 180, 180, 180, 120]
+    # the admin changes the setting while the interview runs: the running interview keeps 2 minutes
+    core_settings(monkeypatch, {"interview.topicMinutes.standard": 10})
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.now.advance(130)  # over 120 s (the default 240 s would still allow a follow-up)
+    env.provider.push(probing())
+    step = (await answer(env, sid, 0)).json()["data"]
+    assert step["next"] == "question" and step["transition"] == sessions.TIME_UP_TRANSITIONS[0]
+    assert "topicBudgetSec" not in json.dumps((await env.call("GET", f"/api/interview/sessions/{sid}")).json())
+
+
+async def test_interviews_per_day_comes_from_the_settings(env, monkeypatch):
+    monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", True)
+    core_settings(monkeypatch, {"interview.maxPerDay": 1})
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["maxPerDay"] == 1
+    s = await new_interview(env, role=CLOUD)
+    await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
+    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    assert (limited.status_code, limited.json()["code"]) == (429, "INTERVIEW_DAILY_LIMIT")
+    assert "today's 1 mock interviews" in limited.json()["message"]
+
+
+async def test_voice_mode_off_offers_and_accepts_text_mode_only(env, monkeypatch):
+    core_settings(monkeypatch, {"interview.voiceMode": False})
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["modes"] == ["text"]
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": "easy", "mode": "video"})
+    assert (res.status_code, res.json()["code"]) == (400, "VOICE_MODE_OFF")
+    assert await env.db.interview_sessions.count_documents({}) == 0
+    await new_interview(env, mode="text")
+
+
+async def test_camera_presence_off_reuses_the_no_camera_path(env, monkeypatch):
+    core_settings(monkeypatch, {"interview.cameraPresence": False})
+    roles = (await env.call("GET", "/api/interview/roles")).json()["data"]
+    assert roles["config"]["cameraPresence"] is False and roles["modes"] == ["text", "video"]
+    data = await new_interview(env, mode="video")
+    assert data["config"]["cameraPresence"] is False  # the room does not start visual analysis
+    core_settings(monkeypatch, {"interview.cameraPresence": True})  # switched back on: the running interview is unchanged
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.provider.push(smart)
+    await answer(env, sid, 0, "A spoken answer about caching layers", source="speech", visualMetrics=VISUAL, speechMetrics=PAUSES)
+    turn = (await env.db.interview_sessions.find_one({}))["questions"][0]["turns"][0]["answer"]
+    assert "visual" not in turn and turn["speechMetrics"] == PAUSES  # like a user who denies the camera
+
+
+@pytest.mark.parametrize("values", [None, {}, {"interview.maxPerDay": 0, "interview.topicMinutes.standard": 11,
+                                                "interview.topicMinutes.deep": "6", "interview.voiceMode": "no",
+                                                "interview.cameraPresence": 1}])
+async def test_core_down_or_invalid_values_use_the_defaults(env, monkeypatch, values):
+    core_settings(monkeypatch, values)
+    assert await admin_settings.get_settings() == {"interview.topicMinutes.standard": 4, "interview.topicMinutes.deep": 6,
+                                                   "interview.maxPerDay": 3, "interview.voiceMode": True,
+                                                   "interview.cameraPresence": True}
+    roles = (await env.call("GET", "/api/interview/roles")).json()["data"]
+    assert roles["modes"] == ["text", "video"] and roles["maxPerDay"] == 3
+    await new_interview(env)
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["topicBudgetSec"] == cfg.TOPIC_TIME_BUDGET_SEC and doc["cameraPresence"] is True
+
+
+async def test_the_real_fetch_returns_none_when_core_is_unreachable(monkeypatch):
+    monkeypatch.setattr(settings, "CORE_URL", "http://127.0.0.1:9")
+    assert await REAL_FETCH() is None
 
 
 def test_delivery_formula():

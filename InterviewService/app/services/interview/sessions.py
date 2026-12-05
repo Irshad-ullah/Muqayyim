@@ -62,7 +62,7 @@ from pymongo import ASCENDING, DESCENDING
 
 from app.config import interview as cfg
 from app.config.settings import settings
-from app.services import core_client
+from app.services import admin_settings, core_client
 from app.services.error_logger import log_error
 from app.services.interview import generation, schemas, scoring
 from app.services.llm.errors import LLMError
@@ -257,7 +257,7 @@ def public_view(doc: dict) -> dict:
         "confidenceBreakdown": doc.get("confidenceBreakdown") if completed else None, "report": doc.get("report"),
         "limits": {"timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
                    "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS},
-        "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE},
+        "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE, "cameraPresence": doc.get("cameraPresence", True)},
         "serverTime": now(),
     }
 
@@ -299,6 +299,13 @@ async def allowed_role(user_id: str, role_id: str) -> dict:
 
 
 async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> dict:
+    # Module 10 batch 2: the admin settings in use now (Core, cached ~60 s; defaults when Core is down). The topic
+    # minutes and the camera-presence switch are copied onto the session, so later changes never touch it.
+    values = await admin_settings.get_settings()
+    if mode not in admin_settings.modes(values):
+        raise InterviewError(400, "VOICE_MODE_OFF", "Voice mode is not available right now. Please choose text mode.")
+    max_per_day = values[admin_settings.MAX_PER_DAY]
+    budgets = admin_settings.topic_budget_sec(values)
     await expire_stale(db, user_id)
     running = await db[SESSIONS].find_one({"userId": user_id, "status": "in_progress"}, {"_id": 1})
     if running:
@@ -306,9 +313,9 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
                              data={"id": str(running["_id"])})
     if settings.INTERVIEW_LIMITS_ENABLED:  # the daily limit is off for now (testing)
         today = await db[SESSIONS].count_documents({"userId": user_id, "createdAt": {"$gte": karachi_day_start(now())}})
-        if today >= cfg.MAX_INTERVIEWS_PER_DAY:
+        if today >= max_per_day:
             raise InterviewError(429, "INTERVIEW_DAILY_LIMIT",
-                                 f"You have used today's {cfg.MAX_INTERVIEWS_PER_DAY} mock interviews. The limit resets at 12:00 AM Pakistan time.")
+                                 f"You have used today's {max_per_day} mock interviews. The limit resets at 12:00 AM Pakistan time.")
     role = await allowed_role(user_id, role_id)  # nothing sent to the AI for a career that is not selected
     avoid: List[str] = []
     async for d in db[SESSIONS].find({"userId": user_id, "roleId": role_id}, {"questions.text": 1}).sort("createdAt", -1):
@@ -325,7 +332,8 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
         "userId": user_id, "roleId": role_id, "roleTitle": role.get("title") or role_id,
         "roleSkills": list(role.get("requirements") or [])[:10], "difficulty": difficulty, "mode": mode,
         "status": "in_progress", "plan": plan, "avoidTexts": avoid,
-        "questions": [_empty_question(i, slot["category"]) for i, slot in enumerate(plan)],
+        "questions": [_empty_question(i, slot["category"], budgets.get(slot["category"])) for i, slot in enumerate(plan)],
+        "cameraPresence": bool(values[admin_settings.CAMERA]), "topicBudgetSec": budgets,
         "overall": None, "report": None, "promptRefs": {"questions": prompt_ref},
         "createdAt": now(), "completedAt": None,
     }
@@ -356,9 +364,11 @@ def _new_turn(t: int, kind: str, prompt: str, limit: int) -> dict:
     return {"t": t, "kind": kind, "prompt": prompt, "timeLimitSec": limit, "startedAt": None, "answer": None}
 
 
-def _empty_question(idx: int, category: str) -> dict:
-    """A plan slot whose question is not written yet (text None, no turns)."""
+def _empty_question(idx: int, category: str, topic_budget_sec: Optional[int] = None) -> dict:
+    """A plan slot whose question is not written yet (text None, no turns). topic_budget_sec: the topic time for this
+    question, fixed when the interview is created (admin setting; default cfg.TOPIC_TIME_BUDGET_SEC)."""
     return {"idx": idx, "category": category, "text": None, "expectedPoints": [],
+            "topicBudgetSec": int(topic_budget_sec or cfg.TOPIC_TIME_BUDGET_SEC.get(category, 360)),
             "timeLimitSec": min(cfg.TIME_LIMIT_SEC, cfg.MAX_TIME_LIMIT_SEC), "status": "open", "evalStatus": None,
             "evaluation": None, "transition": None, "turns": [], "note": None, "clarified": False, "offTopic": False,
             "scaffolded": False, "curiosityAsked": False, "rephrases": 0, "offered": False}
@@ -487,7 +497,8 @@ def topic_time_left(q: dict) -> int:
     """Seconds of the question's topic time budget left: the candidate's answer time, clarification requests excluded."""
     used = sum(t["answer"].get("durationSec") or 0 for t in q["turns"]
                if t.get("answer") and not t["answer"].get("clarifyRequest"))
-    return int(round(cfg.TOPIC_TIME_BUDGET_SEC.get(q["category"], 360) - used))
+    budget = q.get("topicBudgetSec") or cfg.TOPIC_TIME_BUDGET_SEC.get(q["category"], 360)  # older sessions: the constant
+    return int(round(budget - used))
 
 
 def _state(q: dict) -> dict:
@@ -650,7 +661,9 @@ async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text:
                       "durationSec": round(duration, 1), "timeExceeded": elapsed > turn["timeLimitSec"] + cfg.GRACE_SEC}
     if source == "speech" and not skipped:  # delivery metrics of this spoken answer
         turn["answer"].update({"wpm": scoring.wpm(text, duration), "fillerCount": scoring.filler_count(text)})
-        if doc["mode"] == "video" and visual_metrics:  # numbers measured on the device (validated by the route)
+        # numbers measured on the device (validated by the route); camera presence off (admin setting, fixed at creation)
+        # → not recorded, the same as a user who denies the camera: Confidence without Presence
+        if doc["mode"] == "video" and visual_metrics and doc.get("cameraPresence", True):
             turn["answer"]["visual"] = {k: visual_metrics[k] for k in (
                 "facePresentPct", "attentionOnScreenPct", "uprightCenteredPct", "headStability", "blinkRatePerMin",
                 "framesAnalysed", "calibrated")}

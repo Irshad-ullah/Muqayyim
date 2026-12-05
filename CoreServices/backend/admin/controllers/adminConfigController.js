@@ -1,6 +1,11 @@
 import SystemConfig from '../models/SystemConfig.js';
 import { auditLog } from '../utils/auditLog.js';
 import { handleServerError } from '../../utils/serverError.js';
+import { isManagedKey } from '../../services/adminSettings.js';
+
+// Keys of the Configuration page (services/adminSettings.js) are edited only there (validated and versioned).
+const managed = (res, key) => res.status(400).json({ success: false, code: 'MANAGED_SETTING',
+  message: `"${key}" is edited on the Configuration page (/api/admin/settings).` });
 
 const ALLOWED_CATEGORIES = ['general', 'matching', 'scoring', 'parser', 'features'];
 const ALLOWED_DATA_TYPES = ['string', 'number', 'boolean', 'json'];
@@ -29,6 +34,7 @@ export const createConfig = async (req, res) => {
     if (!key || value === undefined) {
       return res.status(400).json({ success: false, message: 'key and value are required' });
     }
+    if (isManagedKey(key)) return managed(res, key);
     if (!ALLOWED_CATEGORIES.includes(category)) {
       return res.status(400).json({ success: false, message: `category must be one of: ${ALLOWED_CATEGORIES.join(', ')}` });
     }
@@ -67,6 +73,7 @@ export const updateConfig = async (req, res) => {
     if (value === undefined) {
       return res.status(400).json({ success: false, message: 'value is required' });
     }
+    if (isManagedKey(req.params.key)) return managed(res, req.params.key);
 
     const update = { value, updatedBy: req.user.userId };
     if (description !== undefined) update.description = description;
@@ -93,6 +100,7 @@ export const updateConfig = async (req, res) => {
 // @access  Admin
 export const deleteConfig = async (req, res) => {
   try {
+    if (isManagedKey(req.params.key)) return managed(res, req.params.key);
     const config = await SystemConfig.findOneAndDelete({ key: req.params.key });
     if (!config) {
       return res.status(404).json({ success: false, message: 'Config not found' });

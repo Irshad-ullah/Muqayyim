@@ -12,6 +12,7 @@ import {
   listErrorLogs, getErrorLog, acknowledgeErrorLog, listSecurityEvents, getLogSummary,
 } from '../controllers/adminLogController.js';
 import { getAllConfigs, createConfig, updateConfig, deleteConfig } from '../controllers/adminConfigController.js';
+import { getSettings, updateSettings, revertSettings, resetSettings } from '../controllers/adminSettingsController.js';
 import {
   listProfessions, createProfession, updateProfession, deleteProfession,
   listSkills, createSkill, updateSkill, deleteSkill,
@@ -63,6 +64,11 @@ router.get('/config', adminAuthMiddleware, getAllConfigs);
 router.post('/config', adminAuthMiddleware, createConfig);
 router.put('/config/:key', adminAuthMiddleware, updateConfig);
 router.delete('/config/:key', adminAuthMiddleware, deleteConfig);
+// Module 10 batch 2: the Configuration page (only the listed settings; validated, versioned, AdminLog)
+router.get('/settings', adminAuthMiddleware, getSettings);
+router.put('/settings', adminAuthMiddleware, updateSettings);
+router.post('/settings/revert', adminAuthMiddleware, revertSettings);
+router.post('/settings/reset', adminAuthMiddleware, resetSettings);
 
 // ─── Profession Database & Skill Taxonomy ────────────────────────────────────
 // ─── Taxonomy admin (Module 10 FE-4 / FR12.5): pass-through to AIServices ────

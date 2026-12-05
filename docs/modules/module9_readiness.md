@@ -65,7 +65,9 @@ Readiness is never a misleading number. Interview unavailable (InterviewService 
 **Levels:** ≥ 80 Job-ready, 60–79 Almost ready, 40–59 Developing, < 40 Getting started.
 
 All values (weights, levels, `LEARNING_NO_GAP_MATCH`, `INTERVIEW_LAST_N` = 3, `MAX_ROLES` = 10, caps) are in
-`config/readiness.js`. The weights were set by hand.
+`config/readiness.js`. The weights were set by hand. Since Module 10 batch 2 an admin can change the four weights on
+the Configuration page (each 0–60, sum 100; `services/adminSettings.js`); the `config/readiness.js` values are the
+defaults, and an invalid stored set falls back to them. Readiness is recalculated on read with the weights in use.
 
 ## 5. One requirement rule; strengths and gaps (selected career)
 

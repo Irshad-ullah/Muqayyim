@@ -55,7 +55,9 @@ Internal: `GET /internal/users/{id}/interview-summary` (for Module 9), `DELETE /
 
 5. **Time.** Each main question has 120 s and each follow-up 90 s, plus 15 s grace before the answer is marked late.
    Each question also has a **topic time budget** (behavioural 240 s, technical and problem-solving 360 s of answer
-   time). A **hidden safety cap** of 5 follow-ups also applies. When the timer or the budget runs out, the
+   time; since Module 10 batch 2 the admin Configuration page sets them as "standard" / "deep" minutes, 2–10, copied
+   onto the interview when it is created — as are interviews per day, voice mode and camera presence; see
+   `app/services/admin_settings.py`). A **hidden safety cap** of 5 follow-ups also applies. When the timer or the budget runs out, the
    interviewer moves on with a polite **time-up line** (8 variants, never repeated within one interview).
 6. **Session-only notes.** The model keeps short private notes per question (what was covered and how). They are
    used only inside this interview's prompts and are never shown or reused elsewhere.

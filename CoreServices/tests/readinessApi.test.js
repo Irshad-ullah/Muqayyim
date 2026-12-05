@@ -180,6 +180,29 @@ test('three selected careers: formula, levels, closest, components and sections 
     { service: 'interview', path: `/internal/users/${alice._id}/interview-summary`, user: String(alice._id), key: true }]);
 });
 
+test('Module 10 batch 2: readiness uses the configured weights on read; invalid stored weights → the defaults', async () => {
+  const { default: SystemConfig } = await import('../backend/admin/models/SystemConfig.js');
+  const { clearSettingsCache } = await import('../backend/services/adminSettings.js');
+  const set = async (w) => {
+    for (const [k, v] of Object.entries(w)) await SystemConfig.updateOne({ key: `readiness.weights.${k}` }, { $set: { value: v } }, { upsert: true });
+    clearSettingsCache();
+  };
+  try {
+    await set({ proof: 60, match: 20, interview: 10, learning: 10 });
+    let d = (await get(alice)).body.data;
+    expect(d.weights).toEqual({ proof: 60, match: 20, interview: 10, learning: 10 });
+    // WEB: .6×64 + .2×72 + .1×56 + .1×25 = 60.9 → 61 (58 with the defaults)
+    expect(d.roles.find((r) => r.professionId === WEB).readiness).toBe(61);
+    await set({ proof: 70 }); // sum 110 and out of range → all four weights fall back to the defaults
+    d = (await get(alice)).body.data;
+    expect(d.weights).toEqual({ proof: 40, match: 20, interview: 25, learning: 15 });
+    expect(d.roles.find((r) => r.professionId === WEB).readiness).toBe(58);
+  } finally {
+    await SystemConfig.deleteMany({ key: /^readiness\.weights\./ });
+    clearSettingsCache();
+  }
+});
+
 test('?roleId= picks a selected career: proof from verified skills, learning not needed at match ≥ 90', async () => {
   const d = (await get(alice, `?roleId=${encodeURIComponent(DATA)}`)).body.data;
   expect(d.selectedRoleId).toBe(DATA);

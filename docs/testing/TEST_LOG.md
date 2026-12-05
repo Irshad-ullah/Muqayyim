@@ -1752,3 +1752,34 @@ tests, see below).
   - Git treated the evaluation CV PDFs as text (line-ending conversion on checkout); `.gitattributes` marks binaries.
 - **Manual checks:** not recorded in this round (the admin published curated v1.1.0 after the preview showed the
   expected changes).
+
+## Module 10 batch 2 — safe Configuration page (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module10-admin-complete`, commit "feat(admin): module 10 batch 2 - safe
+configuration page" (on top of `a086216`) · test run `2026-12-05T212347-a086216` (all suites, with the batch 2 changes
+uncommitted) — **PASS**.
+
+- **What changed:** an admin Configuration page (`/admin/config`, replaces the "soon" nav item) for 11 settings only:
+  readiness weights (each 0–60, sum 100), quiz pass mark (50–90), career-match related threshold (0.60–0.85), interview
+  topic minutes standard / deep (2–10), interviews per user per day (1–10), voice mode, camera presence. Defaults are
+  the values in code before (40/20/25/15, 70, 0.73, 4/6, 3, on, on). Source of truth: Core `systemconfigs`; versions in
+  `configversions`; AdminLog for every save / revert / reset. AIServices and InterviewService read
+  `GET /internal/settings` (X-Internal-Key), cached about 60 s, defaults when Core is down or a value is invalid.
+- **Camera presence off** reuses the existing path of a user without camera data (no visual numbers recorded, Confidence
+  without Presence); no new scoring rule.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 126
+  passed, 2 deselected; Core 432 (35 suites); Gateway 101 (13 suites); frontend 374 (69 node + 305 Vitest).
+  `npm run build` passed.
+- **New test files:** Core `tests/adminSettings.test.js` (validation, versions, revert / reset, fallback, internal
+  route); FE `pages/admin/AdminConfigPage.spec.jsx` (page, confirm, revert / reset). Tests added to existing files:
+  Core `readinessApi.test.js`, `skillVerification.test.js`; AI `test_matching.py`; Interview `test_interview.py`; FE
+  `InterviewVoice.spec.jsx` (listed in TEST_CATALOG, Module 10).
+- **Problems found by testing, with their fixes:**
+  - An existing test calls `levelFor` through `Array.map` (the index became the pass mark); a pass mark outside 50–90 now
+    falls back to the default levels.
+  - Three InterviewService assertions expected `config == {"blockPaste": …}`; updated for the new `cameraPresence` flag.
+  - An existing AI test spy on `search_related` did not accept the new `related_threshold` argument; updated.
+- **Manual checks:** not recorded.
+- **Not done (listed):** the per-user interview AI quota (276 = 3 × 92 calls) still uses the code constant, not the
+  configured interviews per day.
+

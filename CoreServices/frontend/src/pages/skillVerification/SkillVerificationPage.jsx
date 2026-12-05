@@ -51,7 +51,7 @@ export default function SkillVerificationPage() {
           <ShieldCheck className="w-6 h-6 text-indigo-600" aria-hidden="true" /> Skill Verification
         </h1>
         <p className="text-sm text-slate-600">
-          Prove your skills with a short timed quiz. A score of 70 % or more verifies a skill on your profile.
+          Prove your skills with a short timed quiz. A score at or above the pass mark verifies a skill on your profile.
         </p>
 
         {consent.kind === 'loading' && <p className="text-sm text-slate-500" role="status">Loading…</p>}

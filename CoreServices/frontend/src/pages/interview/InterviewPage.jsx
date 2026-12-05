@@ -186,12 +186,15 @@ function InterviewHome({ onConsentRequired }) {
                   onChange={() => setChoice((c) => ({ ...c, mode: 'text' }))} />
                 Text
               </label>
-              <label className={`rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${choice.mode === 'video'
-                ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-700'}`}>
-                <input type="radio" name="mode" value="video" checked={choice.mode === 'video'} className="sr-only"
-                  onChange={() => chooseMode('video')} />
-                Video (spoken interview)
-              </label>
+              {/* Module 10 batch 2: voice mode can be switched off on the admin Configuration page */}
+              {(options.modes || ['text', 'video']).includes('video') && (
+                <label className={`rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${choice.mode === 'video'
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-700'}`}>
+                  <input type="radio" name="mode" value="video" checked={choice.mode === 'video'} className="sr-only"
+                    onChange={() => chooseMode('video')} />
+                  Video (spoken interview)
+                </label>
+              )}
             </div>
             {choice.mode === 'video' && (
               <div className="space-y-2" data-testid="video-setup">
@@ -221,12 +224,14 @@ function InterviewHome({ onConsentRequired }) {
                       </button>
                     </div>
                     <p className="text-xs text-slate-500">For the most natural voice, use Microsoft Edge.</p>
-                    <label className="flex items-center gap-2 text-sm text-slate-700">
-                      <input type="checkbox" checked={visualOn} data-testid="visual-toggle"
-                        onChange={(e) => { setVisualOn(e.target.checked); setVisualEnabled(e.target.checked); }} />
-                      Visual analysis
-                      <span className="text-xs text-slate-500">— analysed on your device; video is never uploaded.</span>
-                    </label>
+                    {options.config?.cameraPresence !== false && ( // off on the Configuration page → no visual analysis
+                      <label className="flex items-center gap-2 text-sm text-slate-700">
+                        <input type="checkbox" checked={visualOn} data-testid="visual-toggle"
+                          onChange={(e) => { setVisualOn(e.target.checked); setVisualEnabled(e.target.checked); }} />
+                        Visual analysis
+                        <span className="text-xs text-slate-500">— analysed on your device; video is never uploaded.</span>
+                      </label>
+                    )}
                   </div>
                 )}
                 <p className="text-xs text-slate-500" data-testid="video-notice">{VIDEO_NOTICE}</p>

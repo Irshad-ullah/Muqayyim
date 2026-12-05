@@ -39,6 +39,21 @@ def llm_never_calls_the_real_provider(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def admin_settings_from_defaults(monkeypatch):
+    """Module 10 batch 2: no test reads the admin settings from a real CoreServices (a local dev server may be running);
+    every test starts with the defaults. A test about the settings patches admin_settings._fetch itself."""
+    from app.services import admin_settings
+
+    async def unreachable():
+        return None
+
+    admin_settings.clear_cache()
+    monkeypatch.setattr(admin_settings, "_fetch", unreachable)
+    yield
+    admin_settings.clear_cache()
+
+
+@pytest.fixture(autouse=True)
 def fresh_auth_cache():
     from app.services.auth_state_cache import clear_auth_state_cache
 

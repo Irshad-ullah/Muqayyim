@@ -294,8 +294,11 @@ class RoleSkillIndex:
         return list(self._ready_snapshot().roles.get(key, []))
 
     def search_related(self, user_keys: List[str], user_matrix: np.ndarray, k: int = 50,
-                       user_names: Optional[List[str]] = None) -> List[dict]:
+                       user_names: Optional[List[str]] = None,
+                       related_threshold: Optional[float] = None) -> List[dict]:
         """
+        related_threshold: the admin setting (Configuration page) instead of 0.73; None → 0.73.
+
         Role skills related to the user's skills, excluding role skills the user
         already has (those are exact matches).
 
@@ -314,10 +317,10 @@ class RoleSkillIndex:
         """
         snapshot = self._ready_snapshot()
         model, mode = snapshot.meta.get("model"), snapshot.meta.get("text_mode")
-        described_threshold = get_related_threshold(model, mode, kind="described")
+        described_threshold = get_related_threshold(model, mode, kind="described", value=related_threshold)
         if described_threshold is None:
             raise ThresholdUnavailable("No related threshold for the index's model and text mode")
-        mixed_threshold = get_related_threshold(model, mode, kind="mixed")
+        mixed_threshold = get_related_threshold(model, mode, kind="mixed", value=related_threshold)
         mixed_fallback = mixed_threshold is None
         if mixed_fallback:
             mixed_threshold = described_threshold

@@ -87,3 +87,18 @@ def ai_limits_on_by_default(monkeypatch):
 
     monkeypatch.setattr(settings, "AI_LIMITS_ENABLED", True)
     yield
+
+
+@pytest.fixture(autouse=True)
+def admin_settings_from_defaults(monkeypatch):
+    """Module 10 batch 2: no test reads the admin settings from a real CoreServices (a local dev server may be running);
+    every test starts with the defaults. A test about the settings patches admin_settings._fetch itself."""
+    from app.services import admin_settings
+
+    async def unreachable():
+        return None
+
+    admin_settings.clear_cache()
+    monkeypatch.setattr(admin_settings, "_fetch", unreachable)
+    yield
+    admin_settings.clear_cache()

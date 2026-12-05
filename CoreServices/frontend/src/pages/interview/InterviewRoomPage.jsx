@@ -202,7 +202,9 @@ function Room({ session, onConsentRequired }) {
   const pendingLine = useRef(null); // the transition the interviewer says before the next question
   const answerStartedAt = useRef(0);
   // On-device visual analysis (video mode, on by default): idle → loading → ready | unavailable
-  const [visualOn] = useState(() => voice && visualEnabled());
+  // Camera presence off (admin setting, fixed when the interview was created): the same as a user who turns visual
+  // analysis off — no camera indicators, Confidence without Presence.
+  const [visualOn] = useState(() => voice && visualEnabled() && session.config?.cameraPresence !== false);
   const [visual, setVisual] = useState(visualOn ? 'loading' : 'off');
   const landmarker = useRef(null);
   const sampler = useRef(null);

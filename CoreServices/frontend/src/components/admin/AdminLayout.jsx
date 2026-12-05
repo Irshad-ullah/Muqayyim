@@ -42,7 +42,6 @@ const navItems = [
     label: 'Configuration',
     to: '/admin/config',
     icon: Settings,
-    soon: true,
   },
   {
     label: 'AI Usage',
