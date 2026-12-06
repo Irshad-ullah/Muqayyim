@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
 import { adminService } from '../../services/adminService.js';
+import { quickActions } from '../../components/admin/adminNav.js';
+import { moduleStatuses } from './moduleStatus.js';
 import {
   Users,
   FileText,
@@ -13,19 +15,11 @@ import {
   ArrowRight,
   AlertCircle,
   AlertTriangle,
+  FilePlus2,
+  Mic,
+  ShieldCheck,
 } from 'lucide-react';
 
-const MODULE_LABELS = {
-  userManagement: 'User Management',
-  cvParsing: 'CV Parsing',
-  profileBuilder: 'Profile Builder',
-  adminPanel: 'Admin Panel',
-  careerMatching: 'Career Matching',
-  interviewPrep: 'Interview Prep',
-  learningPath: 'Learning Path',
-  cvGeneration: 'CV Generation',
-  jobBoard: 'Job Board',
-};
 
 function StatCard({ icon: Icon, label, value, color, sub }) {
   return (
@@ -35,7 +29,8 @@ function StatCard({ icon: Icon, label, value, color, sub }) {
       </div>
       <div>
         <p className="text-2xl font-bold text-slate-800">
-          {value === 'not_available' ? '—' : value ?? '—'}
+          {value === 'unavailable' ? <span className="text-base font-semibold text-amber-700" data-testid="tile-unavailable">Unavailable</span>
+            : value ?? '—'}
         </p>
         <p className="text-sm text-slate-500 mt-0.5">{label}</p>
         {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
@@ -85,20 +80,23 @@ function ErrorSummaryCard({ data, failed, onOpen }) {
   );
 }
 
-function ModuleBadge({ name, status }) {
-  const isActive = status === 'active';
+const BADGES = {
+  active: { text: 'Active', cls: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+  degraded: { text: 'Degraded', cls: 'bg-amber-50 text-amber-800', dot: 'bg-amber-500' },
+  unavailable: { text: 'Unavailable', cls: 'bg-red-50 text-red-700', dot: 'bg-red-500' },
+  unknown: { text: 'Unknown', cls: 'bg-slate-100 text-slate-500', dot: 'bg-slate-400' },
+};
+
+// One module of the ten, with its live status from the health check; the reason shows on hover (and to screen readers).
+function ModuleBadge({ module: m }) {
+  const b = BADGES[m.status] || BADGES.unknown;
   return (
-    <div className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0">
-      <span className="text-sm text-slate-700">{MODULE_LABELS[name] ?? name}</span>
-      <span
-        className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full ${
-          isActive
-            ? 'bg-emerald-50 text-emerald-700'
-            : 'bg-slate-100 text-slate-500'
-        }`}
-      >
-        <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-        {isActive ? 'Active' : 'Not available'}
+    <div className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0" data-testid="module-row">
+      <span className="text-sm text-slate-700">{m.n}. {m.name}</span>
+      <span title={m.reason} aria-label={`${m.name}: ${b.text} — ${m.reason}`}
+        className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full cursor-help ${b.cls}`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${b.dot}`} />
+        {b.text}
       </span>
     </div>
   );
@@ -109,7 +107,7 @@ export default function AdminDashboardPage() {
   const navigate = useNavigate();
 
   const [summary, setSummary] = useState(null);
-  const [modules, setModules] = useState(null);
+  const [health, setHealth] = useState({ loading: true, data: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -135,13 +133,15 @@ export default function AdminDashboardPage() {
       .then((data) => setErrorSummary(data))
       .catch(() => setErrorSummaryFailed(true));
 
+    // Module status from the live health check, loaded separately (service pings can be slow; never blocks the page).
+    adminService
+      .getSystemHealth()
+      .then((data) => setHealth({ loading: false, data }))
+      .catch(() => setHealth({ loading: false, data: null }));
+
     try {
-      const [summaryData, statusData] = await Promise.all([
-        adminService.getSummary(),
-        adminService.getSystemStatus(),
-      ]);
+      const summaryData = await adminService.getSummary();
       setSummary(summaryData.summary);
-      setModules(statusData.modules);
     } catch (err) {
       setError(err?.response?.data?.message || 'Failed to load dashboard data');
     } finally {
@@ -223,6 +223,27 @@ export default function AdminDashboardPage() {
             value={summary?.githubConnected}
             color="bg-slate-700"
           />
+          {/* FR12.1: generated CVs (Module 4), mock interviews (Module 8), skill quizzes (Module 7) */}
+          <StatCard
+            icon={FilePlus2}
+            label="CVs Generated"
+            value={summary?.cvsGenerated}
+            color="bg-sky-600"
+          />
+          <StatCard
+            icon={Mic}
+            label="Interviews Conducted"
+            value={summary?.interviewsConducted}
+            color="bg-rose-600"
+            sub={typeof summary?.interviewsTotal === 'number' ? `completed · ${summary.interviewsTotal} started` : undefined}
+          />
+          <StatCard
+            icon={ShieldCheck}
+            label="Quizzes Passed"
+            value={summary?.quizzesPassed}
+            color="bg-teal-600"
+            sub={typeof summary?.quizzesTaken === 'number' ? `of ${summary.quizzesTaken} skill quizzes taken` : undefined}
+          />
         </div>
       )}
 
@@ -236,10 +257,8 @@ export default function AdminDashboardPage() {
             <Activity className="w-4 h-4 text-slate-500" />
             <h3 className="font-semibold text-slate-800 text-sm">Module Status</h3>
           </div>
-          {modules ? (
-            Object.entries(modules).map(([key, status]) => (
-              <ModuleBadge key={key} name={key} status={status} />
-            ))
+          {!health.loading ? (
+            moduleStatuses(health.data).map((m) => <ModuleBadge key={m.n} module={m} />)
           ) : (
             <div className="space-y-2">
               {[...Array(5)].map((_, i) => (
@@ -252,51 +271,26 @@ export default function AdminDashboardPage() {
         {/* Quick actions */}
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <h3 className="font-semibold text-slate-800 text-sm mb-4">Quick Actions</h3>
-          <div className="space-y-3">
-            <button
-              onClick={() => navigate('/admin/users')}
-              className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 transition-colors group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-indigo-100 rounded-lg flex items-center justify-center">
-                  <Users className="w-4 h-4 text-indigo-600" />
+          <div className="space-y-3" data-testid="quick-actions">
+            {quickActions().map(({ label, to, icon: Icon, description }) => (
+              <button
+                key={to}
+                type="button"
+                onClick={() => navigate(to)}
+                className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 transition-colors group"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 bg-indigo-100 rounded-lg flex items-center justify-center">
+                    <Icon className="w-4 h-4 text-indigo-600" />
+                  </div>
+                  <div className="text-left">
+                    <p className="text-sm font-medium text-slate-700">{label}</p>
+                    <p className="text-xs text-slate-500">{description}</p>
+                  </div>
                 </div>
-                <div className="text-left">
-                  <p className="text-sm font-medium text-slate-700">Manage Users</p>
-                  <p className="text-xs text-slate-500">View, edit and control user accounts</p>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 transition-colors" />
-            </button>
-
-            <button
-              onClick={() => navigate('/admin/system')}
-              className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 transition-colors group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-emerald-100 rounded-lg flex items-center justify-center">
-                  <Activity className="w-4 h-4 text-emerald-600" />
-                </div>
-                <div className="text-left">
-                  <p className="text-sm font-medium text-slate-700">System Health</p>
-                  <p className="text-xs text-slate-500">Monitor service health and resources</p>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition-colors" />
-            </button>
-
-            <div className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 opacity-50 cursor-not-allowed">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
-                  <Activity className="w-4 h-4 text-slate-500" />
-                </div>
-                <div className="text-left">
-                  <p className="text-sm font-medium text-slate-700">System Configuration</p>
-                  <p className="text-xs text-slate-500">Tune system settings — coming soon</p>
-                </div>
-              </div>
-              <span className="text-xs bg-slate-100 text-slate-500 px-2 py-0.5 rounded font-medium">Soon</span>
-            </div>
+                <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 transition-colors" />
+              </button>
+            ))}
           </div>
         </div>
       </div>

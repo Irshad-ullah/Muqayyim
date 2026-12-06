@@ -4,6 +4,7 @@ the copied LLM client). Runs on HOST:PORT (default 127.0.0.1:8100) behind the AP
 """
 
 import logging
+import os
 import re
 import uuid
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from app.config.settings import settings
 from app.middleware.auth import register_auth_error_handler
 from app.routes.health import router as health_router
 from app.routes.internal import router as internal_router
+from app.routes.internal_admin import router as internal_admin_router
 from app.routes.internal_logs import router as internal_logs_router
 from app.routes.interview import router as interview_router
 from app.services.error_logger import is_db_connection_error, log_error, set_request_context
@@ -34,9 +36,19 @@ def warn_if_ai_limits_disabled() -> bool:
     return True
 
 
+def warn_if_old_quota_variable() -> bool:
+    """Module 10 batch 3: INTERVIEW_USER_DAILY_QUOTA is ignored; the quota follows the interviews-per-day setting."""
+    if os.getenv("INTERVIEW_USER_DAILY_QUOTA") is None:
+        return False
+    logger.warning("INTERVIEW_USER_DAILY_QUOTA is ignored: the per-user AI quota is interviews per day (admin "
+                   "Configuration page) x 92 calls; remove the line from .env")
+    return True
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     warn_if_ai_limits_disabled()
+    warn_if_old_quota_variable()
     await connect_to_mongo()  # also creates the indexes (llm_limits / llm_cache / llm_usage)
     llm = get_llm_client().status()  # never contains a key
     profile = llm["key_profiles"]["interview"]
@@ -89,6 +101,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(health_router)
 app.include_router(interview_router)
 app.include_router(internal_router)  # X-Internal-Key; blocked at the gateway
+app.include_router(internal_admin_router)  # /internal/stats, /internal/llm for the Core admin panel (X-Internal-Key)
 app.include_router(internal_logs_router)  # /internal/logs for the Core admin log view (X-Internal-Key)
 
 

@@ -1,6 +1,8 @@
 import { UserMetricsProvider } from './providers/userMetricsProvider.js';
 import { CvMetricsProvider } from './providers/cvMetricsProvider.js';
 import { CvGeneratorMetricsProvider } from './providers/cvGeneratorMetricsProvider.js';
+import { InterviewMetricsProvider } from './providers/interviewMetricsProvider.js';
+import { QuizMetricsProvider } from './providers/quizMetricsProvider.js';
 
 // Lightweight provider registry — future modules register themselves here
 // without any changes to this aggregator.
@@ -15,6 +17,8 @@ class MetricsAggregator {
     this.register('users', new UserMetricsProvider());
     this.register('cv', new CvMetricsProvider());
     this.register('cvGenerator', new CvGeneratorMetricsProvider());
+    this.register('interviews', new InterviewMetricsProvider()); // Module 8 (InterviewService)
+    this.register('quizzes', new QuizMetricsProvider()); // Module 7
   }
 
   register(key, provider) {

@@ -22,11 +22,12 @@ const round = (n) => Math.round(n);
 export const levelOf = (readiness) =>
   (readiness === null || readiness === undefined ? null : LEVELS.find((l) => readiness >= l.min)?.label ?? null);
 
-/** Weighted sum of the four components, rounded; null when match or proof could not be determined. */
-export const readinessOf = (components) => {
+/** Weighted sum of the four components, rounded; null when match or proof could not be determined. `weights`: the
+ *  Configuration page's readiness weights as fractions (services/adminSettings.js), default config WEIGHTS. */
+export const readinessOf = (components, weights = WEIGHTS) => {
   if ([components.match, components.proof].some((c) => !c || c.status === UNAVAILABLE)) return null;
   let total = 0;
-  for (const [name, weight] of Object.entries(WEIGHTS)) total += weight * (components[name]?.score ?? 0);
+  for (const [name, weight] of Object.entries(weights)) total += weight * (components[name]?.score ?? 0);
   return round(total);
 };
 

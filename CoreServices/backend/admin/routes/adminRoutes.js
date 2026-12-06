@@ -7,18 +7,18 @@ import { getDashboardMetrics, getDashboardSummary } from '../controllers/adminDa
 import { listUsers, getUserById, updateUser, toggleUserStatus, updateUserRole, deleteUser, unlockUser,
   listPendingDeletions, retryPendingDeletions } from '../controllers/adminUserController.js';
 import { getSystemHealth, getSystemStatus, getAdminLogs } from '../controllers/adminSystemController.js';
+import { getAiUsage } from '../controllers/adminAiUsageController.js';
 import {
   listErrorLogs, getErrorLog, acknowledgeErrorLog, listSecurityEvents, getLogSummary,
 } from '../controllers/adminLogController.js';
 import { getAllConfigs, createConfig, updateConfig, deleteConfig } from '../controllers/adminConfigController.js';
+import { getSettings, updateSettings, revertSettings, resetSettings } from '../controllers/adminSettingsController.js';
 import {
   listProfessions, createProfession, updateProfession, deleteProfession,
   listSkills, createSkill, updateSkill, deleteSkill,
 } from '../controllers/adminProfessionController.js';
-import {
-  listDomains, createDomain, updateDomain, deleteDomain,
-  listQuestions, createQuestion, updateQuestion, deleteQuestion,
-} from '../controllers/adminInterviewController.js';
+import { interviewOverview, listInterviewSessions, getInterviewSession, endInterviewSession, resetInterviewLimit }
+  from '../controllers/adminInterviewSessionsController.js';
 
 const router = express.Router();
 
@@ -45,6 +45,8 @@ router.delete('/users/:id', adminAuthMiddleware, deleteUser);
 
 // ─── System Health & Monitoring ───────────────────────────────────────────────
 router.get('/system/health', adminAuthMiddleware, getSystemHealth);
+// Module 10: AI usage per key profile (read-only; never a key)
+router.get('/ai-usage', adminAuthMiddleware, getAiUsage);
 router.get('/system/status', adminAuthMiddleware, getSystemStatus);
 router.get('/system/logs', adminAuthMiddleware, getAdminLogs);
 
@@ -60,6 +62,11 @@ router.get('/config', adminAuthMiddleware, getAllConfigs);
 router.post('/config', adminAuthMiddleware, createConfig);
 router.put('/config/:key', adminAuthMiddleware, updateConfig);
 router.delete('/config/:key', adminAuthMiddleware, deleteConfig);
+// Module 10 batch 2: the Configuration page (only the listed settings; validated, versioned, AdminLog)
+router.get('/settings', adminAuthMiddleware, getSettings);
+router.put('/settings', adminAuthMiddleware, updateSettings);
+router.post('/settings/revert', adminAuthMiddleware, revertSettings);
+router.post('/settings/reset', adminAuthMiddleware, resetSettings);
 
 // ─── Profession Database & Skill Taxonomy ────────────────────────────────────
 // ─── Taxonomy admin (Module 10 FE-4 / FR12.5): pass-through to AIServices ────
@@ -99,15 +106,13 @@ router.post('/skills', adminAuthMiddleware, createSkill);
 router.put('/skills/:id', adminAuthMiddleware, updateSkill);
 router.delete('/skills/:id', adminAuthMiddleware, deleteSkill);
 
-// ─── Interview Domains & Question Bank ───────────────────────────────────────
-router.get('/interview-domains', adminAuthMiddleware, listDomains);
-router.post('/interview-domains', adminAuthMiddleware, createDomain);
-router.put('/interview-domains/:id', adminAuthMiddleware, updateDomain);
-router.delete('/interview-domains/:id', adminAuthMiddleware, deleteDomain);
-
-router.get('/questions', adminAuthMiddleware, listQuestions);
-router.post('/questions', adminAuthMiddleware, createQuestion);
-router.put('/questions/:id', adminAuthMiddleware, updateQuestion);
-router.delete('/questions/:id', adminAuthMiddleware, deleteQuestion);
+// ─── Mock interviews (Module 10 batch 3; data from InterviewService) ──────────
+// The old interview-domain / question-bank routes were removed: interview domains are the user's selected careers
+// and questions are AI-generated (FR12.6). Their MongoDB collections, if any, were left as they are (not dropped).
+router.get('/interviews/overview', adminAuthMiddleware, interviewOverview);
+router.get('/interviews', adminAuthMiddleware, listInterviewSessions);
+router.get('/interviews/:id', adminAuthMiddleware, getInterviewSession);
+router.post('/interviews/:id/end', adminAuthMiddleware, endInterviewSession);
+router.post('/users/:id/interview-limit/reset', adminAuthMiddleware, resetInterviewLimit);
 
 export default router;

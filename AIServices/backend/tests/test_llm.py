@@ -441,6 +441,9 @@ async def test_status_usage_and_user_data_routes(http, db, monkeypatch):
         data = status.json()["data"]
         assert data["enabled"] and data["provider"] == "fake" and data["limits"]["effective"]["rpm"] == 12
         assert data["limits"]["user_daily_quota"] == 20  # (today's count uses the real clock)
+        # Admin AI usage page (Module 10): this minute and quota refusals per key profile — counts only.
+        assert set(data["minute_by_profile"]) == set(data["today_by_profile"]) >= {"default", "assessment"}
+        assert data["minute_by_profile"]["default"]["limit"] == 12 and data["user_quota_hits_today"] == 0
         summary = (await c.get("/internal/llm/usage", headers={"X-Internal-Key": "k-llm"})).json()["data"]
         assert summary[0]["feature"] == "cv_assist" and summary[0]["calls"] == 1
         assert (await c.delete("/internal/llm/user-data", headers={"X-Internal-Key": "k-llm"})).status_code == 400

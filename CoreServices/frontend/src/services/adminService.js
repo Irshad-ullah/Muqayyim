@@ -20,7 +20,6 @@ export const adminService = {
   getMetrics: () => adminAPI.get('/dashboard/metrics').then((r) => r.data),
 
   // ── System ─────────────────────────────────────────────────────────────────
-  getSystemStatus: () => adminAPI.get('/system/status').then((r) => r.data),
   getSystemHealth: () => adminAPI.get('/system/health').then((r) => r.data),
   getLogs: (params) => adminAPI.get('/system/logs', { params }).then((r) => r.data),
 
@@ -35,6 +34,19 @@ export const adminService = {
   // ── Users ──────────────────────────────────────────────────────────────────
   getUsers: (params) => adminAPI.get('/users', { params }).then((r) => r.data),
   getUserById: (id) => adminAPI.get(`/users/${id}`).then((r) => r.data),
+  // Module 10: AI usage per key profile (never a key)
+  getAiUsage: (days = 7) => adminAPI.get('/ai-usage', { params: { days } }).then((r) => r.data.data),
+  // Module 10 batch 3: Interviews page (data from InterviewService through Core)
+  getInterviewOverview: () => adminAPI.get('/interviews/overview').then((r) => r.data.data),
+  getInterviewSessions: (params) => adminAPI.get('/interviews', { params }).then((r) => r.data.data),
+  getInterviewSession: (id) => adminAPI.get(`/interviews/${id}`).then((r) => r.data.data),
+  endInterviewSession: (id) => adminAPI.post(`/interviews/${id}/end`).then((r) => r.data.data),
+  resetInterviewLimit: (userId) => adminAPI.post(`/users/${userId}/interview-limit/reset`).then((r) => r.data.data),
+  // Module 10 batch 2: Configuration page
+  getSettings: () => adminAPI.get('/settings').then((r) => r.data.data),
+  saveSettings: (changes, expectedVersion) => adminAPI.put('/settings', { changes, expectedVersion }).then((r) => r.data.data),
+  revertSettings: (expectedVersion) => adminAPI.post('/settings/revert', { expectedVersion }).then((r) => r.data.data),
+  resetSettings: (expectedVersion) => adminAPI.post('/settings/reset', { expectedVersion }).then((r) => r.data.data),
   updateUser: (id, data) => adminAPI.put(`/users/${id}`, data).then((r) => r.data),
   toggleUserStatus: (id, isActive) =>
     adminAPI.patch(`/users/${id}/status`, { isActive }).then((r) => r.data),

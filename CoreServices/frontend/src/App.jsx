@@ -31,6 +31,9 @@ import AdminUsersPage from './pages/admin/AdminUsersPage.jsx';
 import AdminSystemPage from './pages/admin/AdminSystemPage.jsx';
 import AdminLogsPage from './pages/admin/AdminLogsPage.jsx';
 import AdminTaxonomyPage from './pages/admin/AdminTaxonomyPage.jsx';
+import AdminAiUsagePage from './pages/admin/AdminAiUsagePage.jsx';
+import AdminConfigPage from './pages/admin/AdminConfigPage.jsx';
+import AdminInterviewsPage from './pages/admin/AdminInterviewsPage.jsx';
 
 export default function App() {
   const { isAuthenticated, user } = useAuth();
@@ -179,6 +182,30 @@ export default function App() {
         element={
           <AdminRoute>
             <AdminTaxonomyPage />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/ai-usage"
+        element={
+          <AdminRoute>
+            <AdminAiUsagePage />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/config"
+        element={
+          <AdminRoute>
+            <AdminConfigPage />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/interviews"
+        element={
+          <AdminRoute>
+            <AdminInterviewsPage />
           </AdminRoute>
         }
       />

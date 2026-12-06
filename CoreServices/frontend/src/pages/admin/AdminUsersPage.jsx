@@ -17,6 +17,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { cvStatusLabel } from '../../constants/cvStatus.js';
+import UserProfileDialog from '../../components/admin/UserProfileDialog.jsx';
 
 const ROLES = ['All', 'JobSeeker', 'Admin'];
 const STATUSES = ['All', 'active', 'inactive'];
@@ -120,6 +121,7 @@ export default function AdminUsersPage() {
 
   // Account deletion: data in another service that could not be deleted yet (that service was down).
   const [pendingDeletions, setPendingDeletions] = useState(0);
+  const [viewing, setViewing] = useState(null); // user id whose profile is shown (read-only)
   const [retrying, setRetrying] = useState(false);
   const loadPendingDeletions = useCallback(async () => {
     try {
@@ -212,6 +214,7 @@ export default function AdminUsersPage() {
 
   return (
     <AdminLayout title="User Management">
+      {viewing && <UserProfileDialog userId={viewing} onClose={() => setViewing(null)} />}
       {pendingDeletions > 0 && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900"
           role="status" data-testid="pending-deletions">
@@ -381,6 +384,15 @@ export default function AdminUsersPage() {
                       {/* Actions */}
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
+                          {/* FR12.3: read-only profile view */}
+                          <button
+                            onClick={() => setViewing(u._id)}
+                            title="View profile"
+                            aria-label={`View profile of ${u.email}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors"
+                          >
+                            View
+                          </button>
                           {/* Unlock (only while temporarily locked) */}
                           {u.isLocked && (
                             <button

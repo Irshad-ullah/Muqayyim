@@ -42,7 +42,7 @@ from app.config import interview as cfg
 from app.config.database import get_database
 from app.config.settings import settings
 from app.middleware.auth import require_ai_consent
-from app.services import core_client
+from app.services import admin_settings, core_client
 from app.services.interview import sessions
 from app.services.interview.sessions import InterviewError
 from app.services.llm import key_profiles
@@ -126,13 +126,15 @@ async def roles(user: dict = Depends(require_ai_consent)):
         selected = await core_client.get_interview_roles(user["user_id"])
     except core_client.CoreUnavailable as exc:
         return _error(InterviewError(503, exc.code, "Career matching is temporarily unavailable. Please try again shortly."))
-    return {"success": True, "data": {"roles": selected, "difficulties": cfg.DIFFICULTIES, "modes": cfg.MODES,
+    values = await admin_settings.get_settings()  # Module 10 batch 2: voice mode, interviews per day, camera presence
+    return {"success": True, "data": {"roles": selected, "difficulties": cfg.DIFFICULTIES, "modes": admin_settings.modes(values),
                                       "questionCount": cfg.QUESTION_COUNT, "plan": cfg.category_plan(),
                                       "structure": cfg.STRUCTURE, "limitsEnabled": settings.INTERVIEW_LIMITS_ENABLED,
                                       "timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
-                                      "graceSec": cfg.GRACE_SEC, "maxPerDay": cfg.MAX_INTERVIEWS_PER_DAY,
+                                      "graceSec": cfg.GRACE_SEC, "maxPerDay": values[admin_settings.MAX_PER_DAY],
                                       "maxAnswerChars": cfg.MAX_ANSWER_CHARS,
-                                      "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE}}}
+                                      "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE,
+                                                 "cameraPresence": values[admin_settings.CAMERA]}}}
 
 
 @router.post("/sessions", status_code=201)

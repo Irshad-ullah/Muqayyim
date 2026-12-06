@@ -67,10 +67,12 @@ def embedding_config() -> dict:
 
 
 def get_related_threshold(model: Optional[str] = None, mode: Optional[str] = None,
-                          kind: str = "described", esco_mode: Optional[str] = None) -> Optional[float]:
+                          kind: str = "described", esco_mode: Optional[str] = None,
+                          value: Optional[float] = None) -> Optional[float]:
     """The related threshold for a pair of `kind`, or None (with a warning) if it was not
     measured for the active model / text mode (and, for 'mixed', the ESCO text mode).
-    Both kinds use the same value (0.73)."""
+    Both kinds use the same value (0.73). `value`: the admin's setting (Configuration page,
+    app/services/admin_settings.py), used instead of 0.73 when the guards pass."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}, not {kind!r}")
     model = model or settings.EMBEDDING_MODEL
@@ -92,4 +94,4 @@ def get_related_threshold(model: Optional[str] = None, mode: Optional[str] = Non
                 config["relatedThreshold"], MIXED_ESCO_TEXT_MODE, esco_mode,
             )
             return None
-    return config["relatedThreshold"]
+    return config["relatedThreshold"] if value is None else value

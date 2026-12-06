@@ -3,7 +3,7 @@
 API key profile of InterviewService: one profile, "interview", with its own key (GEMINI_API_KEY_INTERVIEW), so
 the mock interview has its own Google project and provider limits. There is no fallback to any other key: a missing
 key is the error INTERVIEW_KEY_MISSING (503). The global limits (llm_limits in interview_db) are counted for this
-profile with the same limit values as AIServices; the per-user daily quota is INTERVIEW_USER_DAILY_QUOTA. Key values
+profile with the same limit values as AIServices; the per-user daily quota is limits.user_daily_quota(). Key values
 are never logged or returned — only the variable name.
 """
 

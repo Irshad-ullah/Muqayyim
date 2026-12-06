@@ -415,6 +415,30 @@ describe('scoring', () => {
     expect(list.lastFull).toMatchObject({ percent: 0, level: 'Not yet' });
   });
 
+  test('Module 10 batch 2: the configured pass mark grades new quizzes; an invalid stored value → 70', async () => {
+    const { default: SystemConfig } = await import('../backend/admin/models/SystemConfig.js');
+    const { clearSettingsCache } = await import('../backend/services/adminSettings.js');
+    const setPass = async (value) => {
+      await SystemConfig.updateOne({ key: 'quiz.passMark' }, { $set: { value } }, { upsert: true });
+      clearSettingsCache();
+    };
+    try {
+      await setPass(80);
+      const r = (await gradedFull({ text: () => '' })).body.data.result; // 75 % < 80 → Developing, not verified
+      expect(r).toMatchObject({ percent: 75, level: 'Developing', verified: false, passMark: 80 });
+      expect((await Profile.findOne({ userId: alice._id }).lean()).verifiedSkills || []).toHaveLength(0);
+      expect((await skills()).body.limits.verifiedPercent).toBe(80);
+      await setPass(200); // invalid → the default 70
+      const again = (await gradedFull({ text: () => '' })).body.data.result;
+      expect(again).toMatchObject({ percent: 75, level: 'Intermediate', verified: true, passMark: 70 });
+    } finally {
+      await SystemConfig.deleteMany({ key: 'quiz.passMark' });
+      clearSettingsCache();
+    }
+    expect([[55, 50], [49, 50], [89, 90], [90, 90], [84, 80], [85, 80]].map(([p, pass]) => scoring.levelFor(p, pass)))
+      .toEqual(['Intermediate', 'Not yet', 'Developing', 'Advanced', 'Intermediate', 'Advanced']);
+  });
+
   test('practice never changes the level or the verified skills', async () => {
     const full = await gradedFull({ right: (q) => q.subtopic !== 'Hooks' }); // weak: Hooks
     const before = (await Profile.findOne({ userId: alice._id }).lean()).verifiedSkills;

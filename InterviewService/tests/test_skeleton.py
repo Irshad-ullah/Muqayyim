@@ -129,8 +129,13 @@ class Answer(BaseModel):
 
 @pytest.fixture
 async def fake(real_db, monkeypatch):  # noqa: F811
-    for name, value in {"LLM_RPM": 100, "LLM_TPM": 10_000_000, "LLM_RPD": 1000, "INTERVIEW_USER_DAILY_QUOTA": 50}.items():
+    for name, value in {"LLM_RPM": 100, "LLM_TPM": 10_000_000, "LLM_RPD": 1000}.items():
         monkeypatch.setattr(settings, name, value)
+    from app.services.llm import limits
+
+    async def quota():
+        return 50
+    monkeypatch.setattr(limits, "user_daily_quota", quota)
     await llm_client.ensure_llm_indexes(real_db)
     provider = FakeProvider()
     llm_client.use_llm_client(LLMClient(provider, db=real_db))

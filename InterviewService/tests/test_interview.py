@@ -23,7 +23,9 @@ from pydantic import ValidationError
 from app.config import interview as cfg
 from app.config.settings import settings
 from app.main import app
-from app.services import core_client
+from app.services import admin_settings, core_client
+from app.services.admin_settings import _fetch as REAL_FETCH  # before the autouse fixture replaces it
+from app.services.llm.limits import user_daily_quota as REAL_USER_DAILY_QUOTA  # before fixtures replace it
 from app.services.interview import schemas, scoring, sessions
 from app.services.interview.schemas import AnswerEvaluation, TurnEvaluation
 from app.services.interview import generation
@@ -154,10 +156,20 @@ class Clock:
         self.t += timedelta(seconds=seconds)
 
 
+def set_user_quota(monkeypatch, value):
+    """The per-user daily AI quota for a test (normally interviews per day × 92: limits.user_daily_quota)."""
+    from app.services.llm import limits
+
+    async def quota():
+        return value
+    monkeypatch.setattr(limits, "user_daily_quota", quota)
+
+
 @pytest.fixture
 async def env(real_db, monkeypatch):  # noqa: F811
-    for name, value in {"LLM_RPM": 1000, "LLM_TPM": 10_000_000, "LLM_RPD": 10_000, "INTERVIEW_USER_DAILY_QUOTA": 1000}.items():
+    for name, value in {"LLM_RPM": 1000, "LLM_TPM": 10_000_000, "LLM_RPD": 10_000}.items():
         monkeypatch.setattr(settings, name, value)
+    set_user_quota(monkeypatch, 1000)
     await llm_client.ensure_llm_indexes(real_db)
     await sessions.ensure_indexes(real_db)
     clock = Clock()
@@ -214,7 +226,7 @@ async def test_the_plan_has_seven_slots_and_only_question_1_is_written(env):
         "behavioural", "technical", "technical", "technical", "problem_solving", "problem_solving", "behavioural"]
     assert data["questions"][0]["text"] and data["questions"][0]["turns"][0]["kind"] == "main"
     assert all(q["text"] is None and q["turns"] == [] for q in data["questions"][1:])  # written later, adaptively
-    assert data["current"] == {"qIdx": 0, "turn": 0} and data["config"] == {"blockPaste": False}
+    assert data["current"] == {"qIdx": 0, "turn": 0} and data["config"] == {"blockPaste": False, "cameraPresence": True}
     public = json.dumps(data)
     assert "expectedPoints" not in public and "Point A" not in public and "Topic 1" not in public and '"plan"' not in public
     assert "maxFollowUps" not in public and "FOLLOWUP_SAFETY_CAP" not in public  # no visible follow-up count
@@ -255,9 +267,9 @@ async def test_roles_lists_the_selected_careers_from_core(env, monkeypatch):
     data = res.json()["data"]
     assert [r["roleId"] for r in data["roles"]] == [WEB, CLOUD] and data["roles"][0]["requirements"] == ["JavaScript", "React", "SQL"]
     assert data["questionCount"] == 7 and "maxFollowUps" not in data and data["limitsEnabled"] is settings.INTERVIEW_LIMITS_ENABLED
-    assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": False}
+    assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": False, "cameraPresence": True}
     monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", True)
-    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": True}
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": True, "cameraPresence": True}
     env.core_down = True
     down = await env.call("GET", "/api/interview/roles")
     assert (down.status_code, down.json()["code"]) == (503, "EMBEDDINGS_PENDING")
@@ -322,10 +334,10 @@ def test_limits_are_on_by_default_and_the_user_quota_is_3_times_the_worst_case_i
     assert settings_module.DEFAULT_USER_DAILY_QUOTA == 3 * 92 == 276
     source = _Path(settings_module.__file__).read_text(encoding="utf8")
     assert 'os.getenv("INTERVIEW_LIMITS_ENABLED", "true")' in source  # the code default (a local .env may override)
-    assert 'os.getenv("INTERVIEW_USER_DAILY_QUOTA", str(DEFAULT_USER_DAILY_QUOTA))' in source
+    assert "INTERVIEW_USER_DAILY_QUOTA" not in settings_module.Settings.model_fields  # follows the setting (batch 3)
     example = (_Path(settings_module.__file__).parents[2] / ".env.example").read_text(encoding="utf8")
     lines = example.splitlines()
-    assert "INTERVIEW_LIMITS_ENABLED=true" in lines and "INTERVIEW_USER_DAILY_QUOTA=276" in lines
+    assert "INTERVIEW_LIMITS_ENABLED=true" in lines and not any(l.startswith("INTERVIEW_USER_DAILY_QUOTA") for l in lines)
     assert "AI_LIMITS_ENABLED=true" in lines
     assert 'os.getenv("AI_LIMITS_ENABLED", "true")' in source
 
@@ -1228,6 +1240,88 @@ async def test_visual_and_speech_metrics_are_validated_and_stored_only_for_spoke
     assert "visual" not in turns[1]  # typed → no visual data kept
 
 
+# ── Module 10 batch 2: admin settings from Core (Configuration page) ─────────────
+def core_settings(monkeypatch, values):
+    """Core's GET /internal/settings answers with `values` (None = Core unreachable); the cache starts empty."""
+    async def fetch():
+        return values
+
+    admin_settings.clear_cache()
+    monkeypatch.setattr(admin_settings, "_fetch", fetch)
+
+
+async def test_topic_minutes_are_fixed_when_the_interview_is_created(env, monkeypatch):
+    core_settings(monkeypatch, {"interview.topicMinutes.standard": 2, "interview.topicMinutes.deep": 3})
+    data = await new_interview(env)
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["topicBudgetSec"] == {"behavioural": 120, "technical": 180, "problem_solving": 180}
+    assert [q["topicBudgetSec"] for q in doc["questions"]] == [120, 180, 180, 180, 180, 180, 120]
+    # the admin changes the setting while the interview runs: the running interview keeps 2 minutes
+    core_settings(monkeypatch, {"interview.topicMinutes.standard": 10})
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.now.advance(130)  # over 120 s (the default 240 s would still allow a follow-up)
+    env.provider.push(probing())
+    step = (await answer(env, sid, 0)).json()["data"]
+    assert step["next"] == "question" and step["transition"] == sessions.TIME_UP_TRANSITIONS[0]
+    assert "topicBudgetSec" not in json.dumps((await env.call("GET", f"/api/interview/sessions/{sid}")).json())
+
+
+async def test_interviews_per_day_comes_from_the_settings(env, monkeypatch):
+    monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", True)
+    core_settings(monkeypatch, {"interview.maxPerDay": 1})
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["maxPerDay"] == 1
+    s = await new_interview(env, role=CLOUD)
+    await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
+    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    assert (limited.status_code, limited.json()["code"]) == (429, "INTERVIEW_DAILY_LIMIT")
+    assert "today's 1 mock interviews" in limited.json()["message"]
+
+
+async def test_voice_mode_off_offers_and_accepts_text_mode_only(env, monkeypatch):
+    core_settings(monkeypatch, {"interview.voiceMode": False})
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["modes"] == ["text"]
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": "easy", "mode": "video"})
+    assert (res.status_code, res.json()["code"]) == (400, "VOICE_MODE_OFF")
+    assert await env.db.interview_sessions.count_documents({}) == 0
+    await new_interview(env, mode="text")
+
+
+async def test_camera_presence_off_reuses_the_no_camera_path(env, monkeypatch):
+    core_settings(monkeypatch, {"interview.cameraPresence": False})
+    roles = (await env.call("GET", "/api/interview/roles")).json()["data"]
+    assert roles["config"]["cameraPresence"] is False and roles["modes"] == ["text", "video"]
+    data = await new_interview(env, mode="video")
+    assert data["config"]["cameraPresence"] is False  # the room does not start visual analysis
+    core_settings(monkeypatch, {"interview.cameraPresence": True})  # switched back on: the running interview is unchanged
+    sid = data["id"]
+    await start(env, sid, 0)
+    env.provider.push(smart)
+    await answer(env, sid, 0, "A spoken answer about caching layers", source="speech", visualMetrics=VISUAL, speechMetrics=PAUSES)
+    turn = (await env.db.interview_sessions.find_one({}))["questions"][0]["turns"][0]["answer"]
+    assert "visual" not in turn and turn["speechMetrics"] == PAUSES  # like a user who denies the camera
+
+
+@pytest.mark.parametrize("values", [None, {}, {"interview.maxPerDay": 0, "interview.topicMinutes.standard": 11,
+                                                "interview.topicMinutes.deep": "6", "interview.voiceMode": "no",
+                                                "interview.cameraPresence": 1}])
+async def test_core_down_or_invalid_values_use_the_defaults(env, monkeypatch, values):
+    core_settings(monkeypatch, values)
+    assert await admin_settings.get_settings() == {"interview.topicMinutes.standard": 4, "interview.topicMinutes.deep": 6,
+                                                   "interview.maxPerDay": 3, "interview.voiceMode": True,
+                                                   "interview.cameraPresence": True}
+    roles = (await env.call("GET", "/api/interview/roles")).json()["data"]
+    assert roles["modes"] == ["text", "video"] and roles["maxPerDay"] == 3
+    await new_interview(env)
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["topicBudgetSec"] == cfg.TOPIC_TIME_BUDGET_SEC and doc["cameraPresence"] is True
+
+
+async def test_the_real_fetch_returns_none_when_core_is_unreachable(monkeypatch):
+    monkeypatch.setattr(settings, "CORE_URL", "http://127.0.0.1:9")
+    assert await REAL_FETCH() is None
+
+
 def test_delivery_formula():
     fluent = [{"text": "word " * 130, "durationSec": 60, "speechMetrics": {"longPauseCount": 0, "longPausesPerMin": 0,
                                                                             "silenceRatio": 0.1, "answerSec": 62}}]
@@ -1627,8 +1721,8 @@ async def test_account_deletion_removes_interviews_and_user_linked_llm_records_o
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
         res = await c.delete(f"/internal/users/{USER}/interviews", headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
         again = await c.delete(f"/internal/users/{USER}/interviews", headers={"X-Internal-Key": settings.INTERNAL_API_KEY})
-    assert res.json()["data"] == {"deleted": 1, "llm_cache": 1, "llm_usage": 1, "llm_limits": 1}
-    assert again.json()["data"] == {"deleted": 0, "llm_cache": 0, "llm_usage": 0, "llm_limits": 0}
+    assert res.json()["data"] == {"deleted": 1, "llm_cache": 1, "llm_usage": 1, "llm_limits": 1, "limit_resets": 0}
+    assert again.json()["data"] == {"deleted": 0, "llm_cache": 0, "llm_usage": 0, "llm_limits": 0, "limit_resets": 0}
     ref, other = llm_cache.user_ref(USER), llm_cache.user_ref(OTHER)
     assert await db.interview_sessions.count_documents({"userId": USER}) == 0
     assert await db.llm_cache.count_documents({"user_ref": ref}) == 0 and await db.llm_usage.count_documents({"user_ref": ref}) == 0
@@ -1645,7 +1739,7 @@ async def test_user_quota_is_on_the_karachi_day_and_messages_give_pakistan_reset
     await limits.acquire(env.db, "refA", 10, now)
     ids = {d["_id"] async for d in env.db.llm_limits.find({}, {"_id": 1})}
     assert "user:refA:2026-12-06" in ids and "rpd:2026-12-05" in ids
-    monkeypatch.setattr(settings, "INTERVIEW_USER_DAILY_QUOTA", 1)
+    set_user_quota(monkeypatch, 1)
     with pytest.raises(llm_err.LLMQuotaExceeded) as err:
         await limits.acquire(env.db, "refA", 10, now)
     assert err.value.safe_message == "You have used today's AI assistance limit. It resets at 12:00 AM Pakistan time."
@@ -1660,3 +1754,196 @@ async def test_the_daily_interview_limit_message_gives_the_reset_time(env, monke
         await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
     limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
     assert limited.json()["message"] == "You have used today's 3 mock interviews. The limit resets at 12:00 AM Pakistan time."
+
+
+# ── Module 10 admin panel: internal stats and LLM status / usage (X-Internal-Key; never a key value) ────────────
+async def test_admin_interview_stats_and_llm_status_need_the_key_and_never_expose_a_key(env, monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY_INTERVIEW", "secret-test-key-value-123")
+    for status_ in ("completed", "completed", "abandoned", "in_progress"):
+        await env.db.interview_sessions.insert_one({"userId": USER, "status": status_})
+    key = {"X-Internal-Key": settings.INTERNAL_API_KEY}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        assert (await c.get("/internal/stats/interviews")).status_code == 401
+        assert (await c.get("/internal/llm/status")).status_code == 401
+        stats = (await c.get("/internal/stats/interviews", headers=key)).json()["data"]
+        status_res = await c.get("/internal/llm/status", headers=key)
+        usage_res = await c.get("/internal/llm/usage", headers=key)
+    assert stats == {"total": 4, "completed": 2, "inProgress": 1, "abandoned": 1, "expired": 0}
+    data = status_res.json()["data"]
+    assert "secret-test-key-value-123" not in status_res.text and "secret" not in status_res.text
+    assert set(data["today_by_profile"]) == {"interview"} and set(data["minute_by_profile"]) == {"interview"}
+    assert data["minute_by_profile"]["interview"]["limit"] >= 1 and data["user_quota_hits_today"] == 0
+    assert data["limits"]["daily_limits_enabled"] is True and data["limits"]["user_daily_quota"] == 1000  # the test quota
+    assert usage_res.status_code == 200 and isinstance(usage_res.json()["data"], list)
+
+
+# ── Module 10 batch 3: admin Interviews page (internal routes, X-Internal-Key) ───────────────────────────────────
+async def internal(method, path, params=None, key=True):
+    headers = {"X-Internal-Key": settings.INTERNAL_API_KEY} if key else {}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+        return await c.request(method, path, params=params, headers=headers)
+
+
+async def full_interview(env, role=WEB):
+    data = await new_interview(env, role=role)
+    sid = data["id"]
+    for i in range(len(data["questions"])):
+        await start(env, sid, i)
+        env.now.advance(60)
+        env.provider.push(smart)
+        await answer(env, sid, i)
+    env.provider.push(smart)
+    assert (await env.call("POST", f"/api/interview/sessions/{sid}/complete")).status_code == 200
+    return sid
+
+
+def stored(user, role, status, created, total=None, **extra):
+    return {"userId": user, "roleId": role, "roleTitle": role.split(":")[1].replace("-", " ").title(), "difficulty": "medium",
+            "mode": "text", "status": status, "createdAt": created, "completedAt": created if status == "completed" else None,
+            "overall": {"total": total} if total is not None else None, "questions": [{"idx": 0, "turns": []}],
+            "plan": [{"category": "technical", "topic": "PRIVATE PLAN TOPIC"}], **extra}
+
+
+async def test_admin_interview_routes_need_the_internal_key(env):
+    for method, path in (("GET", "/internal/admin/interviews/overview"), ("GET", "/internal/admin/interviews"),
+                         ("GET", f"/internal/admin/interviews/{'a' * 24}"), ("POST", f"/internal/admin/interviews/{'a' * 24}/end"),
+                         ("POST", f"/internal/admin/users/{USER}/interview-limit/reset")):
+        assert (await internal(method, path, key=False)).status_code == 401, path
+
+
+async def test_admin_overview_counts_averages_and_ai_busy_events(env):
+    at = env.now()
+    day = sessions.karachi_day_start(at)
+    await env.db.interview_sessions.insert_many([
+        stored(USER, WEB, "completed", at - timedelta(minutes=5), 80),
+        stored(OTHER, WEB, "completed", day - timedelta(days=2), 60),
+        stored(USER, CLOUD, "completed", day - timedelta(days=30), 50),  # old: in the average, not in 7 days
+        stored(USER, CLOUD, "abandoned", at - timedelta(minutes=1)),
+        stored(OTHER, CLOUD, "in_progress", at - timedelta(hours=5)),  # stuck (older than EXPIRY_HOURS)
+    ])
+    await env.db.error_logs.insert_many([
+        {"errorType": "INTERVIEWER_BUSY", "timestamp": at - timedelta(minutes=2), "message": "Interviewer busy: cause=x count=3 (since the last entry)"},
+        {"errorType": "INTERVIEWER_BUSY", "timestamp": day - timedelta(days=3), "message": "Interviewer busy: cause=y count=2 (since the last entry)"},
+        {"errorType": "OTHER", "timestamp": at, "message": "count=9"},
+    ])
+    data = (await internal("GET", "/internal/admin/interviews/overview")).json()["data"]
+    assert data["last7Days"] == 4 and data["last7DaysByStatus"] == {"completed": 2, "abandoned": 1, "expired": 0, "inProgress": 1}
+    assert data["today"] == sum(1 for t in (at - timedelta(minutes=5), at - timedelta(minutes=1), at - timedelta(hours=5)) if t >= day)
+    by_role = {c["roleId"]: c for c in data["averageByCareer"]}
+    assert by_role[WEB]["averageTotal"] == 70.0 and by_role[WEB]["completed"] == 2 and by_role[CLOUD]["averageTotal"] == 50.0
+    assert data["aiBusy"] == {"today": 3, "last7Days": 5} and data["stuckInProgress"] == 1
+    assert "PRIVATE PLAN TOPIC" not in json.dumps(data)
+
+
+async def test_admin_list_filters_and_pages(env):
+    at = env.now()
+    await env.db.interview_sessions.insert_many(
+        [stored(USER, WEB, "completed", at - timedelta(days=i), 70 + i) for i in range(5)]
+        + [stored(OTHER, CLOUD, "abandoned", at - timedelta(hours=1)), stored(OTHER, WEB, "in_progress", at - timedelta(hours=3))])
+    get = lambda **p: internal("GET", "/internal/admin/interviews", params=p)  # noqa: E731
+    page1 = (await get(limit=3)).json()["data"]
+    assert (page1["total"], page1["pages"], len(page1["items"])) == (7, 3, 3)
+    assert {c["roleId"] for c in page1["careers"]} == {WEB, CLOUD}
+    page3 = (await get(limit=3, page=3)).json()["data"]
+    assert len(page3["items"]) == 1
+    assert {i["id"] for i in page1["items"]}.isdisjoint({i["id"] for i in page3["items"]})
+    assert (await get(userId=USER)).json()["data"]["total"] == 5
+    assert (await get(roleId=CLOUD)).json()["data"]["total"] == 1
+    stuck = (await get(status="in_progress")).json()["data"]["items"]
+    assert len(stuck) == 1 and stuck[0]["stuck"] is True and stuck[0]["userId"] == OTHER
+    local_day = (at + timedelta(hours=5)).strftime("%Y-%m-%d")  # today in Karachi
+    assert (await get(**{"from": local_day})).json()["data"]["total"] == sum(
+        1 for t in [at - timedelta(days=i) for i in range(5)] + [at - timedelta(hours=1), at - timedelta(hours=3)]
+        if t >= sessions.karachi_day_start(at))
+    assert (await get(**{"to": "2000-01-01"})).json()["data"]["total"] == 0
+    item = page1["items"][0]
+    assert set(item) == {"id", "userId", "roleId", "roleTitle", "difficulty", "mode", "status", "createdAt", "completedAt",
+                         "total", "questionCount", "stuck", "endedByAdmin"}
+    for bad in ({"userId": "x"}, {"roleId": "nope"}, {"status": "done"}, {"limit": 500}):
+        assert (await get(**bad)).status_code == 422, bad
+    assert (await get(**{"from": "yesterday"})).json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_admin_detail_has_answers_feedback_and_scores_but_never_the_private_fields(env):
+    sid = await full_interview(env)
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["plan"] and doc["questions"][0]["expectedPoints"]  # they exist in the database
+    res = await internal("GET", f"/internal/admin/interviews/{sid}")
+    data = res.json()["data"]
+    assert data["status"] == "completed" and data["overall"]["total"] == 67
+    q = data["questions"][1]
+    assert q["turns"][0]["answer"]["text"] and q["evaluation"]["feedback"] and q["evaluation"]["scores"]
+    for private in ('"plan"', '"expectedPoints"', '"note"', '"notes"', '"avoidTexts"', '"promptRef"', '"promptRefs"',
+                    '"topicBudgetSec"'):
+        assert private not in res.text, private
+    for slot in doc["plan"]:
+        assert not slot.get("topic") or slot["topic"] not in res.text
+    assert (await internal("GET", f"/internal/admin/interviews/{'b' * 24}")).status_code == 404
+    assert (await internal("GET", "/internal/admin/interviews/not-an-id")).status_code == 404
+
+
+async def test_admin_end_marks_a_stuck_interview_abandoned_without_a_score(env):
+    data = await new_interview(env)
+    res = await internal("POST", f"/internal/admin/interviews/{data['id']}/end")
+    assert res.status_code == 200 and res.json()["data"]["status"] == "abandoned" and res.json()["data"]["endedByAdmin"] is True
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["status"] == "abandoned" and doc["overall"] is None and doc["report"] is None and doc["endedAt"]
+    again = await internal("POST", f"/internal/admin/interviews/{data['id']}/end")
+    assert (again.status_code, again.json()["code"]) == (409, "NOT_IN_PROGRESS")
+    assert (await internal("POST", f"/internal/admin/interviews/{'c' * 24}/end")).status_code == 404
+    await new_interview(env)  # the user can start a new one
+
+
+async def test_admin_reset_daily_limit_resets_the_interview_count_and_the_ai_quota(env, monkeypatch):
+    from app.services.llm import cache as llm_cache, limits
+    monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", True)
+    core_settings(monkeypatch, {"interview.maxPerDay": 1})
+    s = await new_interview(env, role=CLOUD)
+    await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
+    blocked = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    assert blocked.json()["code"] == "INTERVIEW_DAILY_LIMIT"
+    counter = limits.user_counter_id(llm_cache.user_ref(USER), env.now())
+    assert (await env.db.llm_limits.find_one({"_id": counter}))["count"] >= 1
+    other_counter = limits.user_counter_id(llm_cache.user_ref(OTHER), env.now())
+    await env.db.llm_limits.insert_one({"_id": other_counter, "count": 5})
+    res = (await internal("POST", f"/internal/admin/users/{USER}/interview-limit/reset")).json()["data"]
+    assert res["interviewsCountedBefore"] == 1 and res["aiCallsUsedBefore"] >= 1
+    assert await env.db.llm_limits.find_one({"_id": counter}) is None
+    assert (await env.db.llm_limits.find_one({"_id": other_counter}))["count"] == 5  # other users untouched
+    env.now.advance(1)
+    await new_interview(env, role=CLOUD)  # allowed again today
+    again = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    assert again.status_code in (409, 429)  # one in progress / the limit counts from the reset
+    env.now.advance(14 * 3600)  # the next Karachi day: the reset no longer matters
+    assert await sessions.day_count_filter(env.db, USER, env.now()) == {"$gte": sessions.karachi_day_start(env.now())}
+    assert (await internal("POST", "/internal/admin/users/not-a-user/interview-limit/reset")).status_code == 422
+
+
+async def test_the_user_ai_quota_follows_interviews_per_day(env, monkeypatch):
+    from app.services.llm import errors as llm_err, limits
+    monkeypatch.setattr(limits, "user_daily_quota", REAL_USER_DAILY_QUOTA)
+    assert await limits.user_daily_quota() == 3 * 92 == 276  # Core unreachable → the default
+    core_settings(monkeypatch, {"interview.maxPerDay": 2})
+    assert await limits.user_daily_quota() == 184
+    status_data = (await internal("GET", "/internal/llm/status")).json()["data"]
+    assert status_data["limits"]["user_daily_quota"] == 184
+    core_settings(monkeypatch, {"interview.maxPerDay": 1})
+    now = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+    await env.db.llm_limits.insert_one({"_id": limits.user_counter_id("refQ", now), "count": 91})
+    await limits.acquire(env.db, "refQ", 10, now)  # call 92 of 92
+    with pytest.raises(llm_err.LLMQuotaExceeded):
+        await limits.acquire(env.db, "refQ", 10, now)
+    core_settings(monkeypatch, {"interview.maxPerDay": 99})  # invalid → the default 3 → 276
+    assert await limits.user_daily_quota() == 276
+    await limits.acquire(env.db, "refQ", 10, now)
+
+
+def test_an_old_quota_variable_is_ignored_with_a_warning(monkeypatch, caplog):
+    from app import main
+    monkeypatch.delenv("INTERVIEW_USER_DAILY_QUOTA", raising=False)
+    assert main.warn_if_old_quota_variable() is False
+    monkeypatch.setenv("INTERVIEW_USER_DAILY_QUOTA", "276")
+    with caplog.at_level(logging.WARNING):
+        assert main.warn_if_old_quota_variable() is True
+    assert "INTERVIEW_USER_DAILY_QUOTA is ignored" in caplog.text
+

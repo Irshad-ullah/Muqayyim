@@ -1752,3 +1752,147 @@ tests, see below).
   - Git treated the evaluation CV PDFs as text (line-ending conversion on checkout); `.gitattributes` marks binaries.
 - **Manual checks:** not recorded in this round (the admin published curated v1.1.0 after the preview showed the
   expected changes).
+
+## Module 10 batch 2 — safe Configuration page (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module10-admin-complete`, commit "feat(admin): module 10 batch 2 - safe
+configuration page" (on top of `a086216`) · test run `2026-12-05T212347-a086216` (all suites, with the batch 2 changes
+uncommitted) — **PASS**.
+
+- **What changed:** an admin Configuration page (`/admin/config`, replaces the "soon" nav item) for 11 settings only:
+  readiness weights (each 0–60, sum 100), quiz pass mark (50–90), career-match related threshold (0.60–0.85), interview
+  topic minutes standard / deep (2–10), interviews per user per day (1–10), voice mode, camera presence. Defaults are
+  the values in code before (40/20/25/15, 70, 0.73, 4/6, 3, on, on). Source of truth: Core `systemconfigs`; versions in
+  `configversions`; AdminLog for every save / revert / reset. AIServices and InterviewService read
+  `GET /internal/settings` (X-Internal-Key), cached about 60 s, defaults when Core is down or a value is invalid.
+- **Camera presence off** reuses the existing path of a user without camera data (no visual numbers recorded, Confidence
+  without Presence); no new scoring rule.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 126
+  passed, 2 deselected; Core 432 (35 suites); Gateway 101 (13 suites); frontend 374 (69 node + 305 Vitest).
+  `npm run build` passed.
+- **New test files:** Core `tests/adminSettings.test.js` (validation, versions, revert / reset, fallback, internal
+  route); FE `pages/admin/AdminConfigPage.spec.jsx` (page, confirm, revert / reset). Tests added to existing files:
+  Core `readinessApi.test.js`, `skillVerification.test.js`; AI `test_matching.py`; Interview `test_interview.py`; FE
+  `InterviewVoice.spec.jsx` (listed in TEST_CATALOG, Module 10).
+- **Problems found by testing, with their fixes:**
+  - An existing test calls `levelFor` through `Array.map` (the index became the pass mark); a pass mark outside 50–90 now
+    falls back to the default levels.
+  - Three InterviewService assertions expected `config == {"blockPaste": …}`; updated for the new `cameraPresence` flag.
+  - An existing AI test spy on `search_related` did not accept the new `related_threshold` argument; updated.
+- **Manual checks:** not recorded.
+- **Not done (listed):** the per-user interview AI quota (276 = 3 × 92 calls) still uses the code constant, not the
+  configured interviews per day.
+
+## Module 10 batch 3 — admin Interviews page (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module10-admin-complete`, commit "feat(admin): module 10 batch 3 - interview
+sessions admin" (on top of `b4ad91f`) · test run `2026-12-05T215307-b4ad91f` (all suites, with the batch 3 changes
+uncommitted) — **PASS**.
+
+- **What changed:** the nav item "Interview Bank" (soon) became an "Interviews" page: overview, filtered and paginated
+  sessions list, read-only session detail (AdminLog on every view), end a stuck interview (abandoned, no score) and
+  reset a user's daily interview limit and interview AI quota for today (both confirmed, AdminLog). Data comes from
+  new InterviewService internal routes, called only through Core admin routes.
+- **Old question bank:** the Core interview-domain / question-bank routes, controller and models were removed (nothing
+  else used them); their MongoDB collections, if any exist, were left as they are (not dropped). FR12.6 correction
+  added to `docs/audit/srs_sds_corrections.md` (item 9).
+- **Batch 2 follow-up:** the per-user interview AI quota is now interviews per day × 92 (276 with the default), with
+  the same fallback to the defaults; `INTERVIEW_USER_DAILY_QUOTA` is no longer read (startup warning if set).
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 439 (36 suites); Gateway 101 (13 suites); frontend 380 (69 node + 311 Vitest).
+  `npm run build` passed.
+- **New test files:** Core `tests/adminInterviews.test.js`; FE `pages/admin/AdminInterviewsPage.spec.jsx`. Tests added
+  to Interview `test_interview.py` (listed in TEST_CATALOG, Module 10).
+- **Problems found by testing, with their fixes:**
+  - A reset at the same instant as an interview's creation still counted that interview (`$gte`); the count now starts
+    strictly after the reset time.
+  - The stored interview report carried its prompt reference; the admin detail leaves it out.
+  - Test fixtures that set the removed quota variable now set the quota function instead.
+- **Manual checks:** not recorded.
+
+## Admin dashboard — live Module Status and Quick Actions (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module10-admin-complete`, commit "fix(admin): live module status and quick
+actions" (on top of `177c515`) · test run `2026-12-05T222924-177c515` (all suites, with the change uncommitted) —
+**PASS**.
+
+- **What changed (frontend only):** Module Status lists the ten modules by their current names. Each module's status
+  comes from the existing health check (`GET /api/admin/system/health`): Active, Degraded (a service answering with
+  errors, or a feature service down: CV Generator AI Assist, learning-path generation) or Unavailable (a service the
+  module needs is down), with the reason on hover. The page no longer reads the hard-coded list from
+  `/api/admin/system/status`. "Job Board" was removed: the scope document's ten modules do not include it. Quick
+  Actions now come from one nav config (`components/admin/adminNav.js`) that the sidebar also uses, and the "Soon"
+  item and the sidebar's unused "Soon" branch are gone.
+- **Left as they are (backend; this change was limited to reading existing health data):** `GET /api/admin/system/status`
+  still returns its old hard-coded `modules` map (the UI no longer uses it); the dashboard summary still sends
+  `learningProgress` / `careerMatches` = `not_available` (not shown). The taxonomy preview's "not available" is real
+  (no background-check result yet).
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 439 (36 suites); Gateway 101 (13 suites); frontend 388 (74 node + 314 Vitest).
+  `npm run build` passed.
+- **New test files:** FE `pages/admin/moduleStatus.test.js` (node). Tests added to `AdminModule10.spec.jsx`; nav checks
+  in `AdminConfigPage.spec.jsx` and `AdminInterviewsPage.spec.jsx` now read `adminNav.js`.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.
+
+## Admin API — stale module status fields removed (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/module10-admin-complete`, commit "chore(admin): remove stale module status
+fields" (on top of `341d600`) · test run `2026-12-06T095511-341d600` (all suites, with the change uncommitted) —
+**PASS**.
+
+- **What changed:** `GET /api/admin/system/status` no longer returns the hard-coded `modules` map (version,
+  environment, uptime and timestamp stay; per-module status comes from `/api/admin/system/health`). The dashboard
+  summary no longer sends `learningProgress` / `careerMatches` = `not_available`. Before removing them, frontend,
+  Gateway and tests were searched: nothing read them. The unused client call `adminService.getSystemStatus` and the
+  dashboard tile's `not_available` branch were removed too.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 440 (36 suites); Gateway 101 (13 suites); frontend 388 (74 node + 314 Vitest).
+- **New test files:** none. Core `adminModule10.test.js`: new test "system status has no hard-coded module list", and
+  the summary test checks the two fields are absent. FE `AdminModule10.spec.jsx`: checks the client no longer calls
+  `/system/status`.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.
+
+## Admin sidebar — only the nav list scrolls; resizable width (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/module10-admin-complete`, commits `acc37bb` "style(admin): scroll only the
+sidebar nav list" and "feat(admin): resizable sidebar" (on top of `acc37bb`) · test run `2026-12-06T101247-acc37bb`
+(all suites, resizable sidebar uncommitted) — **FAIL (Core, timeout; passed on re-run, see below)**.
+
+- **What changed (frontend only):** the admin sidebar is a full-height sticky column; the logo and the user / sign-out
+  area stay fixed and only the nav list scrolls. The sidebar can be resized by dragging its right edge or with the
+  keyboard on the handle (arrows, Shift + arrow, Home / End); double-click resets. Width 200–400 px (default 256),
+  remembered in this browser (`localStorage`); long nav labels are cut off with "…". Nav items, colours and
+  behaviour unchanged.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 422 passed, 18 failed (1 suite); Gateway 101 (13 suites); frontend 393 (74 node + 319
+  Vitest). `npm run build` passed.
+- **Core re-run (same code, right after):** 440 passed, 36 suites (run by hand, not recorded in `test-runs.md`).
+- **New test files:** FE `components/admin/AdminLayout.spec.jsx` (5: default width and nav-only scrolling, drag with
+  limits and remembered width, keyboard and double-click reset, bad saved value, helpers).
+- **Problems found by testing:** `adminTaxonomy.test.js` failed all 18 tests because its `beforeAll` (start a local
+  stub server, connect to the test database) exceeded Jest's 5 s hook timeout; it does not touch the sidebar and
+  passed on the re-run. Treated as an intermittent slow start, not fixed in this change.
+- **Manual checks:** headless Chrome, window 1280 × 600 (viewport 502 px), the built CSS on a copy of the sidebar
+  markup, page scrolled 800 px: sidebar top 0, footer bottom 502, nav scrolls (618 px of content in 308 px). Dragging
+  in the real app: not recorded.
+
+## Core tests — hook timeout raised to fix slow-setup flakes (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/module10-admin-complete`, commit "test(core): longer setup timeout for DB-backed
+suites" (on top of `2498558`) · test run `2026-12-06T102617-2498558` (all suites, with the change uncommitted) —
+**PASS**.
+
+- **What changed (test infrastructure only):** hook timeout raised to fix slow-setup flakes. Core's Jest config
+  (`CoreServices/package.json` → `jest.testTimeout`) is now 30 000 ms instead of Jest's 5 000 ms default, set once for
+  every suite. Jest has no hook-only setting, so the same limit also applies to individual tests. No app code or test
+  assertions changed.
+- **Why:** suites that start a stub server and connect to the test database in `beforeAll` sometimes took over 5 s
+  (`adminTaxonomy.test.js` in run `2026-12-06T101247-acc37bb`, 18 failures; `adminLogs.test.js` earlier), failing every
+  test in the file.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 440 (36 suites); Gateway 101 (13 suites); frontend 393 (74 node + 319 Vitest).
+- **New test files:** none.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.

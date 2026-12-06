@@ -333,7 +333,7 @@ function QuizResults({ attempt }) {
           {full && r.level && <Badge variant={levelVariant(r.level)} data-testid="result-level">{r.level}</Badge>}
           {full && (
             <span className={`text-sm ${(r.verified ?? r.percent >= VERIFIED_PERCENT) ? 'text-emerald-700' : 'text-slate-600'}`} data-testid="verified-text">
-              {verifiedText(r.percent, r.verified ?? r.percent >= VERIFIED_PERCENT)}
+              {verifiedText(r.percent, r.verified ?? r.percent >= VERIFIED_PERCENT, r.passMark ?? VERIFIED_PERCENT)}
             </span>
           )}
         </div>
