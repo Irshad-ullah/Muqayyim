@@ -20,7 +20,7 @@ import {
   Send,
   BadgeCheck,
 } from 'lucide-react';
-import { cvStatusLabel } from '../../constants/cvStatus.js';
+import { cvStatusLabel, cvStatusAdminTitle } from '../../constants/cvStatus.js';
 import UserProfileDialog from '../../components/admin/UserProfileDialog.jsx';
 
 const ROLES = ['All', 'JobSeeker', 'Admin'];
@@ -443,8 +443,12 @@ export default function AdminUsersPage() {
 
                       {/* CV Status */}
                       <td className="px-4 py-3">
-                        <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${CV_STATUS_COLORS[u.cvStatus] || 'bg-slate-100 text-slate-600'}`}>
-                          {cvStatusLabel(u.cvStatus)}
+                        <span
+                          data-testid="cv-status"
+                          title={cvStatusAdminTitle(u.cvStatus)}
+                          className={`text-xs font-medium px-2 py-0.5 rounded-full ${CV_STATUS_COLORS[u.cvStatus] || 'bg-slate-100 text-slate-600'}`}
+                        >
+                          {cvStatusLabel(u.cvStatus, 'admin')}
                         </span>
                       </td>
 

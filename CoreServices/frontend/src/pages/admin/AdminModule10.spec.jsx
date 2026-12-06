@@ -48,6 +48,16 @@ describe('dashboard tiles (FR12.1)', () => {
     expect(tile('Quizzes Passed').textContent).toContain('of 7 skill quizzes taken');
   });
 
+  test('CV tile: "CVs Read" (ready to review + confirmed) with the confirmed count, shared label and tooltip', async () => {
+    adminService.getSummary.mockResolvedValue({ summary: { ...SUMMARY, confirmedCVs: 1 } });
+    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
+    await screen.findByText('CVs Read');
+    expect(screen.queryByText('CVs Parsed')).toBeNull();
+    const confirmed = screen.getByText('1 Confirmed');
+    expect(tile('CVs Read').textContent).toContain('2');
+    expect(confirmed.title).toBe('User reviewed and saved the data extracted from their CV');
+  });
+
   test('InterviewService down → its tile says "Unavailable" and the rest still loads', async () => {
     adminService.getSummary.mockResolvedValue({ summary: { ...SUMMARY, interviewsConducted: 'unavailable', interviewsTotal: 'unavailable' } });
     render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);

@@ -244,7 +244,7 @@ export default function DashboardPage() {
                 {cvStatus === CV_STATUS.PARSED && (
                   <div className="flex items-center justify-between">
                     <p className="text-sm text-sky-700 font-medium">
-                      Your CV is parsed. Review and confirm the extracted details.
+                      Review and confirm your CV details
                     </p>
                     <Link
                       to="/cv-parsing"
@@ -256,7 +256,7 @@ export default function DashboardPage() {
                 )}
                 {cvStatus === CV_STATUS.VERIFIED && (
                   <p className="text-sm text-emerald-600 font-medium">
-                    Your CV data is verified and saved to your profile.
+                    You confirmed your CV details and they're saved to your profile.
                   </p>
                 )}
                 {cvStatus === CV_STATUS.FAILED && (

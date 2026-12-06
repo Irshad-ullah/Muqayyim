@@ -2002,3 +2002,26 @@ uncommitted) — **PASS**.
   files (variable names only, no values), `run_all_tests` and the latest run's counts.
 - **Automated tests:** not re-run (no code changed); the README quotes run `2026-12-06T123137-d9f0610` — PASS.
 - **New test files:** none. **Problems found by testing:** none. **Manual checks:** not recorded.
+
+## Clearer CV status labels (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `chore/cv-status-labels`, commit "chore(ui): clearer CV status labels" (on top of
+`a63e017`) · test run `2026-12-06T125715-a63e017` (all suites, with the change uncommitted) — **PASS**.
+
+- **What changed (display only; stored `cvStatus` values, routes and constants unchanged):** one shared map
+  `CV_STATUS_TEXT` in `frontend/src/constants/cvStatus.js` with user and admin labels. 'verified' → "Confirmed by you"
+  (dashboard badge and stepper, profile row, CV review step) and "Confirmed" on admin pages with the tooltip "User
+  reviewed and saved the data extracted from their CV"; 'parsed' → "Ready to review". Dashboard hints: "Review and
+  confirm your CV details" and "You confirmed your CV details and they're saved to your profile."; CV Parsing page
+  toast and success text no longer say "parsed". Admin Users CV column uses the admin labels with the tooltip.
+- **Admin dashboard:** it had no per-status CV tile — "CVs Parsed" counted parsed + verified. Renamed to "CVs Read"
+  with "N Confirmed" (shared label and tooltip) underneath; for that the dashboard summary now also returns
+  `confirmedCVs` (the already-computed `verifiedCVs` count). No other backend change.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 467 (38 suites); Gateway 102 (13 suites); frontend 433 (85 node + 348 Vitest).
+  `npm run build` passed.
+- **New test files:** FE `components/CvStatusLabels.spec.jsx` (2). Added: `AdminUsersVerification.spec.jsx` (+1, CV
+  column), `AdminModule10.spec.jsx` (+1, CV tile), Core `adminModule10.test.js` (summary has `confirmedCVs`). No
+  existing test checked the old wording.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.

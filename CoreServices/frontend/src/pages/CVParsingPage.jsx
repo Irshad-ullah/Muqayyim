@@ -139,7 +139,7 @@ const CVParsingPage = () => {
       setParsedData(data);
       setEditedData(JSON.parse(JSON.stringify(data)));
       setCurrentStep('review');
-      toast.success('CV parsed successfully!');
+      toast.success('Your CV is ready to review');
     } catch (err) {
       const msg = cvErrorMessage(err, 'Parsing failed');
       setError(msg);
@@ -406,7 +406,7 @@ const CVParsingPage = () => {
                 <CheckCircle className="w-16 h-16 text-green-600 mb-4" />
                 <h3 className="text-2xl font-bold text-gray-800 mb-2">Success!</h3>
                 <p className="text-gray-600 mb-8">
-                  Your CV has been parsed and saved to your profile.
+                  You confirmed your CV details and they're saved to your profile.
                 </p>
                 <div className="flex gap-4">
                   <button
