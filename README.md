@@ -11,56 +11,82 @@ Interview Service.
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    PRESENTATION LAYER                       │
-│                                                             │
-│              Unified React Frontend (SPA)                   │
-│              React + Vite + Tailwind CSS                    │
-│              http://localhost:5174                          │
-│                                                             │
-│   Routes: /login  /register  /dashboard  /cv-parsing       │
-│           /profile-builder  /profile  /forgot-password      │
-└──────────────────────────┬──────────────────────────────────┘
-                           │  All API calls via Gateway
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│                     API GATEWAY :8080                       │
-│              Express + http-proxy-middleware                │
-│                                                             │
-│   /api/auth/*     ──────────▶  CoreServices  :3000         │
-│   /api/profile/*  ──────────▶  CoreServices  :3000         │
-│   /api/cv/*       ──────────▶  AIServices    :8000         │
-└──────────────┬──────────────────────────────┬──────────────┘
-               │                              │
-               ▼                              ▼
-┌──────────────────────────┐   ┌─────────────────────────────┐
-│   CoreServices           │   │   AIServices                │
-│   Node.js + Express      │   │   FastAPI + Python          │
-│   http://localhost:3000  │   │   http://localhost:8000     │
-│                          │   │                             │
-│   • Register / Login     │   │   • Upload CV (PDF/DOCX)    │
-│   • JWT issuance         │   │   • NLP skill extraction    │
-│   • User profile CRUD    │   │   • Education / experience  │
-│   • Password reset       │   │   • Verify & save data      │
-│   • CV status tracking   │   │                             │
-│   • Profile Builder      │   │                             │
-│   • GitHub integration   │   │                             │
-└──────────────┬───────────┘   └──────────────┬──────────────┘
-               │                              │
-               └──────────────┬───────────────┘
-                              ▼
-               ┌──────────────────────────┐
-               │   MongoDB                │
-               │   Database: muqayyim     │
-               │                          │
-               │   Collections:           │
-               │   • users                │
-               │   • profiles             │
-               │   • cv_parsed_data       │
-               └──────────────────────────┘
+                 Browser ── React + Vite + Tailwind SPA (CoreServices/frontend, dev server :5174)
+                                         │  every API call goes to the gateway (VITE_API_BASE_URL)
+                                         ▼
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│ API Gateway :8080  (Express + http-proxy-middleware)                                  │
+│ helmet · CORS · per-IP rate limits (login, register, reset, verify, CV upload) ·      │
+│ body-size limits · upstream timeouts · X-Request-Id                                    │
+└───────────────┬──────────────────────────────┬──────────────────────────┬─────────────┘
+                │ /api/auth, /api/profile,      │ /api/cv, /api/embeddings  │ /api/interview
+                │ /api/generated-cvs, /api/ai,  │                          │
+                │ /api/career-matches,          │                          │
+                │ /api/learning-paths,          │                          │
+                │ /api/skill-verification,      │                          │
+                │ /api/readiness, /api/admin    │                          │
+                ▼                              ▼                          ▼
+┌───────────────────────────┐  ┌───────────────────────────────┐  ┌─────────────────────────┐
+│ CoreServices :3000        │  │ AIServices :8000              │  │ InterviewService :8100  │
+│ Node.js + Express         │  │ FastAPI (Python)              │  │ FastAPI (Python)        │
+│ • accounts, JWT, email    │  │ • CV parsing (spaCy, PDF/DOC/ │  │ • AI mock interviews    │
+│   verification, lockout   │  │   DOCX), skill extraction     │  │   (text and voice,      │
+│ • profile builder, GitHub │  │ • skill embeddings            │  │   camera presence)      │
+│ • CV generator            │  │   (bge-small) + FAISS         │  │ • scoring and reports   │
+│ • career matches, learning│  │   role-skill index            │  │                         │
+│   paths, quizzes,         │  │   (ESCO / O*NET + curated)    │  │                         │
+│   readiness (→ AI / IS)   │  │ • career matching, learning   │  │                         │
+│ • admin panel, error logs │  │   paths, quiz generation,     │  │                         │
+│                           │  │   CV assist (Gemini)          │  │                         │
+└─────────────┬─────────────┘  └───────────────┬───────────────┘  └────────────┬────────────┘
+              │      ◀── /internal/* service calls with X-Internal-Key ──▶       │
+              ▼                                 ▼                               ▼
+        MongoDB core_db                  MongoDB ai_db                MongoDB interview_db
+     (users, profiles, CVs,        (parsed CVs, embeddings,       (interview sessions, limits)
+      paths, quizzes, logs)          professions, LLM cache)
+
+  Gemini (Google AI) is called only by AIServices and InterviewService, each AI feature group with its own
+  key profile: default (LLM_API_KEY) and assessment (GEMINI_API_KEY_ASSESSMENT) in AIServices, interview
+  (GEMINI_API_KEY_INTERVIEW) in InterviewService — separate keys with their own rate limits and daily quotas.
 ```
 
-> **JWT flow:** CoreServices issues a JWT containing `userId` and `role`. Every request to AIServices carries that token in `Authorization: Bearer`. The gateway proxies it unchanged. AIServices decodes the JWT to get `user_id` — it never accepts `user_id` from the request body.
+- **Database per service:** CoreServices owns `core_db`, AIServices `ai_db`, InterviewService `interview_db`. A
+  service never reads another service's database; it calls that service's `/internal/*` API with `X-Internal-Key`.
+- **Auth:** CoreServices issues the JWT (`userId`, `role`). The gateway forwards it unchanged; AIServices and
+  InterviewService verify it with the shared `JWT_SECRET` and check the user with Core. The user id always comes
+  from the token, never from a request body.
+- **FAISS:** the role-skill index is built from the published profession data (ESCO / O*NET imports via Admin →
+  Professions & Skills, plus curated roles) and saved under `ROLE_INDEX_DIR` (git-ignored).
+
+### Gateway routes
+
+| Prefix | Service | Module |
+|---|---|---|
+| `/api/auth` | CoreServices | 1 User management (accounts, email verification, password reset) |
+| `/api/cv`, `/api/embeddings` | AIServices | 2 CV parsing, skill embeddings |
+| `/api/profile` | CoreServices | 3 Profile builder |
+| `/api/generated-cvs`, `/api/ai` | CoreServices (→ AIServices for AI assist) | 4 CV generator, AI consent |
+| `/api/career-matches` | CoreServices → AIServices | 5 Career matching |
+| `/api/learning-paths` | CoreServices → AIServices | 6 Learning paths |
+| `/api/skill-verification` | CoreServices → AIServices | 7 Skill verification |
+| `/api/interview` | InterviewService | 8 Mock interview |
+| `/api/readiness` | CoreServices → AIServices, InterviewService | 9 Career readiness |
+| `/api/admin` | CoreServices | 10 Admin panel |
+
+---
+
+## Modules
+
+1. **User Management** — sign-up with a 6-digit email code, login with lockout, password reset and change, profile email change.
+2. **CV Parsing** — upload a PDF/DOC/DOCX CV and extract skills, education, experience and certifications for review.
+3. **Profile Builder** — review and edit the profile, import skills from GitHub repositories.
+4. **CV Generator** — build a CV from the profile with templates and design settings, AI writing assist, PDF export.
+5. **Career Matching** — semantic matching of the profile to IT roles (embeddings + FAISS) with a match % and missing skills.
+6. **Learning Paths** — an ordered plan of skills to learn for a chosen role, with suggested resources and progress.
+7. **Skill Verification** — AI-generated quizzes that verify a skill at a level; passed skills count as verified.
+8. **AI Mock Interview** — role-based interviews in text or voice mode, with follow-up questions, scores and a report.
+9. **Career Readiness Dashboard** — one readiness score per target role from verified skills, matches, interviews and learning.
+10. **Admin Panel** — users, metrics and health, logs, taxonomy (ESCO / O*NET), AI usage, safe configuration, interviews.
 
 ---
 
@@ -69,38 +95,17 @@ Interview Service.
 ```
 Muqayyim/
 ├── README.md
-├── API Gateway/                       ← Express proxy (port 8080)
-│   ├── server.js
-│   └── package.json
-├── CoreServices/                      ← Module 1: Auth + Profile + GitHub
-│   ├── server.js
-│   ├── package.json
-│   ├── backend/
-│   │   ├── config/db.js
-│   │   ├── controllers/authController.js
-│   │   ├── middleware/auth.js
-│   │   ├── models/User.js
-│   │   ├── routes/authRoutes.js
-│   │   └── utils/emailService.js
-│   └── frontend/                      ← Unified React SPA (port 5174)
-│       └── src/
-│           ├── pages/
-│           ├── components/
-│           ├── services/
-│           └── context/
-└── AIServices/                        ← Module 2: CV Parsing
-    ├── backend/
-    │   ├── app/
-    │   │   ├── main.py
-    │   │   ├── config/
-    │   │   ├── models/
-    │   │   ├── routes/
-    │   │   ├── schemas/
-    │   │   ├── services/
-    │   │   └── utils/
-    │   └── requirements.txt
-    └── frontend/
-        └── src/
+├── API Gateway/              ← Express gateway (port 8080): app.js, config.js, middleware/, tests/
+├── CoreServices/             ← Node.js core service (port 3000)
+│   ├── server.js, app.js
+│   ├── backend/              ← config, controllers, models, routes, services, admin/, migrations/
+│   ├── tests/                ← Jest
+│   └── frontend/             ← React + Vite SPA (port 5174): src/pages, components, services, context
+├── AIServices/
+│   └── backend/              ← FastAPI AI service (port 8000): app/, tests/, requirements.txt
+├── InterviewService/         ← FastAPI interview service (port 8100): app/, tests/, requirements.txt
+├── scripts/                  ← run_all_tests.(sh|ps1|py), migrations (e.g. migrate_email_verified.js)
+└── docs/                     ← module docs, testing records (docs/testing/TEST_LOG.md, TEST_CATALOG.md)
 ```
 
 ---
@@ -115,160 +120,125 @@ Muqayyim/
 
 ---
 
-## One-Time Setup
+## Setup
 
 ### 1. Start MongoDB
 
 ```powershell
 # Windows — if installed as a service
 net start MongoDB
-
-# Windows — manual
-mongod --dbpath "C:\data\db"
 ```
 
 ```bash
 # macOS
 brew services start mongodb-community
-
 # Linux
 sudo systemctl start mongod
 ```
 
-### 2. Configure environment variables
+### 2. Environment files
 
-Copy each `.env.example` to `.env` and fill in the required values. The examples
-are the reference for every variable (each one is commented):
+Copy each `.env.example` to `.env` in the same folder and fill it in. The examples list and explain every variable;
+never commit a `.env` file.
 
-| File | Key values to set |
+| File | Main variables (names only) |
 |---|---|
-| `CoreServices/.env` | `MONGODB_URL`, `CORE_DB_NAME=core_db`, `JWT_SECRET` (must match AIServices), `INTERNAL_API_KEY` (must match AIServices), `EMAIL_USER`, `EMAIL_PASSWORD`, optional `GITHUB_TOKEN`, `INTERVIEW_SERVICE_URL=http://127.0.0.1:8100` |
-| `AIServices/backend/.env` | `MONGODB_URL`, `AI_DB_NAME=ai_db`, `JWT_SECRET`, `INTERNAL_API_KEY`, `CORE_SERVICE_URL=http://localhost:3000`, `AUTH_CACHE_TTL_SECONDS` |
-| `API Gateway/.env` | `AUTH_SERVICE_URL=http://localhost:3000`, `CV_SERVICE_URL=http://localhost:8000`, `INTERVIEW_SERVICE_URL=http://127.0.0.1:8100`, `FRONTEND_URL=http://localhost:5174`, rate-limit / size / timeout settings (defaults are fine) |
-| `InterviewService/.env` | `MONGODB_URL`, `INTERVIEW_DB_NAME=interview_db`, `JWT_SECRET` (same as CoreServices), `INTERNAL_API_KEY` (same as CoreServices), `CORE_URL=http://localhost:3000`, `GEMINI_API_KEY_INTERVIEW` (a key from a separate Google project), `LLM_RPM` |
-| `CoreServices/frontend/.env` | `VITE_API_BASE_URL=http://localhost:8080` (the frontend talks only to the gateway) |
+| `CoreServices/.env.example` | `MONGODB_URL`, `CORE_DB_NAME`, `JWT_SECRET`, `INTERNAL_API_KEY`, `VERIFICATION_CODE_SECRET` (required: Core will not start without it), `EMAIL_SERVICE`, `EMAIL_USER`, `EMAIL_PASSWORD`, `FRONTEND_URL`, `AI_SERVICE_URL`, `INTERVIEW_SERVICE_URL`, `ADMIN_SEED_*` |
+| `AIServices/backend/.env.example` | `MONGODB_URL`, `AI_DB_NAME`, `JWT_SECRET`, `INTERNAL_API_KEY`, `CORE_SERVICE_URL`, `ROLE_INDEX_DIR`, `LLM_*`, `LLM_API_KEY`, `GEMINI_API_KEY_ASSESSMENT`, `AI_LIMITS_ENABLED` |
+| `InterviewService/.env.example` | `MONGODB_URL`, `INTERVIEW_DB_NAME`, `JWT_SECRET`, `INTERNAL_API_KEY`, `CORE_URL`, `LLM_*`, `GEMINI_API_KEY_INTERVIEW`, `INTERVIEW_LIMITS_ENABLED` |
+| `API Gateway/.env.example` | `AUTH_SERVICE_URL`, `CV_SERVICE_URL`, `INTERVIEW_SERVICE_URL`, `FRONTEND_URL`, `RATE_LIMIT_*` (defaults are fine) |
+| `CoreServices/frontend/.env.example` | `VITE_API_BASE_URL` (the gateway URL; the frontend talks only to the gateway) |
 
-Generate secrets with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+- `JWT_SECRET` and `INTERNAL_API_KEY` must be the same in CoreServices, AIServices and InterviewService.
+- Use separate Gemini keys for the three key profiles (ideally from separate Google projects).
+- Generate secrets with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+- `AIServices/.env.example` (outside `backend/`) is an outdated subset; use `AIServices/backend/.env.example`.
 
-> **Gmail App Password:** Google Account → Security → 2-Step Verification → App Passwords.
-
-### 3. Install Python dependencies
-
-```powershell
-cd AIServices\backend
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-python -m spacy download en_core_web_sm
-```
-
-**InterviewService** (FastAPI, port 8100, database `interview_db`; the Mock Interview module). It uses its own venv's
-python explicitly, so no venv needs to be activated:
+### 3. Install dependencies
 
 ```powershell
-cd InterviewService
+# Node services
+cd CoreServices; npm install
+cd frontend; npm install
+cd "..\..\API Gateway"; npm install
+
+# AIServices
+cd ..\AIServices\backend
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env
+.\venv\Scripts\python.exe -m spacy download en_core_web_sm
+
+# InterviewService
+cd ..\..\InterviewService
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+### 4. One-time data steps
+
+- Existing accounts from before email verification: `node scripts/migrate_email_verified.js --dry-run`, then without
+  `--dry-run` (marks them verified as "legacy"; idempotent, deletes nothing).
+- The first admin account is created on Core's first start from `ADMIN_SEED_*`.
+- Profession data and the FAISS index: import / publish ESCO or O*NET in Admin → Professions & Skills (see `AIServices/SETUP.md`).
 
 ---
 
 ## Running the Project
 
-Five terminals are needed.
+Five terminals, from the repository root:
 
-**Terminal 1 — CoreServices backend**
 ```powershell
-cd CoreServices
-npm install
-npm run dev
-# ✅ MongoDB connected  •  🚀 running on port 3000
+# 1. CoreServices (port 3000)
+cd CoreServices; npm run dev
+
+# 2. AIServices (port 8000; API docs at http://localhost:8000/docs)
+cd AIServices\backend; .\venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# 3. InterviewService (port 8100; health at http://127.0.0.1:8100/health)
+cd InterviewService; .\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
+
+# 4. API Gateway (port 8080)
+cd "API Gateway"; npm start
+
+# 5. Frontend (port 5174; predev copies the MediaPipe wasm files into public/mediapipe/wasm)
+cd CoreServices\frontend; npm run dev
 ```
 
-**Terminal 2 — AIServices backend**
-```powershell
-cd AIServices\backend
-venv\Scripts\activate
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-# INFO: Uvicorn running on http://0.0.0.0:8000
-```
-
-**Terminal 3 — InterviewService (Mock Interview)**
-```powershell
-cd InterviewService
-.\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
-# Health check: http://127.0.0.1:8100/health
-# Tests: .\venv\Scripts\python.exe -m pytest   (live Gemini test: .\venv\Scripts\python.exe -m pytest -m llm_live)
-```
-
-**Terminal 4 — API Gateway**
-```powershell
-cd "API Gateway"
-npm install
-npm start
-# 🌐  MUQAYYIM API Gateway  →  http://localhost:8080
-```
-
-**Terminal 5 — Unified Frontend**
-```powershell
-cd CoreServices\frontend
-npm install
-# predev copies the MediaPipe wasm files into public/mediapipe/wasm (not in git); by hand: npm run setup:mediapipe
-npm run dev
-# ➜  Local: http://localhost:5174/
-```
-
-Open **http://localhost:5174** in your browser.
-
----
-
-## Port Reference
+Open **http://localhost:5174**.
 
 | Service | URL |
-|---------|-----|
-| Unified Frontend | http://localhost:5174 |
-| API Gateway | http://localhost:8080 |
-| CoreServices API | http://localhost:3000 |
-| AIServices API | http://localhost:8000 |
-| AIServices API Docs | http://localhost:8000/docs |
-| InterviewService API | http://127.0.0.1:8100 (health: http://127.0.0.1:8100/health) |
+|---|---|
+| Frontend | http://localhost:5174 |
+| API Gateway | http://localhost:8080 (health: `/health`) |
+| CoreServices | http://localhost:3000 |
+| AIServices | http://localhost:8000 (docs: `/docs`) |
+| InterviewService | http://127.0.0.1:8100 (health: `/health`) |
 
 ---
 
-## API Reference (via Gateway at :8080)
+## Tests
 
-### Authentication — `/api/auth`
+Run every suite and record the run (needs MongoDB and the AIServices / InterviewService venvs):
 
-| Method | Path | Auth | Description |
-|--------|------|:----:|-------------|
-| POST | `/api/auth/register` | | Create account |
-| POST | `/api/auth/login` | | Get JWT token |
-| POST | `/api/auth/forgot-password` | | Send reset email |
-| POST | `/api/auth/reset-password/:token` | | Set new password |
-| GET | `/api/auth/profile` | ✓ | Get user account info |
-| PUT | `/api/auth/profile` | ✓ | Update name / email |
-| GET | `/api/auth/cv-status` | ✓ | Get CV processing status |
-| PATCH | `/api/auth/cv-status` | ✓ | Update CV status |
+```bash
+scripts/run_all_tests.sh                # Git Bash; or .\scripts\run_all_tests.ps1 in PowerShell
+scripts/run_all_tests.sh --only core,gateway
+```
 
-### Profile Builder — `/api/profile`
+Each run is appended to `docs/testing/test-runs.md` and `docs/testing/runs/<date>-<commit>.json`. A non-zero exit
+code means a suite failed; the strict xfails listed in `docs/testing/TEST_LOG.md` are not failures. The change
+history of tests is in `docs/testing/TEST_LOG.md` and the requirement → test map in `docs/testing/TEST_CATALOG.md`.
 
-| Method | Path | Auth | Description |
-|--------|------|:----:|-------------|
-| GET | `/api/profile` | ✓ | Get full profile |
-| PUT | `/api/profile` | ✓ | Create or update profile |
-| POST | `/api/profile/github` | ✓ | Fetch GitHub repos & extract skills |
+Latest run (`2026-12-06T123137-d9f0610`, all suites) — **PASS**:
 
-### CV Parsing — `/api/cv`
-
-| Method | Path | Auth | Description |
-|--------|------|:----:|-------------|
-| POST | `/api/cv/upload` | ✓ | Upload CV file (PDF/DOC/DOCX) |
-| POST | `/api/cv/parse/:file_id` | ✓ | Run NLP extraction |
-| PUT | `/api/cv/verify` | ✓ | Save verified CV data |
-| GET | `/api/cv/summary/:user_id` | ✓ | Fetch CV summary |
-
-Auth = `Authorization: Bearer <JWT>` header required.
+| Suite | Result |
+|---|---|
+| AIServices pytest | 773 passed, 1 skipped, 7 deselected |
+| AIServices pytest -m slow (real model) | 2 passed, 2 xfailed |
+| InterviewService pytest | 134 passed, 2 deselected |
+| CoreServices Jest | 467 passed (38 suites) |
+| API Gateway Jest | 102 passed (13 suites) |
+| Frontend (node --test + Vitest) | 429 passed (85 node + 344 Vitest) |
 
 ---
 
@@ -276,10 +246,9 @@ Auth = `Authorization: Bearer <JWT>` header required.
 
 | Problem | Fix |
 |---------|-----|
-| `401 Unauthorized` on CV upload | Make sure you are logged in through the app |
-| `"Core Service is unavailable"` | CoreServices backend is not running — start Terminal 1 |
-| `"CV Service is unavailable"` | AIServices backend is not running or venv not activated |
-| MongoDB connection error | MongoDB is not running — start it before any backend |
-| spaCy model not found | `python -m spacy download en_core_web_sm` inside activated venv |
-| GitHub fetch returns 403 | Add `GITHUB_TOKEN` to `CoreServices/.env` |
-| Port already in use | `netstat -ano \| findstr :<port>` then `taskkill /PID <pid> /F` |
+| Core exits with "VERIFICATION_CODE_SECRET is not set" | Add it to `CoreServices/.env` (at least 32 characters; see `.env.example`) |
+| `401` / "session ended" right after login | `JWT_SECRET` differs between the services |
+| `503` "service unavailable" notices | The service behind that route is not running (see the gateway routes table) |
+| Login says to verify the email | Enter the code from the email on the verify page, or use "Resend code" |
+| Career matching or quizzes say the role index is missing | Publish profession data in Admin → Professions & Skills so the FAISS index is built |
+| AI features say they are off | Give AI consent in Profile, and check the `LLM_*` / Gemini key variables of that service |
