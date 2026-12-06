@@ -111,8 +111,8 @@ test('ending a stuck interview and resetting the daily limit both need a confirm
 });
 
 test('the nav says "Interviews" (no "soon", no question bank) and the route exists', () => {
-  const nav = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/AdminLayout.jsx'), 'utf8');
-  expect(nav).toMatch(/label: 'Interviews',\s*to: '\/admin\/interviews',\s*icon: BookOpen,\s*\},/);
+  const nav = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/adminNav.js'), 'utf8');
+  expect(nav).toMatch(/label: 'Interviews', to: '\/admin\/interviews'/);
   expect(nav).not.toContain('Interview Bank');
   expect(fs.readFileSync(path.join(process.cwd(), 'src/App.jsx'), 'utf8')).toContain('path="/admin/interviews"');
 });

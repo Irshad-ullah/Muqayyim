@@ -147,7 +147,8 @@ test('helpers: formats and checks', () => {
 });
 
 test('the nav item is live (no "soon") and the route exists', () => {
-  const nav = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/AdminLayout.jsx'), 'utf8');
-  expect(nav).toMatch(/to: '\/admin\/config',\s*icon: Settings,\s*\},/);
+  const nav = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/adminNav.js'), 'utf8');
+  expect(nav).toContain("to: '/admin/config'");
+  expect(nav).not.toMatch(/soon/i);
   expect(fs.readFileSync(path.join(process.cwd(), 'src/App.jsx'), 'utf8')).toContain('path="/admin/config"');
 });

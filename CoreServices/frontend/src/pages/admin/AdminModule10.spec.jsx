@@ -32,7 +32,7 @@ const tile = (label) => screen.getByText(label).closest('div.bg-white');
 
 beforeEach(() => {
   vi.clearAllMocks();
-  adminService.getSystemStatus.mockResolvedValue({ modules: {} });
+  adminService.getSystemHealth.mockResolvedValue(null);
   adminService.getLogSummary.mockResolvedValue({ counts: {} });
 });
 afterEach(cleanup);
@@ -54,6 +54,49 @@ describe('dashboard tiles (FR12.1)', () => {
     await screen.findByText('Interviews Conducted');
     expect(within(tile('Interviews Conducted')).getByTestId('tile-unavailable').textContent).toBe('Unavailable');
     expect(tile('Total Users').textContent).toContain('5');
+  });
+});
+
+describe('dashboard Module Status and Quick Actions (live, from the nav config)', () => {
+  const healthy = { services: { coreService: { status: 'healthy' }, mongodb: { status: 'healthy' },
+    aiService: { status: 'unhealthy' }, interviewService: { status: 'healthy' } } };
+
+  test('the ten modules with live status from the health check and the reason on hover; no Job Board', async () => {
+    adminService.getSummary.mockResolvedValue({ summary: SUMMARY });
+    adminService.getSystemHealth.mockResolvedValue(healthy);
+    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
+    const rows = await screen.findAllByTestId('module-row');
+    expect(rows.map((r) => r.textContent.replace(/(Active|Degraded|Unavailable|Unknown)$/, ''))).toEqual(['1. User Management',
+      '2. CV Parsing', '3. Profile Builder', '4. CV Generator', '5. Career Matching', '6. Learning Paths', '7. Skill Verification',
+      '8. AI Mock Interview', '9. Career Readiness', '10. Admin Panel']);
+    expect(rows[1].textContent).toContain('Unavailable');
+    expect(within(rows[1]).getByTitle('AI Service unreachable')).toBeTruthy();
+    expect(rows[3].textContent).toContain('Degraded');
+    expect(rows[7].textContent).toContain('Active');
+    expect(screen.queryByText(/Job Board/)).toBeNull();
+    expect(adminService.getSystemStatus).not.toHaveBeenCalled(); // the old hard-coded list is no longer read
+  });
+
+  test('health check failed → Unknown, the rest of the dashboard still loads', async () => {
+    adminService.getSummary.mockResolvedValue({ summary: SUMMARY });
+    adminService.getSystemHealth.mockRejectedValue(new Error('down'));
+    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
+    const rows = await screen.findAllByTestId('module-row');
+    expect(rows.every((r) => r.textContent.endsWith('Unknown'))).toBe(true);
+    expect(tile('Total Users').textContent).toContain('5');
+  });
+
+  test('Quick Actions: every admin page from the nav config, no "Soon"', async () => {
+    adminService.getSummary.mockResolvedValue({ summary: SUMMARY });
+    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
+    const actions = await screen.findByTestId('quick-actions');
+    const { navItems } = await import('../../components/admin/adminNav.js');
+    const labels = within(actions).getAllByRole('button').map((b) => b.textContent);
+    expect(labels).toHaveLength(navItems.length - 1);
+    for (const name of ['User Management', 'System Health', 'Configuration', 'Interviews', 'AI Usage', 'Professions & Skills', 'Error Logs']) {
+      expect(labels.some((l) => l.startsWith(name))).toBe(true);
+    }
+    expect(screen.queryByText(/Soon|coming soon/i)).toBeNull();
   });
 });
 
@@ -147,7 +190,7 @@ describe('AI usage page', () => {
   test('the page and its nav item exist; no key fields are rendered', () => {
     const page = fs.readFileSync(path.join(process.cwd(), 'src/pages/admin/AdminAiUsagePage.jsx'), 'utf8');
     expect(page).not.toMatch(/api_?key|apiKey/i);
-    const nav = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/AdminLayout.jsx'), 'utf8');
+    const nav = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/adminNav.js'), 'utf8');
     expect(nav).toContain("to: '/admin/ai-usage'");
     expect(fs.readFileSync(path.join(process.cwd(), 'src/App.jsx'), 'utf8')).toContain('path="/admin/ai-usage"');
   });

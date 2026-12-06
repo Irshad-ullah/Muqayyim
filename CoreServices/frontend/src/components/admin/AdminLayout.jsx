@@ -1,64 +1,8 @@
 import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
-import {
-  BrainCircuit,
-  LayoutDashboard,
-  Users,
-  Activity,
-  Settings,
-  BookOpen,
-  Briefcase,
-  ChevronRight,
-  LogOut,
-  Shield,
-  Clock,
-  AlertTriangle,
-  Cpu,
-} from 'lucide-react';
-
-const navItems = [
-  {
-    label: 'Dashboard',
-    to: '/admin/dashboard',
-    icon: LayoutDashboard,
-  },
-  {
-    label: 'User Management',
-    to: '/admin/users',
-    icon: Users,
-  },
-  {
-    label: 'System Health',
-    to: '/admin/system',
-    icon: Activity,
-  },
-  {
-    label: 'Error Logs',
-    to: '/admin/logs',
-    icon: AlertTriangle,
-  },
-  {
-    label: 'Configuration',
-    to: '/admin/config',
-    icon: Settings,
-  },
-  {
-    label: 'AI Usage',
-    to: '/admin/ai-usage',
-    icon: Cpu,
-  },
-  {
-    label: 'Professions & Skills',
-    to: '/admin/professions',
-    icon: Briefcase,
-  },
-  {
-    label: 'Interviews',
-    to: '/admin/interviews',
-    icon: BookOpen,
-  },
-];
+import { BrainCircuit, ChevronRight, LogOut, Shield, Clock } from 'lucide-react';
+import { navItems } from './adminNav.js';
 
 export default function AdminLayout({ children, title }) {
   const { user, logout } = useAuth();
@@ -94,19 +38,7 @@ export default function AdminLayout({ children, title }) {
 
         {/* Navigation */}
         <nav className="flex-1 px-3 py-4 space-y-0.5">
-          {navItems.map(({ label, to, icon: Icon, soon }) =>
-            soon ? (
-              <div
-                key={label}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-500 cursor-not-allowed select-none"
-              >
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                <span className="text-sm flex-1">{label}</span>
-                <span className="text-[10px] bg-slate-800 text-slate-500 px-1.5 py-0.5 rounded font-medium">
-                  Soon
-                </span>
-              </div>
-            ) : (
+          {navItems.map(({ label, to, icon: Icon }) => (
               <NavLink
                 key={label}
                 to={to}

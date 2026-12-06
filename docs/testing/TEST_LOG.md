@@ -1810,3 +1810,28 @@ uncommitted) — **PASS**.
   - Test fixtures that set the removed quota variable now set the quota function instead.
 - **Manual checks:** not recorded.
 
+## Admin dashboard — live Module Status and Quick Actions (2026-12-05) (recorded)
+
+**Date:** 2026-12-05 · branch `feature/module10-admin-complete`, commit "fix(admin): live module status and quick
+actions" (on top of `177c515`) · test run `2026-12-05T222924-177c515` (all suites, with the change uncommitted) —
+**PASS**.
+
+- **What changed (frontend only):** Module Status lists the ten modules by their current names. Each module's status
+  comes from the existing health check (`GET /api/admin/system/health`): Active, Degraded (a service answering with
+  errors, or a feature service down: CV Generator AI Assist, learning-path generation) or Unavailable (a service the
+  module needs is down), with the reason on hover. The page no longer reads the hard-coded list from
+  `/api/admin/system/status`. "Job Board" was removed: the scope document's ten modules do not include it. Quick
+  Actions now come from one nav config (`components/admin/adminNav.js`) that the sidebar also uses, and the "Soon"
+  item and the sidebar's unused "Soon" branch are gone.
+- **Left as they are (backend; this change was limited to reading existing health data):** `GET /api/admin/system/status`
+  still returns its old hard-coded `modules` map (the UI no longer uses it); the dashboard summary still sends
+  `learningProgress` / `careerMatches` = `not_available` (not shown). The taxonomy preview's "not available" is real
+  (no background-check result yet).
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 439 (36 suites); Gateway 101 (13 suites); frontend 388 (74 node + 314 Vitest).
+  `npm run build` passed.
+- **New test files:** FE `pages/admin/moduleStatus.test.js` (node). Tests added to `AdminModule10.spec.jsx`; nav checks
+  in `AdminConfigPage.spec.jsx` and `AdminInterviewsPage.spec.jsx` now read `adminNav.js`.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.
+
