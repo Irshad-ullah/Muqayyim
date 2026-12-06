@@ -164,7 +164,7 @@ export const getSystemHealth = async (req, res) => {
 };
 
 // @route   GET /api/admin/system/status
-// @desc    Operational status of all known modules
+// @desc    Core process status (version, environment, uptime). Per-module status comes from /system/health.
 // @access  Admin
 export const getSystemStatus = async (req, res) => {
   return res.json({
@@ -174,17 +174,6 @@ export const getSystemStatus = async (req, res) => {
     environment: process.env.NODE_ENV || 'development',
     uptime: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
-    modules: {
-      userManagement: 'active',
-      cvParsing: 'active',
-      profileBuilder: 'active',
-      adminPanel: 'active',
-      careerMatching: 'not_available',
-      interviewPrep: 'not_available',
-      learningPath: 'not_available',
-      cvGeneration: 'not_available',
-      jobBoard: 'not_available',
-    },
   });
 };
 

@@ -10,7 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../services/adminService.js', () => ({
   adminService: {
-    getSummary: vi.fn(), getSystemStatus: vi.fn(), getLogSummary: vi.fn(), getSystemHealth: vi.fn(),
+    getSummary: vi.fn(), getLogSummary: vi.fn(), getSystemHealth: vi.fn(),
     getUserById: vi.fn(), getAiUsage: vi.fn(), getLogs: vi.fn(),
   },
 }));
@@ -74,7 +74,8 @@ describe('dashboard Module Status and Quick Actions (live, from the nav config)'
     expect(rows[3].textContent).toContain('Degraded');
     expect(rows[7].textContent).toContain('Active');
     expect(screen.queryByText(/Job Board/)).toBeNull();
-    expect(adminService.getSystemStatus).not.toHaveBeenCalled(); // the old hard-coded list is no longer read
+    // the old hard-coded module list (/system/status) is no longer read by the client
+    expect(fs.readFileSync(path.join(process.cwd(), 'src/services/adminService.js'), 'utf8')).not.toContain('/system/status');
   });
 
   test('health check failed → Unknown, the rest of the dashboard still loads', async () => {

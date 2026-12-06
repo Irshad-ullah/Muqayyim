@@ -20,7 +20,6 @@ export const adminService = {
   getMetrics: () => adminAPI.get('/dashboard/metrics').then((r) => r.data),
 
   // ── System ─────────────────────────────────────────────────────────────────
-  getSystemStatus: () => adminAPI.get('/system/status').then((r) => r.data),
   getSystemHealth: () => adminAPI.get('/system/health').then((r) => r.data),
   getLogs: (params) => adminAPI.get('/system/logs', { params }).then((r) => r.data),
 

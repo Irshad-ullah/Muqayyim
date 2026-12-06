@@ -282,6 +282,7 @@ Paths: Core = `CoreServices/tests/`, Interview = `InterviewService/tests/`, GW =
 | Admin Interviews page UI: overview tiles, average per career, unavailable state, filters and pages, read-only detail (answers, follow-ups, feedback, scores, Confidence breakdown), end / reset with confirm, nav "Interviews" and route | FE `pages/admin/AdminInterviewsPage.spec.jsx` (6) | component | pass |
 | Admin dashboard Module Status: the ten modules by their current names (no Job Board), Active / Degraded / Unavailable / Unknown from the health check (Core + database, AI Service, Interview Service; features such as CV Generator AI Assist and learning-path generation → Degraded), reason on hover | FE `pages/admin/moduleStatus.test.js` (5, node); `AdminModule10.spec.jsx` (`dashboard Module Status and Quick Actions`, 2) | unit + component | pass |
 | Admin dashboard Quick Actions: every admin page from the shared nav config (`components/admin/adminNav.js`, also used by the sidebar), no "Soon" | FE `AdminModule10.spec.jsx` (Quick Actions), `AdminConfigPage.spec.jsx`, `AdminInterviewsPage.spec.jsx` (nav checks) | component | pass |
+| Admin API has no stale module placeholders: `GET /api/admin/system/status` returns no hard-coded `modules` map; the dashboard summary has no `learningProgress` / `careerMatches`; the client no longer calls `/system/status` | Core `adminModule10.test.js` (`system status has no hard-coded module list`, summary test); FE `AdminModule10.spec.jsx` (Module Status) | integration + component | pass |
 
 ## LLM integration (12)
 

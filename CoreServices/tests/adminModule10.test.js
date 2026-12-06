@@ -83,6 +83,15 @@ beforeEach(() => {
 test('FR12.1: the summary has interviews conducted, generated CVs and quizzes taken / passed', async () => {
   const s = (await asAdmin(request(app).get('/api/admin/dashboard/summary'))).body.summary;
   expect(s).toMatchObject({ interviewsConducted: 6, interviewsTotal: 9, cvsGenerated: 1, quizzesTaken: 2, quizzesPassed: 1 });
+  expect(s).not.toHaveProperty('learningProgress'); // stale "not_available" placeholders removed
+  expect(s).not.toHaveProperty('careerMatches');
+});
+
+test('system status has no hard-coded module list (module status comes from health)', async () => {
+  const res = await asAdmin(request(app).get('/api/admin/system/status'));
+  expect(res.status).toBe(200);
+  expect(res.body).toMatchObject({ success: true, status: 'operational' });
+  expect(res.body).not.toHaveProperty('modules');
 });
 
 test('FR12.1: InterviewService down → its tiles are "unavailable" and the summary still loads', async () => {

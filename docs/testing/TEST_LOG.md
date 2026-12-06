@@ -1835,3 +1835,21 @@ actions" (on top of `177c515`) · test run `2026-12-05T222924-177c515` (all suit
 - **Problems found by testing:** none.
 - **Manual checks:** not recorded.
 
+## Admin API — stale module status fields removed (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/module10-admin-complete`, commit "chore(admin): remove stale module status
+fields" (on top of `341d600`) · test run `2026-12-06T095511-341d600` (all suites, with the change uncommitted) —
+**PASS**.
+
+- **What changed:** `GET /api/admin/system/status` no longer returns the hard-coded `modules` map (version,
+  environment, uptime and timestamp stay; per-module status comes from `/api/admin/system/health`). The dashboard
+  summary no longer sends `learningProgress` / `careerMatches` = `not_available`. Before removing them, frontend,
+  Gateway and tests were searched: nothing read them. The unused client call `adminService.getSystemStatus` and the
+  dashboard tile's `not_available` branch were removed too.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 440 (36 suites); Gateway 101 (13 suites); frontend 388 (74 node + 314 Vitest).
+- **New test files:** none. Core `adminModule10.test.js`: new test "system status has no hard-coded module list", and
+  the summary test checks the two fields are absent. FE `AdminModule10.spec.jsx`: checks the client no longer calls
+  `/system/status`.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.

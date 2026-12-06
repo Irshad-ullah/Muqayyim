@@ -51,10 +51,6 @@ export const getDashboardSummary = async (req, res) => {
         // Module 8 — mock interviews (InterviewService; 'unavailable' when it is down — the page still loads)
         interviewsConducted: available(metrics.interviews) ? metrics.interviews.completed : 'unavailable',
         interviewsTotal: available(metrics.interviews) ? metrics.interviews.total : 'unavailable',
-
-        // Future modules — graceful defaults (not hardcoded fake data)
-        learningProgress: 'not_available',
-        careerMatches: 'not_available',
       },
     });
   } catch (error) {
