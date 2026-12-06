@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { authService } from '../services/authService.js';
@@ -11,6 +11,8 @@ import PasswordChecklist from '../components/PasswordChecklist.jsx';
 import SkillEmbeddingsCard from '../components/embeddings/SkillEmbeddingsCard.jsx';
 import AiConsentCard from '../components/ai/AiConsentCard.jsx';
 import { validatePassword } from '../constants/passwordPolicy.js';
+import EmailChangePanel from '../components/auth/EmailChangePanel.jsx';
+import { emailCheckMessage, RESEND_COOLDOWN_SECONDS } from '../auth/verification.js';
 import {
   User,
   Mail,
@@ -51,6 +53,13 @@ export default function ProfilePage() {
   const [form, setForm] = useState({ name: user?.name || '', email: user?.email || '' });
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
+  // A new email waiting for its code (the current email stays until then).
+  const [pendingEmail, setPendingEmail] = useState(user?.pendingEmail || null);
+  const [pendingCooldown, setPendingCooldown] = useState(0);
+  // The stored user may load before the server's copy (which carries pendingEmail).
+  useEffect(() => {
+    if (user?.pendingEmail) setPendingEmail((p) => p || user.pendingEmail);
+  }, [user?.pendingEmail]);
 
   const initials = user?.name
     ?.split(' ')
@@ -74,13 +83,21 @@ export default function ProfilePage() {
     if (!validate()) return;
     setSaving(true);
     try {
-      const data = await authService.updateProfile(form.name.trim(), form.email);
-      updateUser(data.user);
-      toast.success('Profile updated successfully');
+      const data = await authService.updateProfile(form.name.trim(), form.email.trim().toLowerCase());
+      updateUser({ ...data.user, pendingEmail: data.pendingEmail || pendingEmail || undefined });
+      if (data.emailChangePending) {
+        setPendingEmail(data.pendingEmail);
+        setPendingCooldown(data.codeSent === false ? data.retryAfterSeconds || 0 : RESEND_COOLDOWN_SECONDS);
+        toast.success(`We sent a code to ${data.pendingEmail}`);
+      } else {
+        toast.success('Profile updated successfully');
+      }
       setEditing(false);
     } catch (err) {
       const msg = err?.response?.data?.message || 'Failed to update profile';
+      const emailMessage = emailCheckMessage(err?.response?.data);
       if (err?.response?.status === 409) setErrors({ email: msg });
+      else if (emailMessage) setErrors({ email: emailMessage });
       else {
         toast.error(msg);
         if (msg.toLowerCase().includes('email')) setErrors({ email: msg });
@@ -262,7 +279,7 @@ export default function ProfilePage() {
                   />
                   <InfoRow
                     icon={Mail}
-                    label="Email address"
+                    label={pendingEmail ? 'Email address (current)' : 'Email address'}
                     value={user?.email}
                   />
                   <InfoRow
@@ -276,6 +293,24 @@ export default function ProfilePage() {
                     value={cvStatusLabel(user?.cvStatus)}
                   />
                 </div>
+              )}
+
+              {pendingEmail && !editing && (
+                <EmailChangePanel
+                  key={pendingEmail}
+                  pendingEmail={pendingEmail}
+                  initialCooldown={pendingCooldown}
+                  onVerified={(updated) => {
+                    updateUser({ ...user, ...updated, pendingEmail: undefined });
+                    setForm((f) => ({ ...f, email: updated?.email || f.email }));
+                    setPendingEmail(null);
+                  }}
+                  onCancelled={(updated) => {
+                    updateUser({ ...user, ...(updated || {}), pendingEmail: undefined });
+                    setForm((f) => ({ ...f, email: updated?.email || user?.email || f.email }));
+                    setPendingEmail(null);
+                  }}
+                />
               )}
             </div>
 

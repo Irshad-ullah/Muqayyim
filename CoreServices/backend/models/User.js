@@ -69,6 +69,14 @@ const userSchema = new mongoose.Schema(
     },
     resetToken: String,
     resetTokenExpiry: Date,
+    // Email verification. No default on purpose: register sets false explicitly; accounts without the
+    // field (created before verification, or by test fixtures) count as verified until the migration
+    // (scripts/migrate_email_verified.js) marks them 'legacy'. Checks use `emailVerified === false`.
+    emailVerified: { type: Boolean },
+    emailVerifiedAt: { type: Date, default: undefined },
+    verifiedVia: { type: String, enum: ['code', 'legacy', 'admin', 'seed', 'reset'], default: undefined },
+    // A new address waiting for its code (profile email change); the current email stays until then.
+    pendingEmail: { type: String, lowercase: true, trim: true, default: undefined },
     createdAt: {
       type: Date,
       default: Date.now,

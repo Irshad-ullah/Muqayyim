@@ -6,6 +6,9 @@
 //   403 ACCOUNT_DEACTIVATED → "session ended" (fired once, even if several
 //   requests fail together) → AuthContext clears auth state, guards redirect
 //   to /login, and the server's message is shown.
+// - 403 EMAIL_NOT_VERIFIED on any call except login (an old token of an account
+//   that is no longer verified) → "session ended" with that code; AuthContext
+//   sends the user to /verify-email. Login's own 403 is handled by LoginPage.
 // - 503 AUTH_UNAVAILABLE, 502 UPSTREAM_UNAVAILABLE, 504 UPSTREAM_TIMEOUT →
 //   "service unavailable" notice; the user stays signed in.
 // - 429 RATE_LIMITED → notice with the server's message (no logout).
@@ -26,6 +29,7 @@ const DEFAULT_MESSAGES = {
   USER_NOT_FOUND: 'Your account no longer exists.',
   TOKEN_INVALID: 'Your session is invalid. Please log in again.',
   ACCOUNT_DEACTIVATED: 'Your account has been suspended. Contact support.',
+  EMAIL_NOT_VERIFIED: 'Please verify your email to continue.',
 };
 export const SERVICE_UNAVAILABLE_MESSAGE = 'Service temporarily unavailable, try again';
 export const RATE_LIMITED_MESSAGE = 'Too many requests. Please try again later.';
@@ -58,12 +62,16 @@ const notice = (code, message) => {
 
 export const PAGE_HANDLED_503 = new Set(['EMBEDDINGS_PENDING', 'MODEL_LOADING']);
 
+const isLoginRequest = (url) => /\/login(\?|$)/.test(String(url || ''));
+
 // Returns 'session-ended' | 'service-unavailable' | 'rate-limited' |
-// 'payload-too-large' | null.
-export const handleApiError = (status, body) => {
+// 'payload-too-large' | null. `request.url` tells login's own 403 apart.
+export const handleApiError = (status, body, request = {}) => {
   const code = body?.code;
   const endsSession =
-    (status === 401 && SESSION_ENDING_401.has(code)) || (status === 403 && code === 'ACCOUNT_DEACTIVATED');
+    (status === 401 && SESSION_ENDING_401.has(code)) ||
+    (status === 403 && code === 'ACCOUNT_DEACTIVATED') ||
+    (status === 403 && code === 'EMAIL_NOT_VERIFIED' && !isLoginRequest(request.url));
 
   if (endsSession) {
     if (!sessionEnded) {
@@ -104,7 +112,7 @@ export const installAuthInterceptor = (axiosInstance) =>
   axiosInstance.interceptors.response.use(
     (response) => response,
     (error) => {
-      handleApiError(error?.response?.status, error?.response?.data);
+      handleApiError(error?.response?.status, error?.response?.data, { url: error?.config?.url });
       return Promise.reject(error);
     },
   );
@@ -117,7 +125,7 @@ export const apiFetch = async (url, options) => {
       .clone()
       .json()
       .catch(() => ({}));
-    handleApiError(response.status, body);
+    handleApiError(response.status, body, { url });
   }
   return response;
 };

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import toast from 'react-hot-toast';
 import { isHandledGlobally } from '../services/apiErrors.js';
+import { verifyPath } from '../auth/verification.js';
 import {
   Mail,
   Lock,
@@ -50,6 +51,11 @@ export default function LoginPage() {
     } catch (err) {
       const status = err?.response?.status;
       const data = err?.response?.data || {};
+      if (status === 403 && data.code === 'EMAIL_NOT_VERIFIED') {
+        // Right password, email not verified yet: enter the code (or request a new one) first.
+        navigate(verifyPath(data.email || form.email.trim().toLowerCase()), { state: { reason: 'login' } });
+        return;
+      }
       if (status === 423) {
         // Temporary lockout: show the server's message with minutes remaining.
         const mins = data.retryAfterMinutes;

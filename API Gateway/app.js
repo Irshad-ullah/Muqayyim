@@ -115,6 +115,8 @@ export function createApp(config = loadConfig(), { errorReporter } = {}) {
   app.post('/api/auth/register', limiters.register);
   app.post('/api/auth/forgot-password', limiters.passwordReset);
   app.post('/api/auth/reset-password/:token', limiters.passwordReset);
+  app.post(['/api/auth/verify-email', '/api/auth/resend-code',
+    '/api/auth/email-change/verify', '/api/auth/email-change/resend'], limiters.verifyEmail);
   app.post(CV_UPLOAD_PATH, limiters.cvUpload);
   // Taxonomy publish and restore: 5 per 15 minutes (shared), per user id or IP.
   app.post('/api/admin/taxonomy/jobs/:id/publish', taxonomyPublishLimiter);

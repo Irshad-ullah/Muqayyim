@@ -99,11 +99,12 @@ const DISPOSABLE_DOMAINS = new Set([
 
 const checkFormat = (email) => {
   if (!email || typeof email !== "string") {
-    return { valid: false, reason: "Email is required" };
+    return { valid: false, code: "EMAIL_REQUIRED", reason: "Email is required" };
   }
   if (!FORMAT_REGEX.test(email)) {
     return {
       valid: false,
+      code: "EMAIL_FORMAT",
       reason:
         "Invalid email format. Please enter a valid email address (e.g. name@example.com)",
     };
@@ -118,6 +119,7 @@ const checkDisposable = (email) => {
   if (DISPOSABLE_DOMAINS.has(domain)) {
     return {
       valid: false,
+      code: "EMAIL_DISPOSABLE",
       reason:
         "Disposable or temporary email addresses are not allowed. Please use a real email address.",
     };
@@ -165,6 +167,7 @@ const checkMXRecord = async (email) => {
     if (["ENOTFOUND", "ENODATA", "ESERVFAIL"].includes(err.code)) {
       return {
         valid: false,
+        code: "EMAIL_DOMAIN",
         reason: `The domain "${domain}" does not exist or has no mail server configured`,
       };
     }
@@ -190,6 +193,7 @@ const checkMXRecord = async (email) => {
     if (!Array.isArray(aResult.addresses) || aResult.addresses.length === 0) {
       return {
         valid: false,
+        code: "EMAIL_DOMAIN",
         reason: `The domain "${domain}" has no mail server configured`,
       };
     }
@@ -308,6 +312,7 @@ const checkSMTPAddress = async (email) => {
       if ([550, 551, 553].includes(rcptTo.code)) {
         return {
           valid: false,
+          code: "EMAIL_REJECTED",
           reason: `The email address "${email}" was rejected by the mail server for ${mx.exchange}`,
         };
       }

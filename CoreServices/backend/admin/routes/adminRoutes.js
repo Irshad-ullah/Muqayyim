@@ -5,6 +5,7 @@ import { adminAuthMiddleware } from '../middleware/adminMiddleware.js';
 import { createAdminUser } from '../controllers/adminAuthController.js';
 import { getDashboardMetrics, getDashboardSummary } from '../controllers/adminDashboardController.js';
 import { listUsers, getUserById, updateUser, toggleUserStatus, updateUserRole, deleteUser, unlockUser,
+  resendVerification, verifyUserEmail,
   listPendingDeletions, retryPendingDeletions } from '../controllers/adminUserController.js';
 import { getSystemHealth, getSystemStatus, getAdminLogs } from '../controllers/adminSystemController.js';
 import { getAiUsage } from '../controllers/adminAiUsageController.js';
@@ -40,6 +41,8 @@ router.get('/users/:id', adminAuthMiddleware, getUserById);
 router.put('/users/:id', adminAuthMiddleware, updateUser);
 router.patch('/users/:id/status', adminAuthMiddleware, toggleUserStatus);
 router.post('/users/:id/unlock', adminAuthMiddleware, unlockUser);
+router.post('/users/:id/verification/resend', adminAuthMiddleware, resendVerification);
+router.post('/users/:id/verify', adminAuthMiddleware, verifyUserEmail);
 router.patch('/users/:id/role', adminAuthMiddleware, updateUserRole);
 router.delete('/users/:id', adminAuthMiddleware, deleteUser);
 

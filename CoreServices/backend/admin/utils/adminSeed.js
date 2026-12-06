@@ -43,6 +43,9 @@ export const seedAdmin = async () => {
       email: email.toLowerCase(),
       password,
       role: 'Admin',
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
+      verifiedVia: 'seed',
     });
 
     console.log(`[AdminSeed] Admin account created: ${email}`);

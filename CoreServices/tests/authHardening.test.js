@@ -14,10 +14,15 @@ const uniqueEmail = () => `user${Date.now()}_${counter++}@example.com`;
 const register = (body) => request(app).post('/api/auth/register').send(body);
 const login = (email, password) => request(app).post('/api/auth/login').send({ email, password });
 
+// Registers, marks the email verified (as entering the code would; the code flow itself is tested in
+// emailVerification.test.js), then logs in for a token.
 const createUser = async (email = uniqueEmail(), password = STRONG) => {
   const res = await register({ name: 'Test User', email, password, passwordConfirm: password });
   expect(res.status).toBe(201);
-  return { email, password, id: res.body.user.id, token: res.body.token };
+  await User.updateOne({ _id: res.body.user.id }, { $set: { emailVerified: true, verifiedVia: 'code' } });
+  const signedIn = await login(email, password);
+  expect(signedIn.status).toBe(200);
+  return { email, password, id: res.body.user.id, token: signedIn.body.token };
 };
 
 beforeAll(async () => {
@@ -35,10 +40,11 @@ describe('registration', () => {
     expect(res.body.errors).toEqual([{ field: 'password', message: 'Password must contain at least one number' }]);
   });
 
-  test('strong password → 201', async () => {
+  test('strong password → 201, waiting for the email code (no token yet)', async () => {
     const res = await register({ name: 'Al', email: uniqueEmail(), password: STRONG, passwordConfirm: STRONG });
     expect(res.status).toBe(201);
-    expect(res.body.token).toBeDefined();
+    expect(res.body.verificationRequired).toBe(true);
+    expect(res.body.token).toBeUndefined();
   });
 
   test('duplicate email → 409 "Email already in use"', async () => {
@@ -54,11 +60,11 @@ describe('registration', () => {
     expect(res.status).toBe(409);
   });
 
-  test('two simultaneous registrations → one 201, one 409 (unique index)', async () => {
+  test('two simultaneous registrations → one account (unique index); the second counts as a re-register', async () => {
     const email = uniqueEmail();
     const body = { name: 'Race', email, password: STRONG, passwordConfirm: STRONG };
     const statuses = (await Promise.all([register(body), register(body)])).map((r) => r.status).sort();
-    expect(statuses).toEqual([201, 409]);
+    expect(statuses).toEqual([201, 201]); // the account is still unverified, so the second is not a duplicate
     expect(await User.countDocuments({ email })).toBe(1);
   });
 

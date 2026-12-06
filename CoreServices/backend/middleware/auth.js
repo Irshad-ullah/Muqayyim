@@ -44,7 +44,7 @@ const authMiddleware = async (req, res, next) => {
   try {
     const userId = decoded.userId || decoded.id;
     const user = mongoose.Types.ObjectId.isValid(userId)
-      ? await User.findById(userId).select('role isActive passwordChangedAt').lean()
+      ? await User.findById(userId).select('role isActive passwordChangedAt emailVerified').lean()
       : null;
 
     if (!user) {
@@ -60,6 +60,16 @@ const authMiddleware = async (req, res, next) => {
         success: false,
         code: 'ACCOUNT_DEACTIVATED',
         message: 'Your account has been suspended. Contact support.',
+      });
+    }
+
+    // Only an explicit false blocks (accounts without the field count as verified). Also ends sessions
+    // from before verification was required, or after an admin changed the email.
+    if (user.emailVerified === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Please verify your email first.',
       });
     }
 

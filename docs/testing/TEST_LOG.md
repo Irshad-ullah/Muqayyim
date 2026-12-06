@@ -1896,3 +1896,71 @@ suites" (on top of `2498558`) · test run `2026-12-06T102617-2498558` (all suite
 - **New test files:** none.
 - **Problems found by testing:** none.
 - **Manual checks:** not recorded.
+
+## Email verification — Batch A, backend (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/email-verification`, commit "feat(auth): email verification backend" (on top
+of `ae5bcc7`) · test run `2026-12-06T111111-ae5bcc7` (all suites, with the change uncommitted) — **PASS**.
+
+- **What changed (Core + Gateway; frontend is Batch B):**
+  - User fields `emailVerified` (no schema default; register sets `false`), `emailVerifiedAt`, `verifiedVia`
+    (code / legacy / admin / seed / reset), `pendingEmail`. Login and the auth middleware block only
+    `emailVerified === false` (`403 EMAIL_NOT_VERIFIED`), so accounts without the field keep working.
+  - New `email_verifications` collection (per user and purpose): 6-digit code stored as HMAC-SHA256 keyed with the new
+    env variable `VERIFICATION_CODE_SECRET`; 10-minute expiry, 5 wrong tries void it, 60 s resend cooldown, 5 sends per
+    hour, TTL purge. Core refuses to start without the secret (or with fewer than 32 characters); no fallback; the
+    secret and codes are never logged.
+  - Routes: `POST /api/auth/verify-email` (returns a token), `/resend-code` (same reply whether or not the account
+    exists), `/email-change/verify`, `/email-change/resend`. Register returns 201 `verificationRequired` with no
+    token; re-registering an unverified email updates name and password and sends a fresh code; verified and legacy
+    accounts keep the 409. A password reset via the email link verifies the email (`verifiedVia` 'reset'). A profile
+    email change waits in `pendingEmail` until its code is entered; the new address is checked again for duplicates.
+  - Mail: existing nodemailer `emailService` and `EMAIL_*` variables; subject "Your Muqayyim verification code",
+    plain text plus simple HTML.
+  - Admin: `POST /api/admin/users/:id/verification/resend` (AdminLog RESEND_VERIFICATION) and `/verify` (MANUAL_VERIFY);
+    the admin email edit and create-admin now run `validateEmail`; an admin email edit makes the user unverified and
+    sends a code (an admin cannot change their own email there); seed and create-admin accounts are verified
+    ('seed' / 'admin'); user list filter `verified`.
+  - Migration `scripts/migrate_email_verified.js` (`--dry-run`): accounts without the field → verified, 'legacy';
+    idempotent, counts only, deletes nothing.
+  - Gateway: per-IP limiter `verifyEmail` (20 per 15 min; `RATE_LIMIT_VERIFY_MAX`, `RATE_LIMIT_VERIFY_WINDOW_MINUTES`)
+    on the four verification routes.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 464 (37 suites); Gateway 102 (13 suites); frontend 393 (74 node + 319 Vitest).
+- **New test files:** Core `tests/emailVerification.test.js` (24). Changed: `authHardening.test.js` (its `createUser`
+  helper marks the account verified and logs in for the token; register now returns no token; a parallel second
+  registration of an unverified email is a re-register, 201); Gateway `rateLimit.test.js` (+1); `tests/helpers.js`
+  sets a test-only `VERIFICATION_CODE_SECRET`.
+- **Problems found by testing:** without the secret, register created the account before failing → the secret is now
+  checked first (test asserts no account is created).
+- **Manual checks:** migration `--dry-run` on the development database (`core_db`): 11 users in total, 11 without the
+  field (would become 'legacy'), 0 verified, 0 waiting, 0 deleted; nothing changed. The real migration was not run.
+  Sending a real email: not recorded.
+
+## Email verification — Batch B, frontend and admin UI (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/email-verification`, commit "feat(auth): email verification UI" (on top of
+`93d2a21`) · test run `2026-12-06T115558-93d2a21` (all suites, with the change uncommitted) — **PASS**.
+
+- **What changed (frontend):** new `/verify-email?email=…` page (one 6-digit field, paste works; Verify stores the
+  token like login and opens the normal first page; Resend with a visible 60 s countdown and the 5-per-hour note;
+  one message for a wrong, expired or used-up code, because the API does not say which or how many tries are left).
+  Sign-up goes there on 201 `verificationRequired` (no token stored). Login's 403 `EMAIL_NOT_VERIFIED` opens it with
+  the email filled in; the same code from any other call (an old token) signs out and opens it (`apiErrors.js` tells
+  the two apart by the request URL). Email check errors (no mail server, disposable, format) show under the email
+  field on sign-up and profile. Profile email change: "We sent a code to <new email>", code field, resend, cancel;
+  the old email stays shown as current until verified. Admin Users: Verified / Unverified badge (tooltip: how it was
+  verified, e.g. Legacy), verification filter, Resend code / Mark verified with a confirm for unverified users only.
+- **Small backend additions:** `DELETE /api/auth/email-change` (cancel; open codes voided) — the Batch A API had no
+  cancel; email check 400s now carry `field: 'email'` and a `code` (EMAIL_DOMAIN, EMAIL_DISPOSABLE, EMAIL_FORMAT,
+  EMAIL_REJECTED, EMAIL_REQUIRED) on register, profile, create-admin and the admin email edit.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 467 (38 suites); Gateway 102 (13 suites); frontend 422 (79 node + 343 Vitest).
+  `npm run build` passed.
+- **New test files:** FE `pages/VerifyEmailPage.spec.jsx` (6), `pages/AuthVerificationRedirects.spec.jsx` (4),
+  `context/AuthContext.spec.jsx` (3), `pages/ProfileEmailChange.spec.jsx` (6),
+  `pages/admin/AdminUsersVerification.spec.jsx` (5), `auth/verification.test.js` (4, node); Core
+  `tests/emailCheckErrors.test.js` (2). Added: `services/apiErrors.test.js` (+1), Core `emailVerification.test.js`
+  (+1, cancel).
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded (no browser walkthrough and no real email sent).

@@ -78,6 +78,15 @@ test('TOKEN_EXPIRED, USER_NOT_FOUND and TOKEN_INVALID also end the session', () 
   assert.equal(sessionEvents.length, 3);
 });
 
+test('EMAIL_NOT_VERIFIED (403) from an old token ends the session once; from login it does not', () => {
+  assert.equal(handleApiError(403, { code: 'EMAIL_NOT_VERIFIED' }, { url: '/login' }), null);
+  assert.equal(handleApiError(403, { code: 'EMAIL_NOT_VERIFIED' }, { url: 'http://localhost:3000/api/auth/login' }), null);
+  assert.equal(sessionEvents.length, 0);
+  assert.equal(handleApiError(403, { code: 'EMAIL_NOT_VERIFIED', message: 'Please verify your email first.' }, { url: '/profile' }), SESSION_ENDED);
+  handleApiError(403, { code: 'EMAIL_NOT_VERIFIED' }, { url: '/cv-status' });
+  assert.deepEqual(sessionEvents, [{ code: 'EMAIL_NOT_VERIFIED', message: 'Please verify your email first.' }]);
+});
+
 test("login's plain 401 (no code) does not fire session-ended", () => {
   assert.equal(handleApiError(401, { success: false, message: 'Invalid email or password' }), null);
   assert.equal(sessionEvents.length, 0);

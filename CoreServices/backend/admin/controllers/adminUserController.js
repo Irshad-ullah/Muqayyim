@@ -4,6 +4,8 @@ import { auditLog } from '../utils/auditLog.js';
 import { markAdminEmailsStale } from '../../services/alertService.js';
 import { normalizeEmail, isDuplicateKeyError, emailInUse } from '../../utils/apiErrors.js';
 import { handleServerError } from '../../utils/serverError.js';
+import { validateEmail } from '../../utils/emailValidator.js';
+import { PURPOSES, issueCode, voidCodes } from '../../services/emailVerification.js';
 import PendingUserDeletion from '../../models/PendingUserDeletion.js';
 import { deleteUserEverywhere, maskEmail, retryPendingUserDeletions } from '../../services/userDeletion.js';
 
@@ -35,6 +37,7 @@ export const listUsers = async (req, res) => {
       limit = 20,
       role,
       status,
+      verified,
       search,
       sortBy = 'createdAt',
       sortOrder = 'desc',
@@ -44,6 +47,9 @@ export const listUsers = async (req, res) => {
     if (role) filter.role = role;
     if (status === 'active') filter.isActive = { $ne: false };
     if (status === 'inactive') filter.isActive = false;
+    // Accounts without the field (before the migration) count as verified.
+    if (verified === 'false') filter.emailVerified = false;
+    if (verified === 'true') filter.emailVerified = { $ne: false };
     if (search) {
       filter.$or = [
         { name: { $regex: search, $options: 'i' } },
@@ -107,22 +113,51 @@ export const updateUser = async (req, res) => {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    if (email && email !== user.email) {
+    const changingEmail = Boolean(email && email !== user.email);
+    if (changingEmail) {
+      // An admin changing their own email here would lock themselves out until they verify it.
+      if (String(user._id) === String(req.user.userId)) {
+        return res.status(400).json({
+          success: false,
+          code: 'SELF_EMAIL_CHANGE',
+          message: 'Change your own email from your profile, where the new address is confirmed with a code.',
+        });
+      }
+      const emailCheck = await validateEmail(email);
+      if (!emailCheck.valid) {
+        return res.status(400).json({ success: false, field: 'email', code: emailCheck.code || 'EMAIL_INVALID', message: emailCheck.reason });
+      }
       const taken = await User.exists({ email, _id: { $ne: user._id } });
       if (taken) return emailInUse(res);
     }
 
     if (name) user.name = name;
-    if (email) user.email = email;
+    if (changingEmail) {
+      // The new address has to be verified by the user: unverified until they enter the code.
+      user.email = email;
+      user.pendingEmail = undefined;
+      user.emailVerified = false;
+      user.emailVerifiedAt = undefined;
+      user.verifiedVia = undefined;
+    }
 
     await user.save();
-    await auditLog(req.user.userId, 'UPDATE_USER', 'User', user._id, { name, email }, req);
+    let codeSent;
+    if (changingEmail) {
+      await voidCodes(user._id);
+      codeSent = (await issueCode(user._id, PURPOSES.SIGNUP, user.email)).sent;
+    }
+    await auditLog(req.user.userId, 'UPDATE_USER', 'User', user._id,
+      { name, email, ...(changingEmail ? { emailVerificationReset: true, codeSent } : {}) }, req);
     markAdminEmailsStale();
 
     return res.json({
       success: true,
-      message: 'User updated',
-      data: { id: user._id, name: user.name, email: user.email, role: user.role },
+      message: changingEmail ? 'User updated. The new email must be verified with the code sent to it.' : 'User updated',
+      data: {
+        id: user._id, name: user.name, email: user.email, role: user.role,
+        emailVerified: user.emailVerified !== false, ...(changingEmail ? { codeSent } : {}),
+      },
     });
   } catch (error) {
     if (isDuplicateKeyError(error)) return emailInUse(res);
@@ -154,6 +189,62 @@ export const unlockUser = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
     return handleServerError(res, req, error, { module: 'admin', message: 'Failed to unlock user' });
+  }
+};
+
+// @route   POST /api/admin/users/:id/verification/resend
+// @desc    Send an unverified user a new signup code (same cooldown and hourly cap as the user's own resend)
+// @access  Admin
+export const resendVerification = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.emailVerified !== false) {
+      return res.status(400).json({ success: false, code: 'ALREADY_VERIFIED', message: 'This email is already verified' });
+    }
+
+    const result = await issueCode(user._id, PURPOSES.SIGNUP, user.email);
+    await auditLog(req.user.userId, 'RESEND_VERIFICATION', 'User', user._id,
+      { sent: result.sent, ...(result.reason ? { reason: result.reason } : {}) }, req, result.sent ? 'success' : 'failure');
+
+    if (!result.sent && result.retryAfterSeconds) {
+      return res.status(429).json({
+        success: false,
+        code: 'RESEND_TOO_SOON',
+        message: `A code was sent recently. Try again in ${result.retryAfterSeconds} s.`,
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+    }
+    if (!result.sent) return res.status(502).json({ success: false, code: 'EMAIL_SEND_FAILED', message: 'The code could not be sent' });
+    return res.json({ success: true, message: 'Verification code sent', data: { userId: user._id } });
+  } catch (error) {
+    if (error.name === 'CastError') return res.status(404).json({ success: false, message: 'User not found' });
+    return handleServerError(res, req, error, { module: 'admin', message: 'Failed to resend the verification code' });
+  }
+};
+
+// @route   POST /api/admin/users/:id/verify
+// @desc    Mark a user's email as verified by hand (verifiedVia 'admin'); open codes are voided
+// @access  Admin
+export const verifyUserEmail = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.emailVerified !== false) {
+      return res.status(400).json({ success: false, code: 'ALREADY_VERIFIED', message: 'This email is already verified' });
+    }
+
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { emailVerified: true, emailVerifiedAt: new Date(), verifiedVia: 'admin' } },
+    );
+    await voidCodes(user._id, PURPOSES.SIGNUP);
+    await auditLog(req.user.userId, 'MANUAL_VERIFY', 'User', user._id, {}, req);
+
+    return res.json({ success: true, message: 'Email marked as verified', data: { userId: user._id, emailVerified: true, verifiedVia: 'admin' } });
+  } catch (error) {
+    if (error.name === 'CastError') return res.status(404).json({ success: false, message: 'User not found' });
+    return handleServerError(res, req, error, { module: 'admin', message: 'Failed to verify the email' });
   }
 };
 
