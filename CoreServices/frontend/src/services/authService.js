@@ -34,6 +34,7 @@ if (typeof document !== 'undefined') {
 }
 
 export const authService = {
+  // 201 { verificationRequired: true } carries no token: the account waits for the email code.
   register: async (name, email, password, passwordConfirm) => {
     const { data } = await authAPI.post('/register', { name, email, password, passwordConfirm });
     if (data.token) {
@@ -51,6 +52,38 @@ export const authService = {
       localStorage.setItem('user', JSON.stringify(data.user));
       resetAuthErrorState();
     }
+    return data;
+  },
+
+  // Email verification. A correct signup code returns a token, stored like login.
+  verifyEmail: async (email, code) => {
+    const { data } = await authAPI.post('/verify-email', { email, code });
+    if (data.token) {
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      resetAuthErrorState();
+    }
+    return data;
+  },
+
+  resendCode: async (email) => {
+    const { data } = await authAPI.post('/resend-code', { email });
+    return data;
+  },
+
+  verifyEmailChange: async (code) => {
+    const { data } = await authAPI.post('/email-change/verify', { code });
+    if (data.user) localStorage.setItem('user', JSON.stringify(data.user));
+    return data;
+  },
+
+  resendEmailChange: async () => {
+    const { data } = await authAPI.post('/email-change/resend');
+    return data;
+  },
+
+  cancelEmailChange: async () => {
+    const { data } = await authAPI.delete('/email-change');
     return data;
   },
 

@@ -1936,3 +1936,31 @@ of `ae5bcc7`) · test run `2026-12-06T111111-ae5bcc7` (all suites, with the chan
 - **Manual checks:** migration `--dry-run` on the development database (`core_db`): 11 users in total, 11 without the
   field (would become 'legacy'), 0 verified, 0 waiting, 0 deleted; nothing changed. The real migration was not run.
   Sending a real email: not recorded.
+
+## Email verification — Batch B, frontend and admin UI (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/email-verification`, commit "feat(auth): email verification UI" (on top of
+`93d2a21`) · test run `2026-12-06T115558-93d2a21` (all suites, with the change uncommitted) — **PASS**.
+
+- **What changed (frontend):** new `/verify-email?email=…` page (one 6-digit field, paste works; Verify stores the
+  token like login and opens the normal first page; Resend with a visible 60 s countdown and the 5-per-hour note;
+  one message for a wrong, expired or used-up code, because the API does not say which or how many tries are left).
+  Sign-up goes there on 201 `verificationRequired` (no token stored). Login's 403 `EMAIL_NOT_VERIFIED` opens it with
+  the email filled in; the same code from any other call (an old token) signs out and opens it (`apiErrors.js` tells
+  the two apart by the request URL). Email check errors (no mail server, disposable, format) show under the email
+  field on sign-up and profile. Profile email change: "We sent a code to <new email>", code field, resend, cancel;
+  the old email stays shown as current until verified. Admin Users: Verified / Unverified badge (tooltip: how it was
+  verified, e.g. Legacy), verification filter, Resend code / Mark verified with a confirm for unverified users only.
+- **Small backend additions:** `DELETE /api/auth/email-change` (cancel; open codes voided) — the Batch A API had no
+  cancel; email check 400s now carry `field: 'email'` and a `code` (EMAIL_DOMAIN, EMAIL_DISPOSABLE, EMAIL_FORMAT,
+  EMAIL_REJECTED, EMAIL_REQUIRED) on register, profile, create-admin and the admin email edit.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 467 (38 suites); Gateway 102 (13 suites); frontend 422 (79 node + 343 Vitest).
+  `npm run build` passed.
+- **New test files:** FE `pages/VerifyEmailPage.spec.jsx` (6), `pages/AuthVerificationRedirects.spec.jsx` (4),
+  `context/AuthContext.spec.jsx` (3), `pages/ProfileEmailChange.spec.jsx` (6),
+  `pages/admin/AdminUsersVerification.spec.jsx` (5), `auth/verification.test.js` (4, node); Core
+  `tests/emailCheckErrors.test.js` (2). Added: `services/apiErrors.test.js` (+1), Core `emailVerification.test.js`
+  (+1, cancel).
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded (no browser walkthrough and no real email sent).

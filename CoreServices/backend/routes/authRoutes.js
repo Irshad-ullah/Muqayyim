@@ -12,6 +12,7 @@ import {
   resendCode,
   verifyEmailChange,
   resendEmailChange,
+  cancelEmailChange,
 } from '../controllers/authController.js';
 import authMiddleware from '../middleware/auth.js';
 
@@ -31,6 +32,7 @@ router.put('/profile', authMiddleware, updateProfile);
 router.put('/password', authMiddleware, changePassword);
 router.post('/email-change/verify', authMiddleware, verifyEmailChange);
 router.post('/email-change/resend', authMiddleware, resendEmailChange);
+router.delete('/email-change', authMiddleware, cancelEmailChange);
 
 // CV status is read-only here; it is written only by AIServices via /internal routes.
 router.get('/cv-status', authMiddleware, getCVStatus);

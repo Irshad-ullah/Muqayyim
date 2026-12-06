@@ -1,11 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
+import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/authService.js';
 import { authEvents, SESSION_ENDED, SERVICE_UNAVAILABLE, NOTICE } from '../services/apiErrors.js';
+import { verifyPath } from '../auth/verification.js';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const navigate = useNavigate();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   // True once the stored session has been re-checked with the server, so
@@ -35,6 +38,15 @@ export function AuthProvider({ children }) {
   // Central auth-error events (see services/apiErrors.js).
   useEffect(() => {
     const onSessionEnded = (e) => {
+      // An old token of an account that is no longer verified: sign out and open the verify page.
+      if (e.detail?.code === 'EMAIL_NOT_VERIFIED') {
+        const email = authService.getStoredUser()?.email || '';
+        authService.logout();
+        setUser(null);
+        toast.error(e.detail?.message || 'Please verify your email to continue.', { id: 'session-ended', duration: 6000 });
+        navigate(verifyPath(email), { replace: true, state: { reason: 'session' } });
+        return;
+      }
       authService.logout();
       setUser(null); // route guards redirect to /login
       toast.error(e.detail?.message || 'Your session has ended. Please log in again.', {
@@ -57,7 +69,7 @@ export function AuthProvider({ children }) {
       authEvents.removeEventListener(SERVICE_UNAVAILABLE, onUnavailable);
       authEvents.removeEventListener(NOTICE, onNotice);
     };
-  }, []);
+  }, [navigate]);
 
   const login = useCallback(async (email, password) => {
     const data = await authService.login(email, password);
@@ -66,8 +78,19 @@ export function AuthProvider({ children }) {
     return data;
   }, []);
 
+  // New accounts get no token until the email code is entered ({ verificationRequired: true }).
   const register = useCallback(async (name, email, password, passwordConfirm) => {
     const data = await authService.register(name, email, password, passwordConfirm);
+    if (data.token) {
+      setUser(data.user);
+      setSessionVerified(true);
+    }
+    return data;
+  }, []);
+
+  // A correct signup code signs the user in, like login.
+  const verifyEmail = useCallback(async (email, code) => {
+    const data = await authService.verifyEmail(email, code);
     setUser(data.user);
     setSessionVerified(true);
     return data;
@@ -103,6 +126,7 @@ export function AuthProvider({ children }) {
     sessionVerified,
     login,
     register,
+    verifyEmail,
     logout,
     refreshProfile,
     updateUser,

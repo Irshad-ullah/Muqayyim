@@ -9,6 +9,7 @@ import LoginPage from './pages/LoginPage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
+import VerifyEmailPage from './pages/VerifyEmailPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
 import CVParsingPage from './pages/CVParsingPage.jsx';
@@ -51,6 +52,10 @@ export default function App() {
       <Route
         path="/register"
         element={isAuthenticated ? <Navigate to={homeRoute} replace /> : <RegisterPage />}
+      />
+      <Route
+        path="/verify-email"
+        element={isAuthenticated ? <Navigate to={homeRoute} replace /> : <VerifyEmailPage />}
       />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />

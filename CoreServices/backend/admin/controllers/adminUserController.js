@@ -124,7 +124,9 @@ export const updateUser = async (req, res) => {
         });
       }
       const emailCheck = await validateEmail(email);
-      if (!emailCheck.valid) return res.status(400).json({ success: false, message: emailCheck.reason });
+      if (!emailCheck.valid) {
+        return res.status(400).json({ success: false, field: 'email', code: emailCheck.code || 'EMAIL_INVALID', message: emailCheck.reason });
+      }
       const taken = await User.exists({ email, _id: { $ne: user._id } });
       if (taken) return emailInUse(res);
     }

@@ -306,6 +306,21 @@ describe('email change', () => {
     expect(after.pendingEmail).toBeUndefined();
   });
 
+  test('cancel: the pending email is dropped, the current email stays and the code stops working', async () => {
+    const user = await makeVerified();
+    const token = sign(user);
+    const next = uniqueEmail();
+    await change(token, next);
+    const code = lastCode(next);
+
+    const res = await request(app).delete('/api/auth/email-change').set(auth(token));
+    expect(res.status).toBe(200);
+    expect(res.body.user.email).toBe(user.email);
+    expect((await User.findById(user._id).lean()).pendingEmail).toBeUndefined();
+    expect((await confirm(token, code)).body.code).toBe('NO_PENDING_EMAIL');
+    expect((await record(user, 'email_change')).voided).toBe(true);
+  });
+
   test('resend for a pending change: cooldown → 429 with retryAfterSeconds; nothing pending → 400', async () => {
     const user = await makeVerified();
     const token = sign(user);

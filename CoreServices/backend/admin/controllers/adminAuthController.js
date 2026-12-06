@@ -54,7 +54,7 @@ export const createAdminUser = async (req, res) => {
     // Same checks as sign-up: format, disposable domain, DNS MX record.
     const emailCheck = await validateEmail(email);
     if (!emailCheck.valid) {
-      return res.status(400).json({ success: false, message: emailCheck.reason });
+      return res.status(400).json({ success: false, field: 'email', code: emailCheck.code || 'EMAIL_INVALID', message: emailCheck.reason });
     }
 
     // Created by an admin, who vouches for the address: verified, via 'admin'.

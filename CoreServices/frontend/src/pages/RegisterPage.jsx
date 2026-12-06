@@ -16,11 +16,15 @@ import {
 import PasswordChecklist from '../components/PasswordChecklist.jsx';
 import { isHandledGlobally } from '../services/apiErrors.js';
 import { validatePassword } from '../constants/passwordPolicy.js';
+import { emailCheckMessage, verifyPath, RESEND_COOLDOWN_SECONDS } from '../auth/verification.js';
 
 // Maps an API error to inline field errors (400 field errors, 409 email).
 const serverFieldErrors = (err) => {
   const data = err?.response?.data || {};
   if (err?.response?.status === 409) return { email: data.message || 'Email already in use' };
+  // Email checks (format, disposable domain, no mail server) → a clear message under the email field.
+  const emailMessage = emailCheckMessage(data);
+  if (emailMessage) return { email: emailMessage };
   if (Array.isArray(data.errors) && data.errors.length) {
     return data.errors.reduce((acc, e) => ({ ...acc, [e.field]: acc[e.field] || e.message }), {});
   }
@@ -71,7 +75,16 @@ export default function RegisterPage() {
     if (!validate()) return;
     setLoading(true);
     try {
-      await register(form.name.trim(), form.email.trim().toLowerCase(), form.password, form.passwordConfirm);
+      const email = form.email.trim().toLowerCase();
+      const data = await register(form.name.trim(), email, form.password, form.passwordConfirm);
+      if (data.verificationRequired) {
+        // No token yet: the account waits for the 6-digit code sent to the email.
+        toast.success(data.codeSent === false ? 'Account saved. Request a new code to verify your email.' : 'Account created! Check your email for the code.');
+        navigate(verifyPath(data.email || email), {
+          state: { cooldown: data.codeSent === false ? data.retryAfterSeconds || 0 : RESEND_COOLDOWN_SECONDS },
+        });
+        return;
+      }
       toast.success('Account created! Welcome to MUQAYYIM.');
       navigate('/dashboard');
     } catch (err) {

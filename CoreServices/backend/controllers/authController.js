@@ -12,7 +12,7 @@ import { logSecurityEvent } from '../utils/securityLog.js';
 import { normalizeEmail, isDuplicateKeyError, emailInUse } from '../utils/apiErrors.js';
 import { passwordChangedTimestamp } from '../utils/passwordChangedAt.js';
 import { handleServerError } from '../utils/serverError.js';
-import { PURPOSES, issueCode, checkCode, isCodeFormat } from '../services/emailVerification.js';
+import { PURPOSES, issueCode, checkCode, isCodeFormat, voidCodes } from '../services/emailVerification.js';
 import { verificationSecret } from '../config/verification.js';
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
@@ -38,6 +38,14 @@ const generateToken = (userId, role) => {
     expiresIn: process.env.JWT_EXPIRE || '7d',
   });
 };
+
+// Email checks (format, disposable domain, MX): an error on the email field with the check's code.
+const emailRejected = (res, check) => res.status(400).json({
+  success: false,
+  field: 'email',
+  code: check.code || 'EMAIL_INVALID',
+  message: check.reason,
+});
 
 const publicUser = (user) => ({
   id: user._id,
@@ -120,12 +128,7 @@ export const register = async (req, res) => {
 
     // Email validation: format → disposable domain → DNS MX record
     const emailCheck = await validateEmail(email);
-    if (!emailCheck.valid) {
-      return res.status(400).json({
-        success: false,
-        message: emailCheck.reason,
-      });
-    }
+    if (!emailCheck.valid) return emailRejected(res, emailCheck);
 
     verificationSecret(); // no secret → fail before any account is created or changed
 
@@ -392,12 +395,7 @@ export const updateProfile = async (req, res) => {
     // Check if new email is valid and not already in use
     if (email && email !== user.email) {
       const emailCheck = await validateEmail(email);
-      if (!emailCheck.valid) {
-        return res.status(400).json({
-          success: false,
-          message: emailCheck.reason,
-        });
-      }
+      if (!emailCheck.valid) return emailRejected(res, emailCheck);
       const existingUser = await User.findOne({ email, _id: { $ne: user._id } });
       if (existingUser) return emailInUse(res);
     }
@@ -664,6 +662,25 @@ export const verifyEmailChange = async (req, res) => {
   } catch (error) {
     if (isDuplicateKeyError(error)) return emailInUse(res);
     return handleServerError(res, req, error, { module: 'auth', message: 'Failed to change email' });
+  }
+};
+
+// @route   DELETE /api/auth/email-change
+// @desc    Cancel a pending email change (the current email stays; open codes are voided)
+// @access  Private
+export const cancelEmailChange = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.userId);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    const hadPending = Boolean(user.pendingEmail);
+    if (hadPending) {
+      user.pendingEmail = undefined;
+      await user.save();
+    }
+    await voidCodes(user._id, PURPOSES.EMAIL_CHANGE);
+    return res.status(200).json({ success: true, message: hadPending ? 'Email change cancelled' : 'No email change was pending', user: publicUser(user) });
+  } catch (error) {
+    return handleServerError(res, req, error, { module: 'auth', message: 'Failed to cancel the email change' });
   }
 };
 
