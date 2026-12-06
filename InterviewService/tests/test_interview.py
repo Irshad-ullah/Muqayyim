@@ -287,12 +287,12 @@ async def test_old_sessions_with_a_stored_difficulty_still_load_and_continue(env
 
 async def test_an_invalid_plan_gets_one_retry_then_503_not_counted(env):
     env.provider.push(lambda r: plan_answer(r, drop_slot=True), smart)
-    res = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert res.status_code == 201
     assert "exactly the categories in ORDER" in env.provider.requests[1].prompt
     await env.call("POST", f"/api/interview/sessions/{res.json()['data']['id']}/abandon")
     env.provider.push(lambda r: plan_answer(r, drop_slot=True), lambda r: plan_answer(r, drop_slot=True))
-    bad = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    bad = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert (bad.status_code, bad.json()["code"]) == (503, "INTERVIEW_GENERATION_FAILED")
     assert await env.db.interview_sessions.count_documents({}) == 1  # not created → not counted
 
@@ -302,7 +302,7 @@ async def test_the_avoid_list_holds_earlier_questions_of_the_role(env):
     await env.call("POST", f"/api/interview/sessions/{first['id']}/abandon")
     old = first["questions"][0]["text"]
     env.provider.push(lambda r: plan_answer(r, repeat=old), smart)
-    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": "hard", "mode": "text"})
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "mode": "text"})
     assert res.status_code == 201
     req = env.provider.requests[-2]
     assert old in data_section(req.prompt, "avoid") and "repeated a question" in env.provider.requests[-1].prompt
@@ -324,9 +324,9 @@ async def test_roles_lists_the_selected_careers_from_core(env, monkeypatch):
 
 
 async def test_a_career_that_is_not_selected_is_refused_before_any_ai_call(env):
-    res = await env.call("POST", "/api/interview/sessions", body={"roleId": NOT_SELECTED, "difficulty": "easy", "mode": "text"})
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": NOT_SELECTED, "mode": "text"})
     assert (res.status_code, res.json()["code"]) == (403, "ROLE_NOT_SELECTED")
-    bad = await env.call("POST", "/api/interview/sessions", body={"roleId": "Web Development", "difficulty": "easy", "mode": "text"})
+    bad = await env.call("POST", "/api/interview/sessions", body={"roleId": "Web Development", "mode": "text"})
     assert bad.status_code == 422  # not a profession id
     assert env.provider.requests == [] and await env.db.interview_sessions.count_documents({}) == 0
 
@@ -347,7 +347,7 @@ async def test_questions_are_for_the_role_and_avoid_is_per_role(env):
 async def test_with_limits_off_there_is_no_daily_limit_and_no_user_quota(env, monkeypatch):
     monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", False)
     first = await new_interview(env)
-    busy = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    busy = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert (busy.status_code, busy.json()["code"]) == (409, "INTERVIEW_IN_PROGRESS")  # one in progress: always
     await env.call("POST", f"/api/interview/sessions/{first['id']}/abandon")
     for _ in range(4):  # more than MAX_INTERVIEWS_PER_DAY
@@ -364,7 +364,7 @@ async def test_with_limits_on_the_daily_limit_and_user_quota_apply(env, monkeypa
     for _ in range(3):
         s = await new_interview(env, role=CLOUD)
         await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
-    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert (limited.status_code, limited.json()["code"]) == (429, "INTERVIEW_DAILY_LIMIT")
     ids = [str(d["_id"]) async for d in env.db.llm_limits.find({}, {"_id": 1})]
     assert any(i.startswith("user:") for i in ids)
@@ -940,7 +940,7 @@ async def test_failed_generation_is_not_counted(env):
     env.provider.push(ProviderError(503, retryable=False), ProviderError(503, retryable=False))
     for _ in range(4):
         env.provider.push(ProviderError(503, retryable=False))
-        res = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+        res = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
         assert res.status_code == 503
     env.provider.script.clear()
     assert (await new_interview(env))["status"] == "in_progress"
@@ -953,7 +953,7 @@ async def test_lazy_expiry_and_old_format_sessions_are_discarded(env):
     late = await start(env, data["id"], 0)
     assert (late.status_code, late.json()["code"]) == (409, "INTERVIEW_EXPIRED")
     old = await env.db.interview_sessions.insert_one({
-        "userId": USER, "roleTitle": "Old", "difficulty": "easy", "mode": "text", "status": "in_progress", "createdAt": env.now(),
+        "userId": USER, "roleTitle": "Old", "mode": "text", "status": "in_progress", "createdAt": env.now(),
         "questions": [{"idx": 0, "text": "Old question text here?", "category": "technical", "timeLimitSec": 120,
                        "expectedPoints": ["a", "b", "c"], "startedAt": None}], "answers": []})
     view = (await env.call("GET", f"/api/interview/sessions/{old.inserted_id}")).json()["data"]
@@ -1321,7 +1321,7 @@ async def test_interviews_per_day_comes_from_the_settings(env, monkeypatch):
     assert (await env.call("GET", "/api/interview/roles")).json()["data"]["maxPerDay"] == 1
     s = await new_interview(env, role=CLOUD)
     await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
-    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert (limited.status_code, limited.json()["code"]) == (429, "INTERVIEW_DAILY_LIMIT")
     assert "today's 1 mock interviews" in limited.json()["message"]
 
@@ -1329,7 +1329,7 @@ async def test_interviews_per_day_comes_from_the_settings(env, monkeypatch):
 async def test_voice_mode_off_offers_and_accepts_text_mode_only(env, monkeypatch):
     core_settings(monkeypatch, {"interview.voiceMode": False})
     assert (await env.call("GET", "/api/interview/roles")).json()["data"]["modes"] == ["text"]
-    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": "easy", "mode": "video"})
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "mode": "video"})
     assert (res.status_code, res.json()["code"]) == (400, "VOICE_MODE_OFF")
     assert await env.db.interview_sessions.count_documents({}) == 0
     await new_interview(env, mode="text")
@@ -1614,7 +1614,7 @@ def test_reply_and_report_and_greeting_checks():
 
 async def test_a_greeting_in_question_1_is_retried(env):
     env.provider.push(lambda r: plan_answer(r, repeat="Hello and welcome! Tell me about a project you enjoyed?"), smart)
-    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": "easy", "mode": "text"})
+    res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "mode": "text"})
     assert res.status_code == 201
     assert "greeted or welcomed" in env.provider.requests[-1].prompt
     assert not schemas.is_greeting(res.json()["data"]["questions"][0]["text"])
@@ -1800,7 +1800,7 @@ async def test_the_daily_interview_limit_message_gives_the_reset_time(env, monke
     for _ in range(3):
         s = await new_interview(env, role=CLOUD)
         await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
-    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    limited = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert limited.json()["message"] == "You have used today's 3 mock interviews. The limit resets at 12:00 AM Pakistan time."
 
 
@@ -1846,7 +1846,7 @@ async def full_interview(env, role=WEB):
 
 
 def stored(user, role, status, created, total=None, **extra):
-    return {"userId": user, "roleId": role, "roleTitle": role.split(":")[1].replace("-", " ").title(), "difficulty": "medium",
+    return {"userId": user, "roleId": role, "roleTitle": role.split(":")[1].replace("-", " ").title(),
             "mode": "text", "status": status, "createdAt": created, "completedAt": created if status == "completed" else None,
             "overall": {"total": total} if total is not None else None, "questions": [{"idx": 0, "turns": []}],
             "plan": [{"category": "technical", "topic": "PRIVATE PLAN TOPIC"}], **extra}
@@ -1948,7 +1948,7 @@ async def test_admin_reset_daily_limit_resets_the_interview_count_and_the_ai_quo
     core_settings(monkeypatch, {"interview.maxPerDay": 1})
     s = await new_interview(env, role=CLOUD)
     await env.call("POST", f"/api/interview/sessions/{s['id']}/abandon")
-    blocked = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    blocked = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert blocked.json()["code"] == "INTERVIEW_DAILY_LIMIT"
     counter = limits.user_counter_id(llm_cache.user_ref(USER), env.now())
     assert (await env.db.llm_limits.find_one({"_id": counter}))["count"] >= 1
@@ -1960,7 +1960,7 @@ async def test_admin_reset_daily_limit_resets_the_interview_count_and_the_ai_quo
     assert (await env.db.llm_limits.find_one({"_id": other_counter}))["count"] == 5  # other users untouched
     env.now.advance(1)
     await new_interview(env, role=CLOUD)  # allowed again today
-    again = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "difficulty": "easy", "mode": "text"})
+    again = await env.call("POST", "/api/interview/sessions", body={"roleId": CLOUD, "mode": "text"})
     assert again.status_code in (409, 429)  # one in progress / the limit counts from the reset
     env.now.advance(14 * 3600)  # the next Karachi day: the reset no longer matters
     assert await sessions.day_count_filter(env.db, USER, env.now()) == {"$gte": sessions.karachi_day_start(env.now())}

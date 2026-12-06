@@ -83,7 +83,7 @@ async def test_live_conversational_interview_end_to_end(real_db, monkeypatch):  
     llm_client.use_llm_client(LLMClient(GeminiProvider(key, settings.LLM_MODEL, settings.LLM_BASE_URL), db=real_db))
 
     started, waits, followups, skipped_followup, clarified, scaffolds = time.perf_counter(), [], 0, False, 0, 0
-    created = await paced(lambda: sessions.create(real_db, USER, ROLE["roleId"], "easy", "text"), waits)
+    created = await paced(lambda: sessions.create(real_db, USER, ROLE["roleId"], "text"), waits)
     assert created["roleTitle"] == "Web Developer"
     assert [q["category"] for q in created["questions"]] == cfg.STRUCTURE and len(created["questions"]) == 7
     sid = created["id"]
