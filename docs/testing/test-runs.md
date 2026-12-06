@@ -650,3 +650,19 @@ Result: **PASS** · total time 476 s
 | Frontend node --test + Vitest | ✅ 388 passed (74 node + 314 Vitest), 0 failed | 38.2 s | `node --test: pass 74, fail 0 (0.5s) \| Vitest: 314 passed (314) (37.7s)` |
 
 Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).
+
+## 2026-12-06 10:12 Pakistan Standard Time · `acc37bb` (feature/module10-admin-complete, 3 uncommitted change(s))
+
+Commit: style(admin): scroll only the sidebar nav list  
+Result: **FAIL** · total time 457 s
+
+| Suite | Result | Duration | Summary line |
+|---|---|---|---|
+| AIServices pytest | ✅ 773 passed, 0 failed, 1 skipped, 7 deselected | 214.0 s | `773 passed, 1 skipped, 7 deselected in 214.02s (0:03:34)` |
+| AIServices pytest -m slow (real model) | ✅ 2 passed, 0 failed, 2 xfailed, 777 deselected | 20.7 s | `2 passed, 777 deselected, 2 xfailed in 20.69s` |
+| InterviewService pytest | ✅ 134 passed, 0 failed, 2 deselected | 43.4 s | `134 passed, 2 deselected in 43.36s` |
+| CoreServices Jest | ❌ 422 passed, 18 failed | 114.4 s | `Tests: 18 failed, 422 passed, 440 total \| Test Suites: 1 failed, 35 passed, 36 total` |
+| API Gateway Jest | ✅ 101 passed, 0 failed | 8.3 s | `Tests: 101 passed, 101 total \| Test Suites: 13 passed, 13 total` |
+| Frontend node --test + Vitest | ✅ 393 passed (74 node + 319 Vitest), 0 failed | 39.8 s | `node --test: pass 74, fail 0 (1.1s) \| Vitest: 319 passed (319) (38.7s)` |
+
+Environment: Windows 11 (10.0.26300); Python 3.14.4; Node v24.11.1; MongoDB 8.2.5; torch 2.14.1+cpu, sentence-transformers 6.1.0, faiss-cpu 1.15.1; embedding model `BAAI/bge-small-en-v1.5` (description text, related threshold 0.73).

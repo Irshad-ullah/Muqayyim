@@ -1853,3 +1853,27 @@ fields" (on top of `341d600`) · test run `2026-12-06T095511-341d600` (all suite
   `/system/status`.
 - **Problems found by testing:** none.
 - **Manual checks:** not recorded.
+
+## Admin sidebar — only the nav list scrolls; resizable width (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/module10-admin-complete`, commits `acc37bb` "style(admin): scroll only the
+sidebar nav list" and "feat(admin): resizable sidebar" (on top of `acc37bb`) · test run `2026-12-06T101247-acc37bb`
+(all suites, resizable sidebar uncommitted) — **FAIL (Core, timeout; passed on re-run, see below)**.
+
+- **What changed (frontend only):** the admin sidebar is a full-height sticky column; the logo and the user / sign-out
+  area stay fixed and only the nav list scrolls. The sidebar can be resized by dragging its right edge or with the
+  keyboard on the handle (arrows, Shift + arrow, Home / End); double-click resets. Width 200–400 px (default 256),
+  remembered in this browser (`localStorage`); long nav labels are cut off with "…". Nav items, colours and
+  behaviour unchanged.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 422 passed, 18 failed (1 suite); Gateway 101 (13 suites); frontend 393 (74 node + 319
+  Vitest). `npm run build` passed.
+- **Core re-run (same code, right after):** 440 passed, 36 suites (run by hand, not recorded in `test-runs.md`).
+- **New test files:** FE `components/admin/AdminLayout.spec.jsx` (5: default width and nav-only scrolling, drag with
+  limits and remembered width, keyboard and double-click reset, bad saved value, helpers).
+- **Problems found by testing:** `adminTaxonomy.test.js` failed all 18 tests because its `beforeAll` (start a local
+  stub server, connect to the test database) exceeded Jest's 5 s hook timeout; it does not touch the sidebar and
+  passed on the re-run. Treated as an intermittent slow start, not fixed in this change.
+- **Manual checks:** headless Chrome, window 1280 × 600 (viewport 502 px), the built CSS on a copy of the sidebar
+  markup, page scrolled 800 px: sidebar top 0, footer bottom 502, nav scrolls (618 px of content in 308 px). Dragging
+  in the real app: not recorded.
