@@ -302,6 +302,7 @@ Paths: Core = `CoreServices/tests/`, Interview = `InterviewService/tests/`, GW =
 | Email verification UI — sign-up / profile email check errors (no mail server, disposable, format) shown under the email field; Core returns `field: 'email'` + `code` | FE `AuthVerificationRedirects.spec.jsx`, `ProfileEmailChange.spec.jsx`; Core `emailCheckErrors.test.js` (2) | component + integration | pass |
 | Email verification UI — profile email change: "We sent a code to <new email>", code field, resend (60 s), cancel (`DELETE /api/auth/email-change`); the old email stays current until verified; pending change shown on load | FE `pages/ProfileEmailChange.spec.jsx` (6); Core `emailVerification.test.js` (cancel) | component + integration | pass |
 | Email verification UI — admin Users: Verified / Unverified badge (tooltip = how: code, Legacy, admin, seed, reset; no field = legacy not migrated), verification filter, Resend code / Mark verified with confirm, only for unverified users | FE `pages/admin/AdminUsersVerification.spec.jsx` (5) | component | pass |
+| CV Generator shows the name with a capital at the start of each word (preview and PDF: text, author / title metadata, file name, default CV title); split on spaces, hyphens, apostrophes; rest left as typed; stored name unchanged | FE `utils/nameCase.test.js` (6, node: lower case, extra spaces, hyphen, apostrophe, already correct, empty); `components/cvgen/CvNameCase.spec.jsx` (1) | unit + component | pass |
 
 ## LLM integration (12)
 

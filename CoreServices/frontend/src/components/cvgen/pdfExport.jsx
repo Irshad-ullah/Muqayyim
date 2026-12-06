@@ -2,6 +2,7 @@ import React from 'react';
 import { Document, Page, View, Text, Link, Font, Svg, Path, Rect, Circle, pdf } from '@react-pdf/renderer';
 import CvDocument from './CvDocument.jsx';
 import { fileNameFor } from './cvModel.js';
+import { capitaliseName } from '../../utils/nameCase.js';
 import { CONTACT_ICONS } from './icons.js';
 
 const SVG_ELEMENTS = { path: Path, rect: Rect, circle: Circle };
@@ -59,7 +60,7 @@ export const pdfPrimitives = {
 
 export const renderCvPdfBlob = async ({ title, data, settings, template }) => {
   const doc = (
-    <Document title={title || data.personal?.fullName || 'CV'} author={data.personal?.fullName || ''} creator="Muqayyim" producer="Muqayyim">
+    <Document title={title || capitaliseName(data.personal?.fullName) || 'CV'} author={capitaliseName(data.personal?.fullName)} creator="Muqayyim" producer="Muqayyim">
       <CvDocument P={pdfPrimitives} data={data} settings={settings} template={template} />
     </Document>
   );
@@ -71,7 +72,7 @@ export const downloadCvPdf = async (cv) => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = fileNameFor(cv.title || cv.data.personal?.fullName);
+  a.download = fileNameFor(cv.title || capitaliseName(cv.data.personal?.fullName));
   document.body.appendChild(a);
   a.click();
   a.remove();

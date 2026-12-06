@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { capitaliseName } from '../utils/nameCase.js';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
@@ -114,7 +115,7 @@ export default function CVGeneratorPage() {
   const [serverErrors, setServerErrors] = useState([]);
 
   const fromSource = (res) => ({
-    title: res.data.personal?.fullName ? `${res.data.personal.fullName} CV` : 'My CV',
+    title: res.data.personal?.fullName ? `${capitaliseName(res.data.personal.fullName)} CV` : 'My CV',
     template: 'classic',
     settings: normalizeSettings(res.settings),
     data: normalizeData(res.data),

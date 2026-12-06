@@ -11,15 +11,21 @@ import {
   EyeOff,
   BrainCircuit,
   ArrowRight,
-  Sparkles,
-  BarChart3,
+  FileText,
+  Compass,
   GraduationCap,
+  BadgeCheck,
+  Mic,
+  Gauge,
 } from 'lucide-react';
 
 const features = [
-  { icon: Sparkles, text: 'Skill extraction from your CV' },
-  { icon: BarChart3, text: 'Career matches with clear skill gaps' },
+  { icon: FileText, text: 'CV parsing and CV builder' },
+  { icon: Compass, text: 'Career matching with clear skill gaps' },
   { icon: GraduationCap, text: 'Personalised learning paths' },
+  { icon: BadgeCheck, text: 'Skill verification quizzes' },
+  { icon: Mic, text: 'AI mock interviews' },
+  { icon: Gauge, text: 'Career readiness dashboard' },
 ];
 
 export default function LoginPage() {
@@ -106,10 +112,10 @@ export default function LoginPage() {
         {/* Headline */}
         <div className="relative">
           <h1 className="text-4xl font-bold text-white leading-tight mb-4">
-            Your AI<br />Career Guide
+            AI-Powered Career Guidance<br />&amp; Skill Assessment
           </h1>
           <p className="text-indigo-200 text-base leading-relaxed mb-10">
-            Upload your CV, see which IT careers fit you, and get a step-by-step learning path to close the gaps.
+            Turn your CV into a skills profile, find the IT careers that fit you, close the gaps with a learning path, and prove your skills with quizzes and mock interviews.
           </p>
 
           <ul className="space-y-4">

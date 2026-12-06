@@ -121,12 +121,12 @@ export default function RegisterPage() {
             Start Your<br />AI Journey<br />Today
           </h1>
           <p className="text-indigo-200 text-base leading-relaxed mb-10">
-            Create your account and let our AI analyse your CV to surface your best skills and
-            experience.
+            AI-Powered Career Guidance &amp; Skill Assessment: from your CV to career matches, a learning
+            path, verified skills, mock interviews and a career readiness score.
           </p>
 
           <div className="space-y-3">
-            {['Free to get started', 'No credit card required', 'Results in seconds'].map(
+            {['Your CV turned into a skills profile', 'Career matches and a personalised learning path', 'Skill quizzes and AI mock interviews'].map(
               (item) => (
                 <div key={item} className="flex items-center gap-3">
                   <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0" />
