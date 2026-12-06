@@ -1,6 +1,10 @@
-# Muqayyim — AI-Powered CV Intelligence Platform
+# Muqayyim – AI-Powered Career Guidance and Skill Assessment Platform
 
-A microservices-based platform that automates CV parsing, skill extraction, and professional profile management. Built as a Final Year Project using a React SPA, an Express API Gateway, a Node.js Core Service, and a Python AI Service.
+AI-Powered Career Guidance & Skill Assessment. Muqayyim turns a CV into a skills profile and guides a job seeker
+from there: CV parsing and a CV builder, career matching with clear skill gaps, personalised learning paths, skill
+verification quizzes, AI mock interviews and a career readiness dashboard, plus an admin panel. Built as a Final
+Year Project using a React SPA, an Express API Gateway, a Node.js Core Service, a Python AI Service and a Python
+Interview Service.
 
 ---
 

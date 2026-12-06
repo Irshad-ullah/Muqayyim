@@ -1964,3 +1964,29 @@ of `ae5bcc7`) · test run `2026-12-06T111111-ae5bcc7` (all suites, with the chan
   (+1, cancel).
 - **Problems found by testing:** none.
 - **Manual checks:** not recorded (no browser walkthrough and no real email sent).
+
+## CV name capitalisation and current-scope branding (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `chore/branding-and-cv-names`, commit "chore: capitalise names in CV, update branding to
+current scope" (on top of `d9f0610`) · test run `2026-12-06T123137-d9f0610` (all suites, with the change
+uncommitted) — **PASS**.
+
+- **CV names:** shared helper `frontend/src/utils/nameCase.js` (`capitaliseName`: split on spaces, hyphens and
+  apostrophes, first letter of each part upper case, rest as typed, extra spaces collapsed). Used where the CV
+  Generator shows or exports the name: `CvDocument.jsx` (one tree for the preview and the PDF), `pdfExport.jsx` (PDF
+  author / title metadata and the download file name), `CVGeneratorPage.jsx` (default CV title). The stored profile
+  name and the CV data are not changed. There is no DOCX export (PDF only).
+- **Branding (text only):** `frontend/index.html` (title "MUQAYYIM — Smart CV Intelligence", meta description
+  "AI-Powered CV Intelligence Platform"); `LoginPage.jsx` (hero "Your AI Career Guide", CV-only subtitle, 3 feature
+  items → 6 covering the current modules); `RegisterPage.jsx` (CV-only subtitle, "Free to get started / No credit
+  card required / Results in seconds"); `README.md` (title "AI-Powered CV Intelligence Platform" and the 30%-scope
+  intro). New tagline "AI-Powered Career Guidance & Skill Assessment". Checked with no change needed: navbar logo,
+  admin sidebar, dashboard, forgot / reset / verify pages, verification and reset emails, Gateway and service titles.
+  There is no separate landing page (`/` opens login, whose left panel is the hero).
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 467 (38 suites); Gateway 102 (13 suites); frontend 429 (85 node + 344 Vitest).
+  `npm run build` passed.
+- **New test files:** FE `utils/nameCase.test.js` (6, node), `components/cvgen/CvNameCase.spec.jsx` (1). No existing
+  test checked the old wording.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.

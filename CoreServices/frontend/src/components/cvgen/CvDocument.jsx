@@ -1,4 +1,5 @@
 import React from 'react';
+import { capitaliseName } from '../../utils/nameCase.js';
 import {
   ACCENT_COLORS,
   FONT_SCALES,
@@ -221,7 +222,7 @@ export default function CvDocument({ P, data, settings, template }) {
   return (
     <P.Page style={s.page}>
       <P.View style={s.header}>
-        <P.Text style={s.name}>{pi.fullName}</P.Text>
+        <P.Text style={s.name}>{capitaliseName(pi.fullName)}</P.Text>
         {pi.headline ? <P.Text style={s.headline}>{pi.headline}</P.Text> : null}
         {contacts.length ? (
           // Each item: decorative vector icon + real text (the text alone carries the information).
