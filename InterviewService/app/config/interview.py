@@ -5,7 +5,6 @@ Mock interview configuration (Module 8). Plain constants, read by the services a
 # Interviews are for the user's SELECTED careers (Profile.targetRoles still in their matches), read from CoreServices
 # (GET /internal/users/:id/interview-roles): { roleId, title, requirements: up to 10 skill names }.
 ROLE_ID_PATTERN = r"^(onet|esco|curated|manual):[A-Za-z0-9._-]{1,100}$"  # the same profession ids as Core
-DIFFICULTIES = ["easy", "medium", "hard"]
 MODES = ["text", "video"]  # video: the browser transcribes speech (Web Speech API); answers always arrive as text
 
 CATEGORIES = ["technical", "problem_solving", "behavioural"]

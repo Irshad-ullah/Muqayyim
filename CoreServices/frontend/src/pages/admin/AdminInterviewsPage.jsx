@@ -102,7 +102,7 @@ export function SessionDetail({ id, onClose, onChanged }) {
             <h2 className="text-lg font-semibold text-slate-900">{s ? `${s.roleTitle || s.roleId} · ${STATUS_LABELS[s.status] || s.status}` : 'Interview'}</h2>
             {s && (
               <p className="text-sm text-slate-500">
-                {s.user ? `${s.user.name} (${s.user.email})` : 'Unknown user'} · {s.difficulty} · {s.mode} · started {dateTime(s.createdAt)}
+                {s.user ? `${s.user.name} (${s.user.email})` : 'Unknown user'} · {s.mode} · started {dateTime(s.createdAt)}
                 {s.endedByAdmin && ' · ended by an admin'}
               </p>
             )}

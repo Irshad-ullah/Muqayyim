@@ -4,9 +4,9 @@
 
   GET    /status                                 { available } — the AI can be used (LLM on, interview key set)
   GET    /roles                                  the user's selected careers still in their matches (from Core:
-                                                 roleId, title, requirements), difficulties, modes, question count,
+                                                 roleId, title, requirements), modes, question count,
                                                  time limits, config { blockPaste } (INTERVIEW_BLOCK_PASTE)
-  POST   /sessions                               { roleId, difficulty, mode: text | video } → the interview (questions
+  POST   /sessions                               { roleId, mode: text | video } → the interview (questions
                                                  without expected points); one in progress per user; 3 per day
                                                  (Asia/Karachi); a failed generation is not counted; a career that
                                                  is not selected (or no longer matched) → 403 ROLE_NOT_SELECTED
@@ -32,7 +32,7 @@
   POST   /sessions/{id}/abandon
 """
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
@@ -53,7 +53,8 @@ router = APIRouter(prefix="/api/interview", tags=["Interview"])
 class CreateSession(BaseModel):
     model_config = ConfigDict(extra="forbid")
     roleId: str = Field(..., pattern=cfg.ROLE_ID_PATTERN)
-    difficulty: Literal[tuple(cfg.DIFFICULTIES)]  # type: ignore[valid-type]
+    # Removed choice (one standard level): an old client may still send it; any value is accepted and ignored.
+    difficulty: Optional[Any] = Field(default=None, exclude=True)
     mode: Literal[tuple(cfg.MODES)] = "text"  # type: ignore[valid-type]
 
 
@@ -127,7 +128,7 @@ async def roles(user: dict = Depends(require_ai_consent)):
     except core_client.CoreUnavailable as exc:
         return _error(InterviewError(503, exc.code, "Career matching is temporarily unavailable. Please try again shortly."))
     values = await admin_settings.get_settings()  # Module 10 batch 2: voice mode, interviews per day, camera presence
-    return {"success": True, "data": {"roles": selected, "difficulties": cfg.DIFFICULTIES, "modes": admin_settings.modes(values),
+    return {"success": True, "data": {"roles": selected, "modes": admin_settings.modes(values),
                                       "questionCount": cfg.QUESTION_COUNT, "plan": cfg.category_plan(),
                                       "structure": cfg.STRUCTURE, "limitsEnabled": settings.INTERVIEW_LIMITS_ENABLED,
                                       "timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
@@ -139,7 +140,7 @@ async def roles(user: dict = Depends(require_ai_consent)):
 
 @router.post("/sessions", status_code=201)
 async def create_session(body: CreateSession, user: dict = Depends(require_ai_consent)):
-    return await _run(lambda db: sessions.create(db, user["user_id"], body.roleId, body.difficulty, body.mode))
+    return await _run(lambda db: sessions.create(db, user["user_id"], body.roleId, body.mode))
 
 
 @router.get("/sessions")

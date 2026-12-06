@@ -5,7 +5,7 @@ Internal routes (X-Internal-Key; never proxied by the API Gateway, which blocks 
                                                       categories, the last 5 totals (oldest first); byRole (per
                                                       roleId: count, last date, mean of the last 3 totals, latest
                                                       categories) and history (last 20, oldest first;
-                                                      sessionId, difficulty, mode)
+                                                      sessionId, mode)
   DELETE /internal/users/{userId}/interviews          account deletion: the user's interviews and their LLM cache /
                                                       usage records / quota counters (idempotent)
 """

@@ -16,7 +16,6 @@ export const CATEGORIES = [
   { key: 'confidence', label: 'Confidence', colour: '#db2777' },
 ];
 const MODES = { text: 'Text', video: 'Video' };
-const DIFFICULTIES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 
 const karachiFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Karachi', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -33,7 +32,7 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 export const pointsFromSessions = (sessions) => (sessions || [])
   .filter((s) => s.status === 'completed' && num(s.overall?.total) !== null)
   .map((s) => ({ id: s.id, completedAt: s.completedAt || s.createdAt, roleId: s.roleId, roleTitle: s.roleTitle,
-    difficulty: s.difficulty, mode: s.mode, total: s.overall.total, technical: num(s.overall.technical),
+    mode: s.mode, total: s.overall.total, technical: num(s.overall.technical),
     communication: num(s.overall.communication), problemSolving: num(s.overall.problemSolving),
     confidence: num(s.overall.confidence) }));
 
@@ -41,7 +40,7 @@ export const pointsFromSessions = (sessions) => (sessions || [])
 export const pointsFromHistory = (history) => (history || [])
   .filter((h) => num(h.total) !== null)
   .map((h) => ({ id: h.sessionId, completedAt: h.completedAt, roleId: h.roleId, roleTitle: h.roleTitle,
-    difficulty: h.difficulty, mode: h.mode, total: h.total, technical: num(h.technical),
+    mode: h.mode, total: h.total, technical: num(h.technical),
     communication: num(h.communication), problemSolving: num(h.problemSolving), confidence: num(h.confidence) }));
 
 /** Chart rows, oldest first, each with a unique x key "#n". */
@@ -69,7 +68,7 @@ export function HistoryTooltipContent({ active, payload }) {
     <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-md space-y-1" data-testid="history-tooltip">
       <p className="font-semibold text-slate-900">Interview {p.key} · {karachiDateTime(p.completedAt)}</p>
       <p className="text-slate-600">
-        {p.roleTitle || 'Interview'}{p.difficulty ? ` · ${DIFFICULTIES[p.difficulty] || p.difficulty}` : ''}
+        {p.roleTitle || 'Interview'}
         {p.mode ? ` · ${MODES[p.mode] || p.mode}` : ''}
       </p>
       <p className="text-slate-900">Overall: <strong data-testid="tooltip-total">{scoreText(p.total)}</strong></p>

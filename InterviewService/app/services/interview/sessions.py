@@ -262,7 +262,7 @@ def public_view(doc: dict) -> dict:
     doc = _legacy(doc)
     completed = doc["status"] == "completed"
     return {
-        "id": str(doc["_id"]), **_role(doc), "difficulty": doc["difficulty"], "mode": doc["mode"],
+        "id": str(doc["_id"]), **_role(doc), "mode": doc["mode"],
         "status": doc["status"], "createdAt": _aware(doc["createdAt"]), "completedAt": _aware(doc.get("completedAt")),
         "questions": [public_question(q, completed) for q in doc["questions"]],
         "current": current_turn(doc) if doc["status"] == "in_progress" else None,
@@ -277,7 +277,7 @@ def public_view(doc: dict) -> dict:
 
 
 def summary_view(doc: dict) -> dict:
-    return {"id": str(doc["_id"]), **_role(doc), "difficulty": doc["difficulty"], "mode": doc["mode"],
+    return {"id": str(doc["_id"]), **_role(doc), "mode": doc["mode"],
             "status": doc["status"], "createdAt": _aware(doc["createdAt"]), "completedAt": _aware(doc.get("completedAt")),
             "questionCount": len(doc["questions"]), "overall": doc.get("overall")}
 
@@ -312,7 +312,9 @@ async def allowed_role(user_id: str, role_id: str) -> dict:
     return role
 
 
-async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> dict:
+async def create(db, user_id: str, role_id: str, mode: str) -> dict:
+    # One standard level (no difficulty choice): new sessions store no difficulty; old sessions keep theirs in the
+    # database, but no view returns it.
     # Module 10 batch 2: the admin settings in use now (Core, cached ~60 s; defaults when Core is down). The topic
     # minutes and the camera-presence switch are copied onto the session, so later changes never touch it.
     values = await admin_settings.get_settings()
@@ -338,13 +340,13 @@ async def create(db, user_id: str, role_id: str, difficulty: str, mode: str) -> 
             break
     avoid = avoid[:cfg.AVOID_LAST]
     try:
-        plan, first, prompt_ref = await generation.plan(role, difficulty, avoid, user_id)
+        plan, first, prompt_ref = await generation.plan(role, avoid, user_id)
     except LLMError as exc:  # not created → not counted
         logger.warning("interview plan failed code=%s", exc.code)
         raise _llm_error(exc)
     doc = {
         "userId": user_id, "roleId": role_id, "roleTitle": role.get("title") or role_id,
-        "roleSkills": list(role.get("requirements") or [])[:10], "difficulty": difficulty, "mode": mode,
+        "roleSkills": list(role.get("requirements") or [])[:10], "mode": mode,
         "status": "in_progress", "plan": plan, "avoidTexts": avoid,
         "questions": [_empty_question(i, slot["category"], budgets.get(slot["category"])) for i, slot in enumerate(plan)],
         "cameraPresence": bool(values[admin_settings.CAMERA]), "topicBudgetSec": budgets,
@@ -395,12 +397,12 @@ def _fill(q: dict, nq, prompt_ref: str) -> None:
 
 
 def interview_context(doc: dict, next_idx: Optional[int]) -> dict:
-    """What the model sees about the interview so far: role, difficulty, plan, the next slot, the private notes and
+    """What the model sees about the interview so far: role, plan, the next slot, the private notes and
     the questions already asked (never earlier answers)."""
     plan = doc.get("plan") or [{"category": q["category"], "topic": ""} for q in doc["questions"]]
     slot = {"slot": next_idx + 1, **plan[next_idx]} if next_idx is not None and next_idx < len(plan) else None
     return {"role": {"title": doc.get("roleTitle") or "", "requirements": doc.get("roleSkills") or []},
-            "difficulty": doc["difficulty"], "plan": plan, "next_slot": slot,
+            "plan": plan, "next_slot": slot,
             "notes": [{"question": q["idx"] + 1, "note": q["note"]} for q in doc["questions"] if q.get("note")],
             "asked": [q["text"] for q in doc["questions"] if q.get("text")], "avoid": doc.get("avoidTexts") or [],
             "used_transitions": _used_transitions(doc),
@@ -924,7 +926,7 @@ async def summary_for(db, user_id: str) -> dict:
     await expire_stale(db, user_id)
     completed = [d async for d in db[SESSIONS].find({"userId": user_id, "status": "completed"},
                                                     {"overall": 1, "completedAt": 1, "roleId": 1, "roleTitle": 1, "domain": 1,
-                                                     "difficulty": 1, "mode": 1})
+                                                     "mode": 1})
                  .sort("completedAt", -1)]
     latest = completed[0] if completed else None
     return {
@@ -934,7 +936,7 @@ async def summary_for(db, user_id: str) -> dict:
         "trend": [d["overall"]["total"] for d in reversed(completed[:5]) if d.get("overall")],
         "byRole": _by_role(completed),
         "history": [{"sessionId": str(d["_id"]), "completedAt": _aware(d["completedAt"]), **_role(d),
-                     "difficulty": d.get("difficulty"), "mode": d.get("mode"), **_categories(d)}
+                     "mode": d.get("mode"), **_categories(d)}
                     for d in reversed(completed[:SUMMARY_HISTORY])],
     }
 

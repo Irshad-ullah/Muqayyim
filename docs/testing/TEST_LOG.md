@@ -2025,3 +2025,32 @@ uncommitted) — **PASS**.
   existing test checked the old wording.
 - **Problems found by testing:** none.
 - **Manual checks:** not recorded.
+
+## Interview difficulty choice removed — one standard level (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `chore/remove-interview-difficulty`, commit "feat(interview): remove difficulty choice,
+single standard level" (on top of `a7c9bcb`) · test run `2026-12-06T143842-a7c9bcb` (all suites, with the change
+uncommitted) — **PASS**.
+
+- **Check before editing:** difficulty reached only the prompts (an `INTERVIEW` data block) and displayed metadata;
+  scoring, timers, topic budgets and limits never read it, so the change went ahead.
+- **What changed:** setup page has no difficulty selector; `POST /api/interview/sessions` takes `{roleId, mode}` — a
+  `difficulty` from an old client is accepted (any value) and ignored, other unknown fields still 422; `/roles` no
+  longer lists difficulties. No prompt receives a difficulty: questions are pitched at a job-ready candidate for the
+  career, built on the career's skills from Core (the candidate's own option for any-of requirements). Prompt
+  versions: `interview_questions` v8, `interview_answer_eval` v11, `interview_followup_eval` v10,
+  `interview_next_question` v5, `interview_report` v7. New sessions store no difficulty; old sessions keep theirs in
+  the database, but no response returns it (session views, history, Module 9 summary, admin list / detail) and no page
+  shows it (setup resume card, history table, report header, history chart tooltip, admin detail). Core and Gateway
+  unchanged.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 137
+  passed, 2 deselected; Core 467 (38 suites); Gateway 102 (13 suites); frontend 433 (85 node + 348 Vitest).
+  `npm run build` passed.
+- **New tests:** Interview `test_interview.py` +3 (`test_create_without_difficulty_one_standard_level_…`,
+  `test_an_old_client_sending_difficulty_still_works_and_it_is_ignored`,
+  `test_old_sessions_with_a_stored_difficulty_still_load_and_continue`). Updated: Interview prompt-version, history and
+  admin-item assertions; FE `Interview.spec.jsx` (no selector, create without difficulty, resume card / history /
+  report without it), `InterviewVoice.spec.jsx`, `InterviewHistoryChart.spec.jsx`, `AdminInterviewsPage.spec.jsx`.
+- **Problems found by testing:** the new old-session test first failed with `KeyError: 'createdAt'` because its
+  fixture lacked fields every real session has; the fixture was completed (no code change).
+- **Manual checks:** not recorded (no live interview run with the real key after the prompt change).
