@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import { logError } from '../services/errorLogger.js';
 
 // Sends one email; resolves to { ok, error } and never throws.
-const trySend = async (email, subject, htmlContent) => {
+const trySend = async (email, subject, htmlContent, textContent) => {
   try {
     const transporter = nodemailer.createTransport({
       service: process.env.EMAIL_SERVICE,
@@ -17,6 +17,7 @@ const trySend = async (email, subject, htmlContent) => {
       to: email,
       subject: subject,
       html: htmlContent,
+      ...(textContent ? { text: textContent } : {}),
     });
 
     return { ok: true };
@@ -32,8 +33,9 @@ const sendEmailRaw = async (email, subject, htmlContent) => (await trySend(email
 
 // Normal send: failures are recorded in the error log (module 'mailer').
 // The recipient address and message body are not logged.
-const sendEmail = async (email, subject, htmlContent) => {
-  const { ok, error } = await trySend(email, subject, htmlContent);
+// `textContent` (optional) is the plain-text version sent alongside the HTML.
+const sendEmail = async (email, subject, htmlContent, textContent) => {
+  const { ok, error } = await trySend(email, subject, htmlContent, textContent);
   if (!ok) {
     logError({
       level: 'error',

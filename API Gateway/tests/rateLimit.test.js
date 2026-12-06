@@ -3,7 +3,7 @@ import request from 'supertest';
 import { startStub, useTargets } from './stub.js';
 
 // Default limits: login 10/15 min (failed only), register 10/h,
-// password reset 5/h, CV upload 20/h, global 600/15 min.
+// password reset 5/h, email verification 20/15 min, CV upload 20/h, global 600/15 min.
 let stub;
 let app;
 
@@ -84,6 +84,20 @@ describe('other limiters', () => {
     const sixth = await post('/api/auth/forgot-password', ip);
     expect(sixth.status).toBe(429);
     expect(sixth.body.code).toBe('RATE_LIMITED');
+  });
+
+  test('email verification: verify + resend (and the email-change pair) are routed and share one budget, 21st → 429', async () => {
+    const ip = newIp();
+    const paths = ['/api/auth/verify-email', '/api/auth/resend-code', '/api/auth/email-change/verify', '/api/auth/email-change/resend'];
+    const before = stub.hits.length;
+    for (let i = 0; i < 20; i++) expect((await post(paths[i % 4], ip)).status).toBe(200);
+    // All four reach Core with their path unchanged.
+    expect(new Set(stub.hits.slice(before).map((h) => h.url))).toEqual(new Set(paths));
+    const blocked = await post('/api/auth/resend-code', ip);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.code).toBe('RATE_LIMITED');
+    // Login for the same IP still has its own budget.
+    expect((await post('/api/auth/login', ip, 200)).status).toBe(200);
   });
 
   test('CV upload: 21st upload in the hour → 429', async () => {

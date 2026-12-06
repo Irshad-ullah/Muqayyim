@@ -59,6 +59,8 @@ export const createRateLimiters = ({ rateLimitEnabled: enabled, rateLimits }, { 
   register: createLimiter(enabled, 'register', rateLimits.register, {}, onLimitHit),
   // One shared budget for forgot-password and reset-password.
   passwordReset: createLimiter(enabled, 'passwordReset', rateLimits.passwordReset, {}, onLimitHit),
+  // One shared per-IP budget for entering and re-sending email verification codes.
+  verifyEmail: createLimiter(enabled, 'verifyEmail', rateLimits.verifyEmail, {}, onLimitHit),
   cvUpload: createLimiter(enabled, 'cvUpload', rateLimits.cvUpload, {}, onLimitHit),
 });
 

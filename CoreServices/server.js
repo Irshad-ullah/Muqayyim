@@ -2,6 +2,10 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
+// Refuse to start without the email-verification secret (no fallback secret, never logged).
+const { assertVerificationSecret } = await import("./backend/config/verification.js");
+assertVerificationSecret();
+
 const { default: connectDB, watchDbConnection } =
   await import("./backend/config/db.js");
 const { default: app } = await import("./app.js");

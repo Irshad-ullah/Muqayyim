@@ -6,6 +6,8 @@ export const INTERNAL_KEY = 'test-internal-key-0123456789';
 
 process.env.INTERNAL_API_KEY = INTERNAL_KEY;
 process.env.JWT_SECRET = process.env.JWT_SECRET_TEST || 'test-jwt-secret';
+// Test-only HMAC key for email verification codes (Core refuses to start without a real one).
+process.env.VERIFICATION_CODE_SECRET = 'test-verification-code-secret-0123456789abcdef';
 // Never reach a real AIServices from tests (skill-embedding pushes etc.):
 // a closed port, and no retry delays. Tests that need AI start a stub server.
 process.env.AI_SERVICE_URL = 'http://127.0.0.1:9';

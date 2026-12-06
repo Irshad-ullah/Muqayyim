@@ -28,6 +28,11 @@ export const loadConfig = (env = process.env) => ({
       max: positiveInt(env.RATE_LIMIT_PASSWORD_RESET_MAX, 5),
       windowMs: minutes(env.RATE_LIMIT_PASSWORD_RESET_WINDOW_MINUTES, 60),
     },
+    // Email verification: verify-email, resend-code and the email-change verify / resend (one budget).
+    verifyEmail: {
+      max: positiveInt(env.RATE_LIMIT_VERIFY_MAX, 20),
+      windowMs: minutes(env.RATE_LIMIT_VERIFY_WINDOW_MINUTES, 15),
+    },
     cvUpload: {
       max: positiveInt(env.RATE_LIMIT_CV_UPLOAD_MAX, 20),
       windowMs: minutes(env.RATE_LIMIT_CV_UPLOAD_WINDOW_MINUTES, 60),
