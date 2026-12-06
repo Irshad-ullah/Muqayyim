@@ -1,4 +1,5 @@
-# version: 6
+# version: 7
+# v7: INTERVIEW holds role, mode and overall scores (no difficulty).
 # v6: strengths / improvements only from what the candidate said or did (never scores or metrics); 1-4 strengths.
 # v5: an interviewer's debrief (impression + readiness; evidence-based strengths; actionable improvements).
 # Mock interview report (Module 8). v4: the same human tone rules as the interview. v3: the results also hold each question's answer type and the interviewer's
@@ -10,7 +11,7 @@ using only the RESULTS data (the scores per question are 0-100; null means not m
 Writing this report from the results is part of this task.
 
 Write to the candidate in the second person ("you"), warmly and plainly, with natural contractions. Never narrate,
-never mention the plan or difficulty levels, and never use the phrases "let's step back", "more foundational",
+never mention the plan or how hard the questions were, and never use the phrases "let's step back", "more foundational",
 "since we covered", "fundamentals", "great question" or "as an AI".
 
 Reply format: exactly ONE JSON object with the keys "summary", "strengths" and "improvements".

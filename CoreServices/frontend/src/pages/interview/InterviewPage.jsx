@@ -17,7 +17,7 @@ export const VIDEO_NOTICE = "Your camera is shown only to you and is never recor
   + "your browser's speech service; only the text is sent for evaluation.";
 
 // Module 8 Phase 3: /interview — set up a mock interview for one of the user's selected careers (Career Matches →
-// "Select this career", still in the matches; the Role Assessment rule), difficulty and mode (text, or video with a spoken interviewer) — or
+// "Select this career", still in the matches; the Role Assessment rule) and mode (text, or video with a spoken interviewer) — or
 // resume the one in progress — and the history of past interviews (open report, delete) with a trend of the completed totals.
 
 const STATUS_VARIANT = { completed: 'advanced', in_progress: 'intermediate', abandoned: 'neutral', expired: 'developing' };
@@ -38,7 +38,7 @@ function InterviewHome({ onConsentRequired }) {
   const [options, setOptions] = useState(null);
   const [history, setHistory] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const [choice, setChoice] = useState({ roleId: '', difficulty: 'medium', mode: 'text' });
+  const [choice, setChoice] = useState({ roleId: '', mode: 'text' });
   const [start, setStart] = useState({ busy: false, error: '', resumeId: null });
   // Video mode: the browser must support speech recognition + synthesis and allow camera and microphone. The preview
   // stream is only shown here (never recorded) and is released when leaving video mode, starting or leaving the page.
@@ -126,7 +126,7 @@ function InterviewHome({ onConsentRequired }) {
         <section className="card p-6 space-y-3" data-testid="resume-card">
           <h2 className="font-semibold text-slate-900">You have an interview in progress</h2>
           <p className="text-sm text-slate-600">
-            {running.roleTitle} · {cap(running.difficulty)} · started {formatDate(running.createdAt)}. It expires 2 hours after it started.
+            {running.roleTitle} · started {formatDate(running.createdAt)}. It expires 2 hours after it started.
           </p>
           <Link to={`/interview/session/${running.id}`} className="btn-primary text-sm inline-flex items-center gap-1">
             <Play className="w-4 h-4" aria-hidden="true" /> Resume interview
@@ -159,20 +159,6 @@ function InterviewHome({ onConsentRequired }) {
                     </span>
                   )}
                 </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-700">Difficulty</legend>
-            <div className="flex flex-wrap gap-2">
-              {options.difficulties.map((d) => (
-                <label key={d} className={`rounded-lg border px-3 py-1.5 text-sm cursor-pointer ${choice.difficulty === d
-                  ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-700'}`}>
-                  <input type="radio" name="difficulty" value={d} checked={choice.difficulty === d} className="sr-only"
-                    onChange={() => setChoice((c) => ({ ...c, difficulty: d }))} />
-                  {cap(d)}
-                </label>
               ))}
             </div>
           </fieldset>
@@ -307,7 +293,6 @@ function History({ history, onChanged, onConsentRequired }) {
               <tr className="text-left text-slate-500 border-b border-slate-200">
                 <th className="py-2 pr-3 font-medium">Date</th>
                 <th className="py-2 pr-3 font-medium">Career</th>
-                <th className="py-2 pr-3 font-medium">Difficulty</th>
                 <th className="py-2 pr-3 font-medium">Mode</th>
                 <th className="py-2 pr-3 font-medium">Status</th>
                 <th className="py-2 pr-3 font-medium">Total</th>
@@ -319,7 +304,6 @@ function History({ history, onChanged, onConsentRequired }) {
                 <tr key={s.id} className="border-b border-slate-100" data-testid="history-row">
                   <td className="py-2 pr-3 text-slate-700">{formatDate(s.createdAt)}</td>
                   <td className="py-2 pr-3 text-slate-900">{s.roleTitle}</td>
-                  <td className="py-2 pr-3 text-slate-700">{cap(s.difficulty)}</td>
                   <td className="py-2 pr-3 text-slate-700">{cap(s.mode)}</td>
                   <td className="py-2 pr-3"><Badge variant={STATUS_VARIANT[s.status]}>{STATUS_LABELS[s.status] || s.status}</Badge></td>
                   <td className="py-2 pr-3 font-medium text-slate-900">{Number.isInteger(s.overall?.total) ? s.overall.total : '—'}</td>

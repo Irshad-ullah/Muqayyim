@@ -40,11 +40,11 @@ const id = (value) => encodeURIComponent(value);
 
 export const interviewService = {
   status: () => call('GET', '/status', undefined, 'Could not check mock interviews'),
-  // { roles: the selected careers still in the matches [{ roleId, title, requirements }], difficulties, modes,
+  // { roles: the selected careers still in the matches [{ roleId, title, requirements }], modes,
   //   questionCount, structure, maxFollowUps, timeLimitSec, followUpTimeLimitSec, graceSec, maxPerDay, maxAnswerChars,
   //   config: { blockPaste } }
   roles: () => call('GET', '/roles', undefined, 'Could not load the interview options'),
-  // { roleId, difficulty, mode } → the interview (questions without expected points); 403 ROLE_NOT_SELECTED
+  // { roleId, mode } → the interview (questions without expected points; one standard level, no difficulty); 403 ROLE_NOT_SELECTED
   create: (request) => call('POST', '/sessions', request, 'Could not start the interview'),
   list: () => call('GET', '/sessions', undefined, 'Could not load your interviews'),
   get: (sessionId) => call('GET', `/sessions/${id(sessionId)}`, undefined, 'Could not load the interview'),

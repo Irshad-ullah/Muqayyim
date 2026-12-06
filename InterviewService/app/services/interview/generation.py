@@ -1,26 +1,29 @@
 """
 The LLM calls of the mock interview (Module 8), through the copied LLM client (interview key profile):
 
-- plan(role, difficulty, avoid, user_id)          interview_questions@v7: the 7-slot plan (category + topic) and only
+- plan(role, avoid, user_id)                      interview_questions@v8: the 7-slot plan (category + topic) and only
                                                   question 1 in full; no cache, temperature 0.6
 - evaluate(ictx, question, answer_text, source, state, user_id)
-                                                  interview_answer_eval@v10: answerType (good / partial / off_topic /
+                                                  interview_answer_eval@v11: answerType (good / partial / off_topic /
                                                   dont_know / clarify_request / non_answer), scores, the next
                                                   interviewer move (followUp + basedOn), transition, note,
                                                   nextQuestion; no cache, temperature 0.2
 - evaluate_followup(ictx, question, answers, followups_asked, source, state, user_id)
-                                                  interview_followup_eval@v9: ONE combined evaluation of all the real
+                                                  interview_followup_eval@v10: ONE combined evaluation of all the real
                                                   answers to the question (same fields)
 
 state (the conversation on this question): {followUpsAsked, rephrasesSoFar, clarificationAsked, scaffoldAsked,
 curiosityAsked, topicTimeLeftSec, alreadyAddressed (points the candidate already covered), askedOnThisQuestion (the
 follow-ups / rephrasings already asked — a repeat is rejected: followup_repeated)} — the model decides when to stop probing; code enforces the time budget and a hidden
 safety cap. Every call counts toward the per-user daily quota only with INTERVIEW_LIMITS_ENABLED.
-- next_question(ictx, previous, user_id)          interview_next_question@v4: the next slot's question when the
+- next_question(ictx, previous, user_id)          interview_next_question@v5: the next slot's question when the
                                                   evaluation gave none (or none was made); temperature 0.5
-- report(session, user_id)                        interview_report@v6 (an interviewer's debrief; strengths from what the candidate did)
+- report(session, user_id)                        interview_report@v7 (an interviewer's debrief; strengths from what the candidate did)
 
-ictx (the interview context, built by sessions): {role: {title, requirements}, difficulty, plan: [{category, topic}],
+One standard level (no difficulty choice): questions are pitched at a job-ready candidate for the career, built on
+the role's skills (Core picks the candidate's own option where a requirement has alternatives).
+
+ictx (the interview context, built by sessions): {role: {title, requirements}, plan: [{category, topic}],
 next_slot: {slot, category, topic} | None, notes: [{question, note}], asked: [question texts], used_transitions, used_scaffolds} —
 notes, never the candidate's earlier answers. All user text goes through prompts.data_block (minimised, delimited).
 
@@ -64,7 +67,6 @@ def _role_block(role: dict) -> str:
 def _context_values(ictx: dict) -> dict:
     return {
         "role": _role_block(ictx["role"]),
-        "interview": data_block("interview", {"difficulty": ictx["difficulty"]}),
         "plan": data_block("plan", list(ictx["plan"])),
         "next_slot": data_block("next_slot", ictx.get("next_slot")),
         "notes": data_block("notes", list(ictx.get("notes") or [])),
@@ -86,11 +88,10 @@ def _quota() -> bool:
     return settings.INTERVIEW_LIMITS_ENABLED
 
 
-async def plan(role: dict, difficulty: str, avoid: List[str], user_id: str):
+async def plan(role: dict, avoid: List[str], user_id: str):
     """→ (plan [{category, topic}] in STRUCTURE order, question 1 (NextQuestion), prompt_ref)"""
     values = {
         "role": _role_block(role),
-        "interview": data_block("interview", {"difficulty": difficulty}),
         "order": data_block("order", list(cfg.STRUCTURE)),
         "avoid": data_block("avoid", list(avoid)),
     }
@@ -185,7 +186,7 @@ async def report(session: dict, user_id: str):
                         "scores": ev.get("scores") or {}, "feedback": ev.get("feedback") or "", "note": q.get("note")})
     values = {
         "interview": data_block("interview", {"role": session.get("roleTitle") or session.get("domain"),
-                                              "difficulty": session["difficulty"], "mode": session["mode"],
+                                              "mode": session["mode"],
                                               "overall": session.get("overall") or {}}),
         "results": data_block("results", results),
     }

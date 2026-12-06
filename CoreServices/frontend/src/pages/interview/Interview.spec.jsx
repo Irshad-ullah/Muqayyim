@@ -35,7 +35,7 @@ const FE = 'curated:frontend-developer';
 const DA = 'curated:data-analyst';
 const OPTIONS = {
   roles: [{ roleId: FE, title: 'Frontend Developer', requirements: ['React', 'CSS', 'JavaScript', 'HTTP', 'Git'] },
-    { roleId: DA, title: 'Data Analyst', requirements: ['SQL', 'Excel'] }], difficulties: ['easy', 'medium', 'hard'], modes: ['text', 'video'],
+    { roleId: DA, title: 'Data Analyst', requirements: ['SQL', 'Excel'] }], modes: ['text', 'video'],
   questionCount: 7, timeLimitSec: 120, followUpTimeLimitSec: 90, maxAnswerChars: 3000, config: { blockPaste: false },
 };
 const CATS = ['behavioural', 'technical', 'technical', 'technical', 'problem_solving', 'problem_solving', 'behavioural'];
@@ -95,13 +95,16 @@ describe('setup page', () => {
     const cards = await screen.findAllByTestId('role-card');
     expect(cards.map((c) => c.textContent)).toEqual(['Frontend DeveloperReact · CSS · JavaScript · HTTP · +1 more', 'Data AnalystSQL · Excel']);
     fireEvent.click(screen.getByRole('button', { name: /Data Analyst/ }));
-    fireEvent.click(screen.getByLabelText('Hard'));
+    // one standard level: no difficulty selector
+    expect(screen.queryByText('Difficulty')).toBeNull();
+    for (const level of ['Easy', 'Medium', 'Hard']) expect(screen.queryByLabelText(level)).toBeNull();
+    expect(document.querySelector('input[name="difficulty"]')).toBeNull();
     expect(screen.getByLabelText('Video (spoken interview)').disabled).toBe(false);
     expect(screen.getByTestId('setup-notice').textContent).toMatch('7 questions · about 2 minutes each · answers are evaluated by AI');
     fireEvent.click(screen.getByRole('button', { name: 'Start interview' }));
     expect(screen.getByText(/Preparing your questions… this can take up to a minute/)).toBeTruthy();
     await screen.findByTestId('interview-room');
-    expect(interviewService.create).toHaveBeenCalledWith({ roleId: DA, difficulty: 'hard', mode: 'text' });
+    expect(interviewService.create).toHaveBeenCalledWith({ roleId: DA, mode: 'text' }); // no difficulty sent
   });
 
   test('shows "Resume interview" instead of Start when one is in progress', async () => {
@@ -110,6 +113,7 @@ describe('setup page', () => {
     const resume = await screen.findByRole('link', { name: /Resume interview/ });
     expect(resume.getAttribute('href')).toBe('/interview/session/run1');
     expect(screen.queryByRole('button', { name: 'Start interview' })).toBeNull();
+    expect(screen.getByTestId('resume-card').textContent).not.toMatch(/Easy/); // an old session's difficulty is not shown
   });
 
   test('without selected careers: a link to Career Matches instead of the setup', async () => {
@@ -126,7 +130,7 @@ describe('setup page', () => {
     renderAt('/interview');
     fireEvent.click(await screen.findByRole('button', { name: 'Start interview' }));
     expect((await screen.findByTestId('start-error')).textContent).toMatch('no longer one of your selected careers');
-    expect(interviewService.create).toHaveBeenCalledWith({ roleId: FE, difficulty: 'medium', mode: 'text' });
+    expect(interviewService.create).toHaveBeenCalledWith({ roleId: FE, mode: 'text' });
     await waitFor(() => expect(interviewService.roles).toHaveBeenCalledTimes(2));
   });
 
@@ -146,6 +150,8 @@ describe('setup page', () => {
     const rows = await screen.findAllByTestId('history-row');
     expect(within(rows[0]).getByRole('link', { name: 'Open report' }).getAttribute('href')).toBe('/interview/report/d1');
     expect(screen.getByTestId('trend-chart')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Difficulty' })).toBeNull(); // old sessions: difficulty not shown
+    expect(rows[0].textContent).not.toMatch(/Medium/);
     fireEvent.click(within(rows[0]).getByRole('button', { name: /Delete the Cloud Engineer interview/ }));
     const dialog = screen.getByTestId('delete-confirm');
     expect(interviewService.remove).not.toHaveBeenCalled();
@@ -454,7 +460,8 @@ describe('report page', () => {
     expect((await screen.findByTestId('overall-total')).textContent).toMatch('65');
     expect(screen.getByTestId('score-confidence').textContent).toMatch('N/A in text mode');
     expect(screen.getByTestId('score-technical').textContent).toMatch('72');
-    expect(screen.getByTestId('report').textContent).toMatch('Frontend Developer · Medium · Text mode');
+    expect(screen.getByTestId('report').textContent).toMatch('Frontend Developer · Text mode'); // the old session's 'medium' is not shown
+    expect(screen.getByTestId('report').textContent).not.toMatch(/Medium/);
     expect(within(screen.getByTestId('strengths')).getAllByRole('listitem')).toHaveLength(3);
     expect(screen.getByText('Clear structure')).toBeTruthy();
     const reviews = screen.getAllByTestId('question-review');

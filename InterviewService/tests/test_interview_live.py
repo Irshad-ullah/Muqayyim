@@ -219,7 +219,7 @@ async def test_live_answer_type_accuracy_on_a_varied_set(real_db, monkeypatch): 
     monkeypatch.setattr(settings, "GEMINI_API_KEY_INTERVIEW", key)
     await llm_client.ensure_llm_indexes(real_db)
     llm_client.use_llm_client(LLMClient(GeminiProvider(key, settings.LLM_MODEL, settings.LLM_BASE_URL), db=real_db))
-    ictx = {"role": {"title": ROLE["title"], "requirements": ROLE["requirements"]}, "difficulty": "easy",
+    ictx = {"role": {"title": ROLE["title"], "requirements": ROLE["requirements"]},
             "plan": [{"category": c, "topic": f"slot {i + 1}"} for i, c in enumerate(cfg.STRUCTURE)], "next_slot": None,
             "notes": [], "asked": [], "avoid": [], "used_transitions": []}
     state = {"followUpsAsked": 0, "rephrasesSoFar": 0, "clarificationAsked": False, "scaffoldAsked": False,

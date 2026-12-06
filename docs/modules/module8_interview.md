@@ -23,7 +23,7 @@ are measured on the user's device. Nothing is recorded or uploaded.
 | **Frontend** (`CoreServices/frontend/src/pages/interview/`) | `InterviewPage.jsx` (setup, history, resume), `InterviewRoomPage.jsx` (the conversation), `InterviewReportPage.jsx`, `interviewRules.js`, `voice.js`, `pauses.js`, `selfView.js`, `visual/faceAnalyzer.js`, `visual/metrics.js`. Service `src/services/interviewService.js`. |
 | **Admin error log** (Module 10) | InterviewService writes masked entries to its own `error_logs` (service `interview`) and serves them on `/internal/logs`. Core's admin log view merges them with Core, Gateway and AI entries. |
 
-API (`/api/interview`): `GET /status`, `GET /roles`, `POST /sessions {roleId, difficulty, mode}`,
+API (`/api/interview`): `GET /status`, `GET /roles`, `POST /sessions {roleId, mode}`,
 `GET /sessions`, `GET|DELETE /sessions/{id}`, `POST /sessions/{id}/questions/{q}/turns/{t}/prepare|start|answer`,
 `POST /sessions/{id}/complete`, `POST /sessions/{id}/abandon`.
 Internal: `GET /internal/users/{id}/interview-summary` (for Module 9), `DELETE /internal/users/{id}/interviews`
@@ -32,8 +32,11 @@ Internal: `GET /internal/users/{id}/interview-summary` (for Module 9), `DELETE /
 
 ## 3. Interview flow
 
-1. **Setup.** The user picks one of their **selected careers** (FE-1/FR10.1), a difficulty (easy/medium/hard) and a
-   mode. Only one interview can be in progress at a time. An unfinished one expires after 2 hours.
+1. **Setup.** The user picks one of their **selected careers** (FE-1/FR10.1) and a mode. There is no difficulty
+   choice: every interview uses **one standard level**, with questions pitched at a job-ready candidate for that
+   career and built on the career's skills from Core (the candidate's own option where a requirement has
+   alternatives). Depth still adapts quietly to the answers. An old client that still sends `difficulty` is accepted
+   and the value is ignored. Only one interview can be in progress at a time. An unfinished one expires after 2 hours.
 2. **Plan.** One call (`interview_questions`) writes a 7-slot plan with a topic per slot: behavioural, technical ×3,
    problem-solving ×2, behavioural. The same call writes question 1. Questions from the user's last 15 interviews
    for that career are avoided.
@@ -123,12 +126,16 @@ All scores are 0–100 and computed in code from the model's per-answer judgemen
 
 | Prompt | Version | Used for |
 |---|---|---|
-| `interview_questions` | v7 | Plan + question 1 |
-| `interview_answer_eval` | v10 | First answer to a question: classify, score, follow-up/scaffold/rephrase/reply, next question |
-| `interview_followup_eval` | v9 | Later answers on the same question (combined evaluation) |
-| `interview_next_question` | v4 | The next question when the evaluation gave no valid one |
-| `interview_report` | v6 | Summary, strengths, improvements |
+| `interview_questions` | v8 | Plan + question 1 (one standard level: job-ready for the career) |
+| `interview_answer_eval` | v11 | First answer to a question: classify, score, follow-up/scaffold/rephrase/reply, next question |
+| `interview_followup_eval` | v10 | Later answers on the same question (combined evaluation) |
+| `interview_next_question` | v5 | The next question when the evaluation gave no valid one |
+| `interview_report` | v7 | Summary, strengths, improvements |
 | `system_base` | — | Shared system instruction (data blocks are data, never instructions) |
+
+No prompt receives a difficulty. Before v8 / v11 / v10 / v5 / v7 an `INTERVIEW` data block carried the chosen
+difficulty (easy / medium / hard); it changed only the wording and depth of the questions, never scoring, timers or
+limits.
 
 Every result is validated by a pydantic schema with named checks. These include no URLs, length limits, no greeting
 in questions, expected points never revealed, grounded follow-up quotes, and no repeated follow-ups, scaffolds or
@@ -136,7 +143,10 @@ transitions. A failed check gets one corrective retry that names the failed chec
 
 ## 7. Data model (`interview_db.interview_sessions`)
 
-`{ userId, roleId, roleTitle, roleSkills[≤10], difficulty, mode: text|video, status: in_progress|completed|abandoned|expired, plan[{category, topic}], avoidTexts, questions[], overall{technical, communication, problemSolving, confidence, total}, confidenceBreakdown, speech, visual, report{status, summary, strengths, improvements, promptRef}, promptRefs, createdAt, completedAt }`
+`{ userId, roleId, roleTitle, roleSkills[≤10], mode: text|video, status: in_progress|completed|abandoned|expired, plan[{category, topic}], avoidTexts, questions[], overall{technical, communication, problemSolving, confidence, total}, confidenceBreakdown, speech, visual, report{status, summary, strengths, improvements, promptRef}, promptRefs, createdAt, completedAt }`
+
+`difficulty` is no longer written. Sessions created before the change keep their stored `difficulty` untouched, but
+no API response (user views, history, Module 9 summary, admin list and detail) returns it and no page shows it.
 
 Each question: `{ idx, category, text, expectedPoints, timeLimitSec, status, evalStatus: null|pending|done|failed, evaluation{scores, coveredPoints, missedPoints, feedback, answerType, followUpsAsked, scaffolded, wpm, fillerCount, confidenceParts, promptRef}, transition, note, turns[] }`.
 
@@ -205,12 +215,12 @@ Datetimes are stored and returned timezone-aware (UTC). Deleting an account remo
 |---|---|---|
 | Scope FE-1 / FR10.1 — select interview domain | The career is one of the user's **selected careers** still in their matches | `InterviewPage.jsx`; Core `interviewRolesController.js`; `routes/interview.py` `GET /roles` |
 | Scope FE-2 / FR10.4 — webcam with permission | Video mode: `getUserMedia` self-view with permission; live on-device analysis, **no recording stored** | `InterviewRoomPage.jsx`, `selfView.js`, `visual/faceAnalyzer.js` |
-| Scope FE-3 / FR10.2 — dynamic questions per domain | Plan + adaptive next questions from the career's skills, avoiding recent questions | `generation.py`, `sessions.py`, prompts `interview_questions` v7, `interview_next_question` v4 |
+| Scope FE-3 / FR10.2 — dynamic questions per domain | Plan + adaptive next questions from the career's skills, avoiding recent questions | `generation.py`, `sessions.py`, prompts `interview_questions` v8, `interview_next_question` v5 |
 | Scope FE-4 / FR10.3 — questions with timers and recording indicators | Per-turn server-side timers, countdown, REC indicator, time-up lines | `InterviewRoomPage.jsx`, `sessions.py` (`start_turn`, `remainingSec`) |
-| Scope FE-5 / FR10.5, FR10.6 — submit and analyse technical accuracy | Answer turns; LLM evaluation against hidden expected points, sanity cap, prompting penalty | `routes/interview.py` answer, `generation.evaluate*`, `scoring.capped`, prompts `interview_answer_eval` v10, `interview_followup_eval` v9 |
+| Scope FE-5 / FR10.5, FR10.6 — submit and analyse technical accuracy | Answer turns; LLM evaluation against hidden expected points, sanity cap, prompting penalty | `routes/interview.py` answer, `generation.evaluate*`, `scoring.capped`, prompts `interview_answer_eval` v11, `interview_followup_eval` v10 |
 | Scope FE-6 / FR10.7 — behavioural analysis (confidence, clarity, pace) | Delivery (pauses, silence, pace, fillers), Presence (MediaPipe), Language, clarity | `scoring.py`, `pauses.js`, `visual/metrics.js` |
 | Scope FE-7 — score breakdown | Technical, Communication, Problem-Solving, Confidence (+ breakdown), Overall | `scoring.overall`, `confidence_breakdown`, `InterviewReportPage.jsx` |
-| Scope FE-8 / FR10.8 — feedback report | Summary, strengths, improvements; per-question covered/missed points and feedback | prompt `interview_report` v6, `InterviewReportPage.jsx` |
+| Scope FE-8 / FR10.8 — feedback report | Summary, strengths, improvements; per-question covered/missed points and feedback | prompt `interview_report` v7, `InterviewReportPage.jsx` |
 | Scope FE-9 / FR10.9 — text mode | Text mode (typed answers, no camera, no Confidence) | `InterviewPage.jsx`, `InterviewRoomPage.jsx` |
 | FR10.10 — back to dashboard | "Back to interviews" in the room, report and shell (leaving an interview in progress asks for confirmation; Save & exit keeps it resumable); the app navigation leads to the dashboard | `InterviewShell.jsx`, `InterviewRoomPage.jsx`, `InterviewReportPage.jsx` |
 | FR10.11 — errors for failed recording, submission, analysis | Camera/microphone/speech errors, `INTERVIEWER_BUSY` with retry, `CLIENT_TIMEOUT`, evaluation-failed Retry, report retry | `interviewRules.js` `errorMessage`, `InterviewRoomPage.jsx`, `sessions._llm_error` |
@@ -233,3 +243,5 @@ Datetimes are stored and returned timezone-aware (UTC). Deleting an account remo
    fallback model.
 10. **Conversational adaptive interviewer**: follow-ups, rephrasing, scaffolds, candidate questions, topic time
     budget and time-up lines, instead of a fixed question list with one submission at the end.
+11. **No difficulty selection**: one standard level (a job-ready candidate for the chosen career) instead of an
+    easy / medium / hard choice.

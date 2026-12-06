@@ -205,7 +205,7 @@ async def env(real_db, monkeypatch):  # noqa: F811
 
 async def new_interview(env, mode="text", user=USER, role=WEB):
     env.provider.push(smart)
-    res = await env.call("POST", "/api/interview/sessions", user, {"roleId": role, "difficulty": "medium", "mode": mode})
+    res = await env.call("POST", "/api/interview/sessions", user, {"roleId": role, "mode": mode})  # no difficulty (removed)
     assert res.status_code == 201, res.text
     return res.json()["data"]
 
@@ -234,7 +234,55 @@ async def test_the_plan_has_seven_slots_and_only_question_1_is_written(env):
     assert [s["category"] for s in stored["plan"]] == cfg.STRUCTURE and len({s["topic"] for s in stored["plan"]}) == 7
     req = env.provider.requests[0]
     assert data_section(req.prompt, "order") == cfg.STRUCTURE and len(env.provider.requests) == 1
-    assert stored["promptRefs"]["questions"] == "interview_questions@v7"
+    assert stored["promptRefs"]["questions"] == "interview_questions@v8"
+
+
+# ── one standard level: no difficulty choice ─────────────────────────────────────────────────────────────
+async def test_create_without_difficulty_one_standard_level_and_no_difficulty_in_any_prompt(env):
+    data = await new_interview(env)  # the request carries no difficulty
+    assert "difficulty" not in data
+    stored = await env.db.interview_sessions.find_one({})
+    assert "difficulty" not in stored
+    plan_prompt = env.provider.requests[0].prompt
+    assert "job-ready candidate for this career" in plan_prompt and "<<<DATA interview>>>" not in plan_prompt
+    assert "difficulty" not in plan_prompt.lower() and '"easy"' not in plan_prompt
+    await start(env, data["id"], 0)
+    env.provider.push(smart)
+    assert (await answer(env, data["id"], 0)).status_code == 200
+    for req in env.provider.requests[1:]:
+        assert "difficulty" not in req.prompt.lower() and "<<<DATA interview>>>" not in req.prompt
+    roles = (await env.call("GET", "/api/interview/roles")).json()["data"]
+    assert "difficulties" not in roles
+
+
+async def test_an_old_client_sending_difficulty_still_works_and_it_is_ignored(env):
+    for value in ("hard", "anything"):
+        env.provider.push(smart)
+        res = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "difficulty": value, "mode": "text"})
+        assert res.status_code == 201, res.text
+        assert "difficulty" not in res.json()["data"]
+        stored = await env.db.interview_sessions.find_one({"_id": ObjectId(res.json()["data"]["id"])})
+        assert "difficulty" not in stored and "difficulty" not in env.provider.requests[-1].prompt.lower()
+        await env.call("POST", f"/api/interview/sessions/{res.json()['data']['id']}/abandon")
+    unknown = await env.call("POST", "/api/interview/sessions", body={"roleId": WEB, "mode": "text", "level": "x"})
+    assert unknown.status_code == 422  # other unknown fields are still refused
+
+
+async def test_old_sessions_with_a_stored_difficulty_still_load_and_continue(env):
+    done = await env.db.interview_sessions.insert_one({**_done(USER, WEB, "Web Developer", 70, 1), "createdAt": env.now(),
+                                                       "plan": [], "questions": []})  # a completed pre-change session
+    data = await new_interview(env)
+    await env.db.interview_sessions.update_one({"_id": ObjectId(data["id"])}, {"$set": {"difficulty": "hard"}})  # pre-change
+    listed = (await env.call("GET", "/api/interview/sessions")).json()["data"]
+    assert len(listed) == 2 and all("difficulty" not in s for s in listed)
+    old = await env.call("GET", f"/api/interview/sessions/{done.inserted_id}")
+    assert old.status_code == 200 and "difficulty" not in old.json()["data"]
+    await start(env, data["id"], 0)
+    env.provider.push(smart)
+    assert (await answer(env, data["id"], 0)).status_code == 200  # an in-progress old session continues
+    assert "difficulty" not in env.provider.requests[-1].prompt.lower()
+    kept = await env.db.interview_sessions.find_one({"_id": done.inserted_id})
+    assert kept["difficulty"] == "medium"  # stored value untouched
 
 
 async def test_an_invalid_plan_gets_one_retry_then_503_not_counted(env):
@@ -1031,10 +1079,10 @@ async def test_summary_history_is_the_last_20_oldest_first(env):
     data = await sessions.summary_for(env.db, USER)
     history = data["history"]
     assert len(history) == 20 and [h["total"] for h in history] == list(range(5, 25))
-    assert set(history[0]) == {"sessionId", "completedAt", "roleId", "roleTitle", "difficulty", "mode", "technical",
+    assert set(history[0]) == {"sessionId", "completedAt", "roleId", "roleTitle", "mode", "technical",
                                "communication", "problemSolving", "confidence", "total"}
     newest = await env.db.interview_sessions.find_one({"overall.total": 24})
-    assert history[-1]["sessionId"] == str(newest["_id"]) and history[-1]["difficulty"] == "medium"
+    assert history[-1]["sessionId"] == str(newest["_id"]) and "difficulty" not in history[-1]  # stored on old sessions, never shown
     assert history[-1]["mode"] == "text"
     empty = await sessions.summary_for(env.db, OTHER)
     assert empty["byRole"] == [] and empty["history"] == [] and empty["latest"] is None
@@ -1148,7 +1196,7 @@ def test_prompt_rules_notes_only_stricter_coverage_and_debrief():
         assert "EXPLICITLY AND CORRECTLY" in body and "next(err)" in body and "STATE.alreadyAddressed" in body
         assert "I already said" in body
     report = prompts.load("interview_report")
-    assert report.version == "6" and "interviewer's debrief" in report.template
+    assert report.version == "7" and "interviewer's debrief" in report.template
     assert "Do not count follow-ups" in report.template and "what to practise" in report.template
 
 
@@ -1206,7 +1254,7 @@ def test_a_video_interview_without_any_spoken_answer_has_no_confidence():
 
 
 def test_transition_variety_rule_in_the_evaluation_prompts():
-    for name, version in (("interview_answer_eval", "10"), ("interview_followup_eval", "9")):
+    for name, version in (("interview_answer_eval", "11"), ("interview_followup_eval", "10")):
         p = prompts.load(name)
         assert p.version == version and "STATE.recentTransitions" in p.template and '"Okay." / "Thanks." / "Right."' in p.template
 
@@ -1857,7 +1905,7 @@ async def test_admin_list_filters_and_pages(env):
         if t >= sessions.karachi_day_start(at))
     assert (await get(**{"to": "2000-01-01"})).json()["data"]["total"] == 0
     item = page1["items"][0]
-    assert set(item) == {"id", "userId", "roleId", "roleTitle", "difficulty", "mode", "status", "createdAt", "completedAt",
+    assert set(item) == {"id", "userId", "roleId", "roleTitle", "mode", "status", "createdAt", "completedAt",
                          "total", "questionCount", "stuck", "endedByAdmin"}
     for bad in ({"userId": "x"}, {"roleId": "nope"}, {"status": "done"}, {"limit": 500}):
         assert (await get(**bad)).status_code == 422, bad

@@ -113,7 +113,7 @@ function Report({ session, onUpdated, onConsentRequired }) {
   return (
     <div className="space-y-5" data-testid="report">
       <p className="text-sm text-slate-600">
-        {session.roleTitle} · {cap(session.difficulty)} · {cap(session.mode)} mode · {formatDate(session.completedAt || session.createdAt)}
+        {session.roleTitle} · {cap(session.mode)} mode · {formatDate(session.completedAt || session.createdAt)}
       </p>
 
       <section className="card p-6 space-y-4" aria-labelledby="scores-title">

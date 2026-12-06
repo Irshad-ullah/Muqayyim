@@ -34,7 +34,7 @@ def _stuck(doc: dict, at: datetime) -> bool:
 
 
 def list_item(doc: dict, at: datetime) -> dict:
-    return {"id": str(doc["_id"]), "userId": doc.get("userId"), **_role(doc), "difficulty": doc.get("difficulty"),
+    return {"id": str(doc["_id"]), "userId": doc.get("userId"), **_role(doc),
             "mode": doc.get("mode"), "status": doc.get("status"), "createdAt": _aware(doc.get("createdAt")),
             "completedAt": _aware(doc.get("completedAt")), "total": _total(doc),
             "questionCount": len(doc.get("questions") or []), "stuck": _stuck(doc, at),
@@ -96,7 +96,7 @@ async def list_sessions(db, *, user_id: Optional[str] = None, role_id: Optional[
     page = max(1, page)
     total = await db[SESSIONS].count_documents(query)
     at = sessions.now()
-    cursor = (db[SESSIONS].find(query, {"userId": 1, "roleId": 1, "roleTitle": 1, "domain": 1, "difficulty": 1, "mode": 1,
+    cursor = (db[SESSIONS].find(query, {"userId": 1, "roleId": 1, "roleTitle": 1, "domain": 1, "mode": 1,
                                         "status": 1, "createdAt": 1, "completedAt": 1, "overall": 1, "questions.idx": 1,
                                         "endedByAdmin": 1})
               .sort([("createdAt", -1), ("_id", -1)]).skip((page - 1) * limit).limit(limit))

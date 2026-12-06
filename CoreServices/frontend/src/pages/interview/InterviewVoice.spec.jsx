@@ -95,7 +95,7 @@ const session = (over = {}) => ({
   questions: CATS.map((_, idx) => question(idx)), config: { blockPaste: false }, ...over,
 });
 const OPTIONS = { roles: [{ roleId: 'curated:fe', title: 'Frontend Developer', requirements: ['React'] }],
-  difficulties: ['easy', 'medium', 'hard'], modes: ['text', 'video'], questionCount: 7, timeLimitSec: 120 };
+  modes: ['text', 'video'], questionCount: 7, timeLimitSec: 120 };
 
 const renderAt = (path) => render(
   <MemoryRouter initialEntries={[path]}>
@@ -148,7 +148,7 @@ describe('setup: video mode', () => {
     expect(screen.getByTestId('video-notice').textContent).toBe("Your camera is shown only to you and is never recorded. Your spoken "
       + "answers are converted to text by your browser's speech service; only the text is sent for evaluation.");
     fireEvent.click(screen.getByRole('button', { name: 'Start interview' }));
-    await waitFor(() => expect(interviewService.create).toHaveBeenCalledWith({ roleId: 'curated:fe', difficulty: 'medium', mode: 'video' }));
+    await waitFor(() => expect(interviewService.create).toHaveBeenCalledWith({ roleId: 'curated:fe', mode: 'video' }));
     expect(track.stop).toHaveBeenCalled(); // the preview is released (the room opens its own camera)
   });
 

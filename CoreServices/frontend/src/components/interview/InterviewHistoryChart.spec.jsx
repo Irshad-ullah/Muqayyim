@@ -54,13 +54,14 @@ describe('interview history chart', () => {
     expect(dotKeys()).toEqual(['#1', '#2', '#3']); // one dot per interview, same-day ones included
   });
 
-  test('the tooltip shows the hovered point\'s own values, date AND time in Karachi, career, difficulty, mode, N/A', () => {
+  test('the tooltip shows the hovered point\'s own values, date AND time in Karachi, career, mode (never a difficulty), N/A', () => {
     const rows = chartRows(POINTS);
     render(<HistoryTooltipContent active payload={[{ payload: rows[1] }]} />);
     const tip = screen.getByTestId('history-tooltip');
     expect(within(tip).getByTestId('tooltip-total').textContent).toBe('46'); // the point at 46, not its same-day neighbour (36)
     expect(tip.textContent).toContain('Interview #2 · 4 Dec 2026, 11:05');
-    expect(tip.textContent).toContain('Web Developer · Hard · Video');
+    expect(tip.textContent).toContain('Web Developer · Video'); // the old session's stored 'hard' is not shown
+    expect(tip.textContent).not.toMatch(/Hard/);
     expect(tip.textContent).toContain('Technical: 50');
     expect(tip.textContent).toContain('Communication: 40');
     expect(tip.textContent).toContain('Problem-Solving: 44');
@@ -121,6 +122,7 @@ describe('interview history chart', () => {
       { id: 'd', status: 'completed', completedAt: '2026-12-04T07:00:00Z', overall: { total: null } },
     ];
     expect(pointsFromSessions(sessions).map((p) => p.id)).toEqual(['a']);
+    expect(pointsFromSessions(sessions)[0]).not.toHaveProperty('difficulty');
     expect(pointsFromHistory([{ sessionId: 'x', completedAt: '2026-12-04T04:00:00Z', total: 50, technical: 50 }])[0].id).toBe('x');
   });
 
