@@ -1990,3 +1990,15 @@ uncommitted) — **PASS**.
   test checked the old wording.
 - **Problems found by testing:** none.
 - **Manual checks:** not recorded.
+
+## README refresh — current architecture (2026-12-06) (docs only)
+
+**Date:** 2026-12-06 · branch `docs/readme-update`, commit "docs: update README to current architecture" (on top of
+`cbfab6f`).
+
+- **What changed:** `README.md` only — architecture (gateway :8080, Core :3000 with the React + Vite frontend :5174,
+  AIServices :8000, InterviewService :8100, MongoDB `core_db` / `ai_db` / `interview_db`, FAISS role-skill index,
+  Gemini key profiles by variable name), gateway route table, the 10 modules, setup / run steps, `.env.example`
+  files (variable names only, no values), `run_all_tests` and the latest run's counts.
+- **Automated tests:** not re-run (no code changed); the README quotes run `2026-12-06T123137-d9f0610` — PASS.
+- **New test files:** none. **Problems found by testing:** none. **Manual checks:** not recorded.
