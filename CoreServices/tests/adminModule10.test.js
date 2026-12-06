@@ -83,6 +83,7 @@ beforeEach(() => {
 test('FR12.1: the summary has interviews conducted, generated CVs and quizzes taken / passed', async () => {
   const s = (await asAdmin(request(app).get('/api/admin/dashboard/summary'))).body.summary;
   expect(s).toMatchObject({ interviewsConducted: 6, interviewsTotal: 9, cvsGenerated: 1, quizzesTaken: 2, quizzesPassed: 1 });
+  expect(typeof s.confirmedCVs).toBe('number'); // cvStatus 'verified' count, shown as "Confirmed"
   expect(s).not.toHaveProperty('learningProgress'); // stale "not_available" placeholders removed
   expect(s).not.toHaveProperty('careerMatches');
 });

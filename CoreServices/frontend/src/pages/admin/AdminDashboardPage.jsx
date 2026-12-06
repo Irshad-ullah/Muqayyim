@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { cvStatusLabel, cvStatusAdminTitle } from '../../constants/cvStatus.js';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 
 
-function StatCard({ icon: Icon, label, value, color, sub }) {
+function StatCard({ icon: Icon, label, value, color, sub, subTitle }) {
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-start gap-4">
       <div className={`w-11 h-11 rounded-lg flex items-center justify-center flex-shrink-0 ${color}`}>
@@ -33,7 +34,7 @@ function StatCard({ icon: Icon, label, value, color, sub }) {
             : value ?? '—'}
         </p>
         <p className="text-sm text-slate-500 mt-0.5">{label}</p>
-        {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
+        {sub && <p className="text-xs text-slate-400 mt-1" title={subTitle}>{sub}</p>}
       </div>
     </div>
   );
@@ -211,11 +212,14 @@ export default function AdminDashboardPage() {
             value={summary?.uploadedCVs}
             color="bg-violet-600"
           />
+          {/* Read successfully (ready to review + confirmed); the confirmed part uses the shared CV status label. */}
           <StatCard
             icon={CheckCircle}
-            label="CVs Parsed"
+            label="CVs Read"
             value={summary?.parsedCVs}
             color="bg-emerald-600"
+            sub={typeof summary?.confirmedCVs === 'number' ? `${summary.confirmedCVs} ${cvStatusLabel('verified', 'admin')}` : undefined}
+            subTitle={cvStatusAdminTitle('verified')}
           />
           <StatCard
             icon={Github}

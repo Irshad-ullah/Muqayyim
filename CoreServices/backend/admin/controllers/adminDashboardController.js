@@ -36,7 +36,8 @@ export const getDashboardSummary = async (req, res) => {
 
         // Module 2 — CV Parsing
         uploadedCVs: metrics.cv?.totalUploaded ?? 0,
-        parsedCVs: metrics.cv?.parsedCVs ?? 0,
+        parsedCVs: metrics.cv?.parsedCVs ?? 0, // read successfully: ready to review + confirmed
+        confirmedCVs: metrics.cv?.verifiedCVs ?? 0, // cvStatus 'verified': the user reviewed and saved the data
 
         // Module 3 — Profile Builder
         githubConnected: metrics.users?.githubConnected ?? 0,

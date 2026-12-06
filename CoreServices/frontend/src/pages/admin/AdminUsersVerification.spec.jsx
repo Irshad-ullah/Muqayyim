@@ -54,6 +54,19 @@ describe('email verification on the Users page', () => {
     expect(badge('unmigrated@example.com').title).toMatch(/Legacy.*not migrated/);
   });
 
+  test('CV status column: "Confirmed" with its tooltip, "Ready to review" (shared labels)', async () => {
+    adminService.getUsers.mockResolvedValue({ data: [
+      user('c1', 'confirmed@example.com', { cvStatus: 'verified' }),
+      user('c2', 'review@example.com', { cvStatus: 'parsed' }),
+    ], pagination: { total: 2, page: 1, limit: 15, pages: 1 } });
+    render(<AdminUsersPage />);
+    await screen.findByText('confirmed@example.com');
+    const cv = (email) => within(row(email)).getByTestId('cv-status');
+    expect(cv('confirmed@example.com').textContent).toBe('Confirmed');
+    expect(cv('confirmed@example.com').title).toBe('User reviewed and saved the data extracted from their CV');
+    expect(cv('review@example.com').textContent).toBe('Ready to review');
+  });
+
   test('actions only for unverified users', async () => {
     render(<AdminUsersPage />);
     await screen.findByText('waiting@example.com');
