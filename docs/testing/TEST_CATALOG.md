@@ -285,6 +285,7 @@ Paths: Core = `CoreServices/tests/`, Interview = `InterviewService/tests/`, GW =
 | Admin API has no stale module placeholders: `GET /api/admin/system/status` returns no hard-coded `modules` map; the dashboard summary has no `learningProgress` / `careerMatches`; the client no longer calls `/system/status` | Core `adminModule10.test.js` (`system status has no hard-coded module list`, summary test); FE `AdminModule10.spec.jsx` (Module Status) | integration + component | pass |
 | Admin sidebar: full height; logo and sign-out fixed, only the nav list scrolls | FE `components/admin/AdminLayout.spec.jsx` (default width and nav-only scrolling); manual headless check at 600 px (TEST_LOG) | component + manual | pass |
 | Admin sidebar resizable: drag the edge or keyboard (arrows, Shift, Home / End), 200–400 px, remembered in the browser, double-click resets, bad saved value → default / clamped | FE `components/admin/AdminLayout.spec.jsx` (4) | component + unit | pass |
+| Test infrastructure: Core suites tolerate a slow server / test-database start (Jest `testTimeout` 30 s, one shared setting) | all Core suites (`CoreServices/package.json` → `jest.testTimeout`); e.g. `adminTaxonomy.test.js`, `adminLogs.test.js` | config | pass |
 
 ## LLM integration (12)
 

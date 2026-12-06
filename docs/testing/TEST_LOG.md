@@ -1877,3 +1877,22 @@ sidebar nav list" and "feat(admin): resizable sidebar" (on top of `acc37bb`) · 
 - **Manual checks:** headless Chrome, window 1280 × 600 (viewport 502 px), the built CSS on a copy of the sidebar
   markup, page scrolled 800 px: sidebar top 0, footer bottom 502, nav scrolls (618 px of content in 308 px). Dragging
   in the real app: not recorded.
+
+## Core tests — hook timeout raised to fix slow-setup flakes (2026-12-06) (recorded)
+
+**Date:** 2026-12-06 · branch `feature/module10-admin-complete`, commit "test(core): longer setup timeout for DB-backed
+suites" (on top of `2498558`) · test run `2026-12-06T102617-2498558` (all suites, with the change uncommitted) —
+**PASS**.
+
+- **What changed (test infrastructure only):** hook timeout raised to fix slow-setup flakes. Core's Jest config
+  (`CoreServices/package.json` → `jest.testTimeout`) is now 30 000 ms instead of Jest's 5 000 ms default, set once for
+  every suite. Jest has no hook-only setting, so the same limit also applies to individual tests. No app code or test
+  assertions changed.
+- **Why:** suites that start a stub server and connect to the test database in `beforeAll` sometimes took over 5 s
+  (`adminTaxonomy.test.js` in run `2026-12-06T101247-acc37bb`, 18 failures; `adminLogs.test.js` earlier), failing every
+  test in the file.
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 134
+  passed, 2 deselected; Core 440 (36 suites); Gateway 101 (13 suites); frontend 393 (74 node + 319 Vitest).
+- **New test files:** none.
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded.
