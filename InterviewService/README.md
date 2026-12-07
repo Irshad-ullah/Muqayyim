@@ -38,7 +38,7 @@ rephrase); code only enforces output guarantees (schema, no URLs, lengths, no ex
 real, no transition reused), a topic time budget (4 / 6 min) and a hidden cap of 5 follow-ups. Input without letters
 is treated as empty (no AI call). 120 s per main question + 15 s grace, one in progress, expired after 2 hours.
 `INTERVIEW_LIMITS_ENABLED` (default true) turns on 3 interviews per Asia/Karachi day and the per-user daily AI quota
-(`INTERVIEW_USER_DAILY_QUOTA`); `INTERVIEW_BLOCK_PASTE` (default false). Prompts: `interview_questions@v5`,
+(`INTERVIEW_USER_DAILY_QUOTA`); `INTERVIEW_BLOCK_PASTE` (default true; copied onto each new session). Prompts: `interview_questions@v5`,
 `interview_answer_eval@v5` / `interview_followup_eval@v4`, `interview_next_question@v2`, `interview_report@v4`. Scoring in
 `app/services/interview/scoring.py` (pure functions; formulas in its docstring). Expected points are never returned
 by a public route. All API datetimes are timezone-aware UTC (`+00:00`; tz_aware Mongo client); each started,

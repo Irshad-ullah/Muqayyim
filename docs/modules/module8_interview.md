@@ -71,8 +71,18 @@ Internal: `GET /internal/users/{id}/interview-summary` (for Module 9), `DELETE /
 
 ## 4. Modes
 
-**Text** (FE-9/FR10.9). Typed answers. Paste can be blocked (`INTERVIEW_BLOCK_PASTE`). There is no Confidence
-category.
+**Text** (FE-9/FR10.9). Typed answers. There is no Confidence category.
+
+**Paste blocking** (`INTERVIEW_BLOCK_PASTE` in `InterviewService/.env`, `true` / `false`, **default `true`**). The
+value is copied onto each new session when it is created (`blockPaste`), so a running interview never changes; the
+session returns it as `config.blockPaste`. When it is true, the answer box (text mode and "Type instead" in video
+mode — the live transcript is not editable) blocks paste (keyboard and context menu, both the `paste` event) and drop,
+and shows "Pasting is disabled during the interview — please type your answer." Typing, editing and spoken answers
+are unaffected. The blocked attempts of each answer are counted in the browser and sent with it (`pasteAttempts`,
+0–10000); the service stores them on the turn only when the session blocks paste. They are shown read-only in the
+admin Interviews session detail ("Paste attempts: N", per session and per question), never in the candidate's own
+views, never sent to the model and never scored. Sessions created before the flag have no `blockPaste` and behave as
+false (paste allowed, nothing counted).
 
 **Video** (FE-2, FE-4, FE-6). Everything runs in the browser:
 - **Spoken interviewer**: `speechSynthesis`, with automatic **best-voice selection** (Natural/Online voices first,
@@ -143,14 +153,14 @@ transitions. A failed check gets one corrective retry that names the failed chec
 
 ## 7. Data model (`interview_db.interview_sessions`)
 
-`{ userId, roleId, roleTitle, roleSkills[≤10], mode: text|video, status: in_progress|completed|abandoned|expired, plan[{category, topic}], avoidTexts, questions[], overall{technical, communication, problemSolving, confidence, total}, confidenceBreakdown, speech, visual, report{status, summary, strengths, improvements, promptRef}, promptRefs, createdAt, completedAt }`
+`{ userId, roleId, roleTitle, roleSkills[≤10], mode: text|video, status: in_progress|completed|abandoned|expired, plan[{category, topic}], avoidTexts, questions[], overall{technical, communication, problemSolving, confidence, total}, confidenceBreakdown, speech, visual, report{status, summary, strengths, improvements, promptRef}, promptRefs, cameraPresence, topicBudgetSec, blockPaste, createdAt, completedAt }`
 
 `difficulty` is no longer written. Sessions created before the change keep their stored `difficulty` untouched, but
 no API response (user views, history, Module 9 summary, admin list and detail) returns it and no page shows it.
 
 Each question: `{ idx, category, text, expectedPoints, timeLimitSec, status, evalStatus: null|pending|done|failed, evaluation{scores, coveredPoints, missedPoints, feedback, answerType, followUpsAsked, scaffolded, wpm, fillerCount, confidenceParts, promptRef}, transition, note, turns[] }`.
 
-Each turn: `{ t, kind: main|followup|rephrase|offer|clarify|scaffold|reply, prompt, timeLimitSec, startedAt, answer{text, source: text|speech, skipped, durationSec, timeExceeded, wpm, fillerCount, visual{…}, speechMetrics{longPauseCount, longPausesPerMin, silenceRatio, answerSec}} }`.
+Each turn: `{ t, kind: main|followup|rephrase|offer|clarify|scaffold|reply, prompt, timeLimitSec, startedAt, answer{text, source: text|speech, skipped, durationSec, timeExceeded, wpm, fillerCount, visual{…}, speechMetrics{longPauseCount, longPausesPerMin, silenceRatio, answerSec}, pasteAttempts (only when the session blocks paste)} }`.
 
 Datetimes are stored and returned timezone-aware (UTC). Deleting an account removes the user's interviews.
 
@@ -222,6 +232,7 @@ Datetimes are stored and returned timezone-aware (UTC). Deleting an account remo
 | Scope FE-7 — score breakdown | Technical, Communication, Problem-Solving, Confidence (+ breakdown), Overall | `scoring.overall`, `confidence_breakdown`, `InterviewReportPage.jsx` |
 | Scope FE-8 / FR10.8 — feedback report | Summary, strengths, improvements; per-question covered/missed points and feedback | prompt `interview_report` v7, `InterviewReportPage.jsx` |
 | Scope FE-9 / FR10.9 — text mode | Text mode (typed answers, no camera, no Confidence) | `InterviewPage.jsx`, `InterviewRoomPage.jsx` |
+| Answer integrity (not in the SRS) — paste blocking | `INTERVIEW_BLOCK_PASTE` copied onto the session; paste / drop blocked in the answer box; blocked attempts per answer stored on the turn, shown read-only to admins, never scored | `settings.py`, `sessions.create` / `answer_turn`, `admin.detail`, `InterviewRoomPage.jsx`, `AdminInterviewsPage.jsx` |
 | FR10.10 — back to dashboard | "Back to interviews" in the room, report and shell (leaving an interview in progress asks for confirmation; Save & exit keeps it resumable); the app navigation leads to the dashboard | `InterviewShell.jsx`, `InterviewRoomPage.jsx`, `InterviewReportPage.jsx` |
 | FR10.11 — errors for failed recording, submission, analysis | Camera/microphone/speech errors, `INTERVIEWER_BUSY` with retry, `CLIENT_TIMEOUT`, evaluation-failed Retry, report retry | `interviewRules.js` `errorMessage`, `InterviewRoomPage.jsx`, `sessions._llm_error` |
 
@@ -245,3 +256,5 @@ Datetimes are stored and returned timezone-aware (UTC). Deleting an account remo
     budget and time-up lines, instead of a fixed question list with one submission at the end.
 11. **No difficulty selection**: one standard level (a job-ready candidate for the chosen career) instead of an
     easy / medium / hard choice.
+12. **Paste blocking** (new): typed answers cannot be pasted or dropped while `INTERVIEW_BLOCK_PASTE` is on (default);
+    blocked attempts are recorded for admins only and do not affect scores.

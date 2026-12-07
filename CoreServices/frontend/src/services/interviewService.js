@@ -57,6 +57,8 @@ export const interviewService = {
     'Could not start the question'),
   // { text, source: 'text' | 'speech', durationSec?, skipped? } → what comes next (never scores):
   // { next: 'followup', prompt, qIdx, turn } | { next: 'question', transition, qIdx, turn: 0 } | { next: 'complete', transition }
+  // body: { text, source, skipped, durationSec?, speechMetrics?, visualMetrics?, pasteAttempts? (blocked paste / drop
+  //   attempts on this answer, sent only when session.config.blockPaste; admin view only, never scored) }
   answerTurn: (sessionId, idx, t, body) => call('POST', `/sessions/${id(sessionId)}/questions/${idx}/turns/${t}/answer`, body,
     'Could not submit your answer'),
   complete: (sessionId) => call('POST', `/sessions/${id(sessionId)}/complete`, {}, 'Could not finish the interview'),

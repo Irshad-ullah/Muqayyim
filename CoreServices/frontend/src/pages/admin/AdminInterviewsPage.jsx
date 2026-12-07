@@ -8,6 +8,8 @@ import { adminService } from '../../services/adminService.js';
 // events), a filtered, paginated sessions list, a read-only session detail (questions, answers, feedback, scores,
 // Confidence breakdown — never the private plan, notes or expected points) and two actions with a confirm step:
 // end a stuck in-progress interview (abandoned, no score) and reset a user's daily interview limit for today.
+// Paste blocking (INTERVIEW_BLOCK_PASTE, copied onto the session when it was created): the blocked paste / drop
+// attempts are shown read-only, for the session and per question; they never change a score.
 // Interview domains are the users' selected careers and questions are AI-generated: there is no question bank.
 
 const STATUS_LABELS = { in_progress: 'In progress', completed: 'Completed', abandoned: 'Abandoned', expired: 'Expired' };
@@ -106,6 +108,11 @@ export function SessionDetail({ id, onClose, onChanged }) {
                 {s.endedByAdmin && ' · ended by an admin'}
               </p>
             )}
+            {s && (
+              <p className="text-sm text-slate-500" data-testid="paste-attempts">
+                {s.blockPaste ? `Paste blocked · Paste attempts: ${s.pasteAttempts || 0}` : 'Paste allowed'}
+              </p>
+            )}
             <p className="text-xs text-slate-400 mt-1">Read-only view</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5 text-slate-500" /></button>
@@ -143,6 +150,9 @@ export function SessionDetail({ id, onClose, onChanged }) {
               {s.questions.filter((q) => q.text).map((q) => (
                 <div key={q.idx} className="border border-slate-200 rounded-lg p-3 space-y-2" data-testid="session-question">
                   <p className="text-sm font-medium text-slate-800">{q.idx + 1}. {q.text} <span className="text-xs text-slate-400">({q.category})</span></p>
+                  {q.pasteAttempts > 0 && (
+                    <p className="text-xs text-amber-800" data-testid="question-paste-attempts">Paste attempts: {q.pasteAttempts}</p>
+                  )}
                   {q.turns.filter((t) => t.kind !== 'main' || t.answer).map((t) => (
                     <div key={t.t} className="text-sm space-y-0.5">
                       {t.kind !== 'main' && <p className="text-slate-500">Interviewer ({t.kind}): {t.prompt}</p>}

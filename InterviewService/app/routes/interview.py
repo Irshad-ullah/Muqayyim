@@ -22,7 +22,9 @@
                                                  follow-ups
   POST   /sessions/{id}/questions/{idx}/turns/{t}/answer
                                                  { text (≤ 3000), source: text | speech, durationSec?, skipped?,
-                                                 visualMetrics?, speechMetrics? (video mode, numbers only) }
+                                                 visualMetrics?, speechMetrics? (video mode, numbers only),
+                                                 pasteAttempts? (blocked paste / drop attempts; stored on the
+                                                 turn when the session blocks paste, never scored) }
                                                  → what comes next: { next: "followup", prompt, qIdx, turn } |
                                                  { next: "question", transition, qIdx, turn: 0 } |
                                                  { next: "complete", transition } — never scores; LLM failure → 503
@@ -87,6 +89,7 @@ class AnswerIn(BaseModel):
     source: Literal["text", "speech"] = "text"
     durationSec: Optional[float] = Field(None, ge=0, le=3600)
     skipped: bool = False
+    pasteAttempts: int = Field(0, ge=0, le=10_000)  # blocked paste / drop attempts (session.blockPaste); never scored
 
 
 def _error(exc: InterviewError) -> JSONResponse:
@@ -176,7 +179,7 @@ async def answer_turn(session_id: str, idx: int, t: int, body: AnswerIn, user: d
     visual = body.visualMetrics.model_dump() if body.visualMetrics else None
     speech = body.speechMetrics.model_dump() if body.speechMetrics else None
     return await _run(lambda db: sessions.answer_turn(db, user["user_id"], session_id, idx, t, body.text, body.source,
-                                                      body.durationSec, body.skipped, visual, speech))
+                                                      body.durationSec, body.skipped, visual, speech, body.pasteAttempts))
 
 
 @router.post("/sessions/{session_id}/complete")

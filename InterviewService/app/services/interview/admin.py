@@ -108,6 +108,11 @@ async def list_sessions(db, *, user_id: Optional[str] = None, role_id: Optional[
             "careers": careers}
 
 
+def _paste_attempts(q: dict) -> int:
+    """Blocked paste / drop attempts over the question's answers (stored per turn; 0 when none were recorded)."""
+    return sum(int((t.get("answer") or {}).get("pasteAttempts") or 0) for t in q.get("turns", []))
+
+
 async def detail(db, session_id: str) -> dict:
     doc = await db[SESSIONS].find_one({"_id": _oid(session_id)})
     if not doc:
@@ -116,7 +121,11 @@ async def detail(db, session_id: str) -> dict:
     return {
         **list_item(doc, sessions.now()),
         # every question as the candidate sees it, with its evaluation whenever there is one (completed=True shows it)
-        "questions": [public_question(q, completed=True) for q in doc["questions"]],
+        "questions": [{**public_question(q, completed=True), "pasteAttempts": _paste_attempts(q)}
+                      for q in doc["questions"]],
+        # INTERVIEW_BLOCK_PASTE as copied at creation (false for older sessions) and the blocked attempts (read-only)
+        "blockPaste": bool(doc.get("blockPaste", False)),
+        "pasteAttempts": sum(_paste_attempts(q) for q in doc["questions"]),
         "overall": doc.get("overall"), "confidenceBreakdown": doc.get("confidenceBreakdown"),
         "speech": doc.get("speech"), "visual": doc.get("visual"),
         "report": ({k: v for k, v in doc["report"].items() if k != "promptRef"} if isinstance(doc.get("report"), dict)

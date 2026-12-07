@@ -414,18 +414,44 @@ describe('interview room', () => {
     expect(await screen.findByTestId('setup')).toBeTruthy();
   });
 
-  test('paste and drag-drop are blocked only when INTERVIEW_BLOCK_PASTE is on', async () => {
-    renderAt('/interview/session/s1');
+  test('paste and drag-drop are allowed when the session does not block paste (and old sessions without the flag)', async () => {
+    renderAt('/interview/session/s1'); // config.blockPaste false
     await ready();
     expect(fireEvent.paste(answerBox(), { clipboardData: { getData: () => 'pasted' } })).toBe(true); // not prevented
+    expect(fireEvent.drop(answerBox())).toBe(true);
     expect(screen.getByTestId('paste-note').textContent).toBe('');
+    fireEvent.change(answerBox(), { target: { value: 'My typed answer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalledWith('s1', 0, 0,
+      { text: 'My typed answer', source: 'text', skipped: false })); // no pasteAttempts sent
     cleanup();
+    interviewService.get.mockResolvedValue(session({ config: {} })); // an old session: no blockPaste
+    renderAt('/interview/session/s1');
+    await ready();
+    expect(fireEvent.paste(answerBox(), { clipboardData: { getData: () => 'pasted' } })).toBe(true);
+  });
+
+  test('with blockPaste on: paste, context-menu paste and drop are blocked, counted per answer and sent; typing works', async () => {
     interviewService.get.mockResolvedValue(session({ config: { blockPaste: true } }));
     renderAt('/interview/session/s1');
     await ready();
     expect(fireEvent.paste(answerBox(), { clipboardData: { getData: () => 'pasted' } })).toBe(false); // prevented
+    expect(fireEvent.paste(answerBox())).toBe(false); // the context menu's Paste fires the same event
     expect(fireEvent.drop(answerBox())).toBe(false);
-    expect(screen.getByTestId('paste-note').textContent).toBe('Pasting is disabled in interviews');
+    expect(screen.getByTestId('paste-note').textContent)
+      .toBe('Pasting is disabled during the interview — please type your answer.');
+    fireEvent.change(answerBox(), { target: { value: 'My typed answer' } }); // typing and editing still work
+    expect(answerBox().value).toBe('My typed answer');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    await waitFor(() => expect(interviewService.answerTurn).toHaveBeenCalledWith('s1', 0, 0,
+      { text: 'My typed answer', source: 'text', skipped: false, pasteAttempts: 3 }));
+    await waitFor(() => expect(screen.getByTestId('progress').textContent).toMatch('Question 2 of 7'));
+    await ready();
+    expect(screen.getByTestId('paste-note').textContent).toBe(''); // the next answer starts again
+    fireEvent.paste(answerBox());
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    await waitFor(() => expect(interviewService.answerTurn).toHaveBeenLastCalledWith('s1', 1, 0,
+      { text: '', source: 'text', skipped: true, pasteAttempts: 1 }));
   });
 });
 
