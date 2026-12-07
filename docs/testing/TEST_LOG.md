@@ -2054,3 +2054,30 @@ uncommitted) — **PASS**.
 - **Problems found by testing:** the new old-session test first failed with `KeyError: 'createdAt'` because its
   fixture lacked fields every real session has; the fixture was completed (no code change).
 - **Manual checks:** not recorded (no live interview run with the real key after the prompt change).
+
+## Interview paste blocking flag — INTERVIEW_BLOCK_PASTE (2026-12-07) (recorded)
+
+**Date:** 2026-12-07 · branch `feature/interview-paste-flag` (created from `main` at `bd60711`), commit
+"feat(interview): env flag to block pasting in answers" · test run `2026-12-07T080306-bd60711` (all suites, with the
+change uncommitted) — **PASS**.
+
+- **What changed:** `INTERVIEW_BLOCK_PASTE` (InterviewService `.env`, true / false) now defaults to **true** and is
+  copied onto each new session (`blockPaste`); the session returns it as `config.blockPaste` (before: the live
+  setting, default false). Old sessions without the field → false. The room blocks paste (keyboard and context menu)
+  and drop in the answer box when it is true, with "Pasting is disabled during the interview — please type your
+  answer."; blocked attempts per answer are sent as `pasteAttempts` (0–10000) and stored on the turn only when the
+  session blocks paste. Admin Interviews detail shows "Paste blocked · Paste attempts: N" (or "Paste allowed") and
+  per question "Paste attempts: N". Not in the candidate's views, not sent to the model, no scoring, timer or other
+  behaviour change. Core and Gateway unchanged (Core's admin detail relay passes the new fields through).
+- **Automated tests (this run):** AI 773 passed, 1 skipped, 7 deselected; AI slow 2 passed, 2 xfailed; Interview 141
+  passed, 2 deselected; Core 467 (38 suites); Gateway 102 (13 suites); frontend 435 (85 node + 350 Vitest).
+  `npm run build` passed.
+- **New tests:** Interview `test_interview.py` +4 (`test_block_paste_is_copied_at_creation_…`,
+  `test_blocked_paste_attempts_are_stored_on_the_turn_shown_to_admin_and_never_scored`,
+  `test_with_paste_allowed_no_attempts_are_stored`, `test_old_sessions_without_block_paste_load_as_paste_allowed_…`);
+  `conftest.py` pins `INTERVIEW_BLOCK_PASTE=True` (the default) whatever the local `.env` says. FE
+  `Interview.spec.jsx`: the old paste test split into "allowed (flag false and old session)" and "blocked, counted,
+  sent, typing works"; `AdminInterviewsPage.spec.jsx` +1 (paste attempts shown) and the detail test checks
+  "Paste allowed". Updated: two Interview assertions that expected `blockPaste: False` (the old default).
+- **Problems found by testing:** none.
+- **Manual checks:** not recorded (no browser walkthrough).

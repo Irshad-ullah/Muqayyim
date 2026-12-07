@@ -271,7 +271,8 @@ def public_view(doc: dict) -> dict:
         "confidenceBreakdown": doc.get("confidenceBreakdown") if completed else None, "report": doc.get("report"),
         "limits": {"timeLimitSec": cfg.TIME_LIMIT_SEC, "followUpTimeLimitSec": cfg.FOLLOWUP_TIME_LIMIT_SEC,
                    "graceSec": cfg.GRACE_SEC, "maxAnswerChars": cfg.MAX_ANSWER_CHARS},
-        "config": {"blockPaste": settings.INTERVIEW_BLOCK_PASTE, "cameraPresence": doc.get("cameraPresence", True)},
+        # blockPaste: copied from INTERVIEW_BLOCK_PASTE at creation; older sessions without it → false
+        "config": {"blockPaste": bool(doc.get("blockPaste", False)), "cameraPresence": doc.get("cameraPresence", True)},
         "serverTime": now(),
     }
 
@@ -350,6 +351,7 @@ async def create(db, user_id: str, role_id: str, mode: str) -> dict:
         "status": "in_progress", "plan": plan, "avoidTexts": avoid,
         "questions": [_empty_question(i, slot["category"], budgets.get(slot["category"])) for i, slot in enumerate(plan)],
         "cameraPresence": bool(values[admin_settings.CAMERA]), "topicBudgetSec": budgets,
+        "blockPaste": bool(settings.INTERVIEW_BLOCK_PASTE),
         "overall": None, "report": None, "promptRefs": {"questions": prompt_ref},
         "createdAt": now(), "completedAt": None,
     }
@@ -657,7 +659,8 @@ def _next_step(doc: dict, q: dict) -> dict:
 
 async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text: str, source: str,
                       duration_sec: Optional[float] = None, skipped: bool = False,
-                      visual_metrics: Optional[dict] = None, speech_metrics: Optional[dict] = None) -> dict:
+                      visual_metrics: Optional[dict] = None, speech_metrics: Optional[dict] = None,
+                      paste_attempts: int = 0) -> dict:
     """Answers the current turn → {next: "followup" | "rephrase" | "offer" | "clarify" | "scaffold", prompt} |
     {next: "question", transition} | {next: "complete", transition}. An LLM failure stores the answer with evalStatus
     "failed" and raises (503 …): post the same turn again."""
@@ -675,6 +678,8 @@ async def answer_turn(db, user_id: str, session_id: str, idx: int, t: int, text:
     skipped = bool(skipped) or not text
     turn["answer"] = {"text": "" if skipped else text, "source": source, "skipped": skipped,
                       "durationSec": round(duration, 1), "timeExceeded": elapsed > turn["timeLimitSec"] + cfg.GRACE_SEC}
+    if doc.get("blockPaste"):  # blocked paste / drop attempts on this answer (admin view only; never scored)
+        turn["answer"]["pasteAttempts"] = max(0, int(paste_attempts or 0))
     if source == "speech" and not skipped:  # delivery metrics of this spoken answer
         turn["answer"].update({"wpm": scoring.wpm(text, duration), "fillerCount": scoring.filler_count(text)})
         # numbers measured on the device (validated by the route); camera presence off (admin setting, fixed at creation)

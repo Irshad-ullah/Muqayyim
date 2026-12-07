@@ -22,8 +22,9 @@ import { GAZE_KEYS, attention, uprightCentred } from './visual/metrics.js';
 // Each turn is started when it is shown; its countdown runs from the server's remainingSec on the browser's own clock
 // (startedAt is never parsed); when it reaches 0 while the user is on the turn, the current text is submitted
 // automatically (never on load). After the last question the interview is completed and the report opens. A reload
-// resumes at the current turn (session.current). INTERVIEW_BLOCK_PASTE (session.config.blockPaste) blocks paste and
-// drag-drop in the answer box. The interviewer opens with a line built here (role title) and closes after the last
+// resumes at the current turn (session.current). INTERVIEW_BLOCK_PASTE (session.config.blockPaste, copied onto the
+// session when it was created; older sessions: false) blocks paste (keyboard and context menu) and drop in the answer
+// box; the blocked attempts of each answer are counted and sent with it (pasteAttempts; admin view only, never scored). The interviewer opens with a line built here (role title) and closes after the last
 // answer; a non-answer gets one clarification ("Sorry, I didn't quite catch that…") before the interviewer moves on.
 // Questions are written one at a time on the server (adaptive), so a question appears only when its turn starts.
 // The model may rephrase a question, ask for a real answer, give a scaffold or offer to move on — these appear as plain
@@ -54,6 +55,7 @@ import { GAZE_KEYS, attention, uprightCentred } from './visual/metrics.js';
 const REPORT_DELAY_MS = 1500;
 const AUTO_RETRIES = 3;
 const SLOW_AFTER_S = 45;
+const PASTE_BLOCKED_NOTE = 'Pasting is disabled during the interview — please type your answer.';
 const isBusy = (err) => ['INTERVIEWER_BUSY', 'LLM_RATE_LIMITED'].includes(err?.code);
 const waitSec = (err) => Math.max(1, Math.min(120, Number(err?.retryAfterSeconds) || 10));
 
@@ -223,6 +225,7 @@ function Room({ session, onConsentRequired }) {
   const [timeUp, setTimeUp] = useState(false);
   const [error, setError] = useState('');
   const [pasteNote, setPasteNote] = useState(false);
+  const pasteAttempts = useRef(0); // blocked paste / drop attempts on the current answer (blockPaste only)
   const [ending, setEnding] = useState({ open: false, busy: false });
   const [finished, setFinished] = useState(!session.current); // the closing line is shown after the last answer
   const textRef = useRef(text);
@@ -476,6 +479,7 @@ function Room({ session, onConsentRequired }) {
     const skipped = skip || !answerText.trim();
     const spoken = voice && !typing;
     const body = { text: answerText, source: spoken ? 'speech' : 'text', skipped };
+    if (blockPaste) body.pasteAttempts = pasteAttempts.current;
     const metrics = sampler.current?.stop(); // the answer's visual indicators (numbers only)
     sampler.current = null;
     const timing = recognizer.current?.timing?.();
@@ -501,6 +505,8 @@ function Room({ session, onConsentRequired }) {
       const step = await interviewService.answerTurn(session.id, current.qIdx, current.turn, body);
       if (attempt !== attemptId.current) return undefined; // superseded by "Try again"
       resetWait();
+      pasteAttempts.current = 0; // the next answer counts from 0
+      setPasteNote(false);
       setQuestions((qs) => applyStep(qs, current.qIdx, current.turn, { text: body.skipped ? '' : body.text, skipped: body.skipped }, step));
       setText('');
       setTyping(false);
@@ -600,9 +606,12 @@ function Room({ session, onConsentRequired }) {
     recognizer.current?.resume();
   };
 
+  // Paste (keyboard shortcut or the context menu: both fire "paste") and drop are blocked when the session says so;
+  // typing, editing and spoken answers are unaffected.
   const noPaste = (event) => {
     if (!blockPaste) return;
     event.preventDefault();
+    pasteAttempts.current += 1;
     setPasteNote(true);
   };
 
@@ -725,7 +734,7 @@ function Room({ session, onConsentRequired }) {
             onPaste={noPaste} onDrop={noPaste}
             className="w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-50" />
           <div className="flex justify-between gap-2 text-xs text-slate-500">
-            <span data-testid="paste-note" className="text-amber-800">{blockPaste && pasteNote ? 'Pasting is disabled in interviews' : ''}</span>
+            <span data-testid="paste-note" className="text-amber-800" aria-live="polite">{blockPaste && pasteNote ? PASTE_BLOCKED_NOTE : ''}</span>
             <span id="answer-count" data-testid="char-count">{text.length} / {ANSWER_MAX}</span>
           </div>
         </div>

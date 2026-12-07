@@ -226,7 +226,7 @@ async def test_the_plan_has_seven_slots_and_only_question_1_is_written(env):
         "behavioural", "technical", "technical", "technical", "problem_solving", "problem_solving", "behavioural"]
     assert data["questions"][0]["text"] and data["questions"][0]["turns"][0]["kind"] == "main"
     assert all(q["text"] is None and q["turns"] == [] for q in data["questions"][1:])  # written later, adaptively
-    assert data["current"] == {"qIdx": 0, "turn": 0} and data["config"] == {"blockPaste": False, "cameraPresence": True}
+    assert data["current"] == {"qIdx": 0, "turn": 0} and data["config"] == {"blockPaste": True, "cameraPresence": True}
     public = json.dumps(data)
     assert "expectedPoints" not in public and "Point A" not in public and "Topic 1" not in public and '"plan"' not in public
     assert "maxFollowUps" not in public and "FOLLOWUP_SAFETY_CAP" not in public  # no visible follow-up count
@@ -315,9 +315,9 @@ async def test_roles_lists_the_selected_careers_from_core(env, monkeypatch):
     data = res.json()["data"]
     assert [r["roleId"] for r in data["roles"]] == [WEB, CLOUD] and data["roles"][0]["requirements"] == ["JavaScript", "React", "SQL"]
     assert data["questionCount"] == 7 and "maxFollowUps" not in data and data["limitsEnabled"] is settings.INTERVIEW_LIMITS_ENABLED
-    assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": False, "cameraPresence": True}
-    monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", True)
-    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": True, "cameraPresence": True}
+    assert data["followUpTimeLimitSec"] == 90 and data["config"] == {"blockPaste": True, "cameraPresence": True}
+    monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", False)
+    assert (await env.call("GET", "/api/interview/roles")).json()["data"]["config"] == {"blockPaste": False, "cameraPresence": True}
     env.core_down = True
     down = await env.call("GET", "/api/interview/roles")
     assert (down.status_code, down.json()["code"]) == (503, "EMBEDDINGS_PENDING")
@@ -1995,3 +1995,60 @@ def test_an_old_quota_variable_is_ignored_with_a_warning(monkeypatch, caplog):
         assert main.warn_if_old_quota_variable() is True
     assert "INTERVIEW_USER_DAILY_QUOTA is ignored" in caplog.text
 
+
+# ── INTERVIEW_BLOCK_PASTE: copied onto the session at creation; blocked attempts stored per turn, never scored ──────
+async def test_block_paste_is_copied_at_creation_so_a_running_interview_never_changes(env, monkeypatch):
+    assert settings.INTERVIEW_BLOCK_PASTE is True  # the default
+    data = await new_interview(env)
+    assert data["config"]["blockPaste"] is True
+    assert (await env.db.interview_sessions.find_one({}))["blockPaste"] is True
+    monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", False)  # changed while the interview runs
+    again = (await env.call("GET", f"/api/interview/sessions/{data['id']}")).json()["data"]
+    assert again["config"]["blockPaste"] is True
+    other = await new_interview(env, user=OTHER)  # a new session takes the new value
+    assert other["config"]["blockPaste"] is False
+    assert (await env.db.interview_sessions.find_one({"userId": OTHER}))["blockPaste"] is False
+
+
+async def test_blocked_paste_attempts_are_stored_on_the_turn_shown_to_admin_and_never_scored(env):
+    data = await new_interview(env)
+    await start(env, data["id"], 0)
+    env.provider.push(smart)
+    res = await answer(env, data["id"], 0, pasteAttempts=2)
+    assert res.status_code == 200, res.text
+    doc = await env.db.interview_sessions.find_one({})
+    assert doc["questions"][0]["turns"][0]["answer"]["pasteAttempts"] == 2
+    assert "paste" not in env.provider.requests[-1].prompt.lower()  # never sent to the model, never scored
+    view = await env.call("GET", f"/api/interview/sessions/{data['id']}")
+    assert "pasteAttempts" not in view.text  # the candidate's own view does not show it
+    detail = (await internal("GET", f"/internal/admin/interviews/{data['id']}")).json()["data"]
+    assert detail["blockPaste"] is True and detail["pasteAttempts"] == 2 and detail["questions"][0]["pasteAttempts"] == 2
+    assert all(q["pasteAttempts"] == 0 for q in detail["questions"][1:])
+    bad = await answer(env, data["id"], 0, pasteAttempts=-1)
+    assert bad.status_code == 422
+
+
+async def test_with_paste_allowed_no_attempts_are_stored(env, monkeypatch):
+    monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", False)
+    data = await new_interview(env)
+    assert data["config"]["blockPaste"] is False
+    await start(env, data["id"], 0)
+    env.provider.push(smart)
+    assert (await answer(env, data["id"], 0, pasteAttempts=3)).status_code == 200
+    doc = await env.db.interview_sessions.find_one({})
+    assert "pasteAttempts" not in doc["questions"][0]["turns"][0]["answer"]
+    detail = (await internal("GET", f"/internal/admin/interviews/{data['id']}")).json()["data"]
+    assert detail["blockPaste"] is False and detail["pasteAttempts"] == 0
+
+
+async def test_old_sessions_without_block_paste_load_as_paste_allowed_and_continue(env):
+    data = await new_interview(env)
+    await env.db.interview_sessions.update_one({}, {"$unset": {"blockPaste": ""}})  # stored before the flag existed
+    view = await env.call("GET", f"/api/interview/sessions/{data['id']}")
+    assert view.status_code == 200 and view.json()["data"]["config"]["blockPaste"] is False
+    await start(env, data["id"], 0)
+    env.provider.push(smart)
+    assert (await answer(env, data["id"], 0, pasteAttempts=1)).status_code == 200
+    assert "pasteAttempts" not in (await env.db.interview_sessions.find_one({}))["questions"][0]["turns"][0]["answer"]
+    detail = (await internal("GET", f"/internal/admin/interviews/{data['id']}")).json()["data"]
+    assert detail["blockPaste"] is False and detail["pasteAttempts"] == 0

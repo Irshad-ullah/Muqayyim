@@ -90,6 +90,21 @@ test('the detail shows answers, feedback, scores and the Confidence breakdown, r
   expect(within(detail).getByTestId('confidence-breakdown').textContent).toMatch(/Delivery: 60.*Presence: 50.*Language: 52/);
   expect(within(detail).queryAllByRole('textbox')).toHaveLength(0);
   expect(detail.textContent).not.toMatch(/medium/i); // a stored (old) difficulty is never shown
+  expect(within(detail).getByTestId('paste-attempts').textContent).toBe('Paste allowed'); // no blockPaste (old session)
+  expect(within(detail).queryByTestId('question-paste-attempts')).toBeNull();
+});
+
+test('the detail shows the blocked paste attempts read-only, for the session and per question', async () => {
+  adminService.getInterviewSession.mockResolvedValue({ ...DETAIL, blockPaste: true, pasteAttempts: 2,
+    questions: DETAIL.questions.map((q) => ({ ...q, pasteAttempts: q.idx === 0 ? 2 : 0 })) });
+  render(<AdminInterviewsPage />);
+  fireEvent.click((await screen.findAllByRole('button', { name: /View interview/ }))[1]);
+  const detail = await screen.findByTestId('session-detail');
+  await within(detail).findByTestId('session-questions');
+  expect(within(detail).getByTestId('paste-attempts').textContent).toBe('Paste blocked · Paste attempts: 2');
+  expect(within(detail).getByTestId('question-paste-attempts').textContent).toBe('Paste attempts: 2');
+  expect(within(detail).getByTestId('overall-scores').textContent).toContain('Total: 67'); // scores unchanged
+  expect(within(detail).queryAllByRole('textbox')).toHaveLength(0);
 });
 
 test('ending a stuck interview and resetting the daily limit both need a confirm', async () => {

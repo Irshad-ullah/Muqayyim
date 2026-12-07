@@ -70,4 +70,5 @@ def interview_limits_on_by_default(monkeypatch):
 
     monkeypatch.setattr(settings, "AI_LIMITS_ENABLED", True)
     monkeypatch.setattr(settings, "INTERVIEW_LIMITS_ENABLED", True)
+    monkeypatch.setattr(settings, "INTERVIEW_BLOCK_PASTE", True)  # the default (paste blocked); tests about it set it
     yield

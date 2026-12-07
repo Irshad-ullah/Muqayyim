@@ -82,8 +82,9 @@ class Settings(BaseSettings):
         if not self.AI_LIMITS_ENABLED:
             self.INTERVIEW_LIMITS_ENABLED = False
         return self
-    # Module 8: block paste / drag-drop in the interview answer box (the frontend reads it from the API).
-    INTERVIEW_BLOCK_PASTE: bool = os.getenv("INTERVIEW_BLOCK_PASTE", "false").strip().lower() in ("1", "true", "yes")
+    # Module 8: block paste / drop in the interview answer box (default on). Copied onto each new session when it is
+    # created (session.blockPaste), so a running interview never changes; sessions without it behave as false.
+    INTERVIEW_BLOCK_PASTE: bool = os.getenv("INTERVIEW_BLOCK_PASTE", "true").strip().lower() in ("1", "true", "yes")
 
 
 settings = Settings()
